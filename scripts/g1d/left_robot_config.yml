@@ -40,5 +40,5 @@ camera:
     name: "cam_wrist"
     type: dex1_rgb
     mesh: pinhole
-    pos: [0.0627, 0, 0.0555]  # Unitree camera contract (service console 031354); matches real finger silhouettes
-    ori: [0.6124, 0.3536, -0.3536, -0.6124]  # looks along the fingers, 30 deg down
+    pos: [0.0715, 0, 0.0448]  # ChArUco-calibrated real G1-D mean (sq382j L/R); hides finger roots & camera housing
+    ori: [0.6124, 0.3536, -0.3536, -0.6124]  # looks along the fingers, 30 deg down (calibrated L 29.0 / R 30.3 deg)

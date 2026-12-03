@@ -125,6 +125,35 @@
         "paint",
         "stainless"
       ]
+    },
+    "studio_train": {
+      "floor": [
+        "carpet",
+        "wood"
+      ],
+      "wall": [
+        "paint",
+        "plaster"
+      ],
+      "tabletop": [
+        "wood",
+        "paint"
+      ]
+    },
+    "studio_ood": {
+      "floor": [
+        "tile",
+        "terrazzo"
+      ],
+      "wall": [
+        "wood_panel",
+        "tile"
+      ],
+      "tabletop": [
+        "stone",
+        "smooth_ceramic",
+        "stainless"
+      ]
     }
   },
   "scenes": {
@@ -132,6 +161,8 @@
     "real_scene2_counter": "counter",
     "real_scene3_lab": "lab",
     "real_scene4_school": "lab",
-    "real_scene5_shenzhen_lab": "office"
+    "real_scene5_shenzhen_lab": "office",
+    "blocks_studio": "studio_train",
+    "blocks_studio_alt": "studio_ood"
   }
 }

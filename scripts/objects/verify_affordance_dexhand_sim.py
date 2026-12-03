@@ -19,9 +19,8 @@ Results are written back idempotently into `affordance.json["grasps"]["sharpa_wa
 
 Usage:
     python scripts/objects/verify_affordance_dexhand_sim.py path/to/affordance.json --dry-run
-    isaac-sim python scripts/objects/verify_affordance_dexhand_sim.py path/to/affordance.json --asset obj.usdz --isaac
-    isaac-sim python scripts/objects/verify_affordance_dexhand_sim.py --manifest manifest.json \
-        --isaac --save-vis-dir vis/
+    bzf-sim python scripts/objects/verify_affordance_dexhand_sim.py path/to/affordance.json --asset obj.usdz --isaac
+    bzf-sim python scripts/objects/verify_affordance_dexhand_sim.py --manifest manifest.json --isaac --save-vis-dir vis/
 """
 
 from __future__ import annotations
@@ -61,9 +60,79 @@ SHARPA_URDF_PATH = SHARPA_ROBOT_DIR / "robot.urdf"
 SHARPA_CONTRACT_PATH = SHARPA_ROBOT_DIR / "model_contract.json"
 SHARPA_VENDOR_DYNAMICS_PATH = SHARPA_ROBOT_DIR / "vendor_dynamics.json"
 
+WUJI_GRIPPER_KEY = "wuji_hand2_1"
+WUJI_ROBOT_DIR = ROOT / "real2sim" / "robot" / "g1d_wuji_hand2_1"
+
 FINGER_NAMES: tuple[str, ...] = ("thumb", "index", "middle", "ring", "pinky")
 LEFT_CONTACT_LINKS: tuple[str, ...] = tuple(f"left_{f}_elastomer" for f in FINGER_NAMES)
+WUJI_LEFT_CONTACT_LINKS: tuple[str, ...] = (
+    "l_thumb_distal",
+    "l_index_finger_distal",
+    "l_middle_finger_distal",
+    "l_ring_finger_distal",
+    "l_pinky_distal",
+)
 VIRTUAL_WRIST_JOINTS: tuple[str, ...] = ("vw_tx", "vw_ty", "vw_tz", "vw_rx", "vw_ry", "vw_rz")
+
+
+@dataclass(frozen=True)
+class DexHandSimSpec:
+    """Hand-specific paths, link names, and DOF for Stage 2 Isaac Sim verification."""
+
+    gripper_key: str
+    robot_name: str
+    robot_dir: Path
+    root_link: str
+    left_prefix: str
+    contact_links: tuple[str, ...]
+    dof: int
+    default_thumb_first: int
+    standalone_name: str
+    cache_tag: str
+
+    def resolved_robot_dir(self) -> Path:
+        """Prefer repo `real2sim/robot/<name>` if STL meshes exist, else shared Assets/Robots/<name>."""
+        candidates = [
+            self.robot_dir,
+            ROOT / "Assets" / "Robots" / self.robot_name,
+            Path("/data/robodojo-assets/Assets/Robots") / self.robot_name,
+        ]
+        for cand in candidates:
+            urdf = cand / "robot.urdf"
+            meshes = cand / "meshes"
+            if urdf.is_file() and meshes.is_dir():
+                stls = list(meshes.rglob("*.STL")) + list(meshes.rglob("*.stl"))
+                if stls and stls[0].stat().st_size > 256:
+                    return cand
+        return self.robot_dir
+
+
+HAND_SPECS: dict[str, DexHandSimSpec] = {
+    SHARPA_GRIPPER_KEY: DexHandSimSpec(
+        gripper_key=SHARPA_GRIPPER_KEY,
+        robot_name="g1d_sharpa_wave",
+        robot_dir=SHARPA_ROBOT_DIR,
+        root_link="left_hand_flange",
+        left_prefix="left_",
+        contact_links=LEFT_CONTACT_LINKS,
+        dof=aff.SHARPA_WAVE_DOF,
+        default_thumb_first=5,
+        standalone_name="sharpa_wave_left_standalone",
+        cache_tag="left_sharpa_wave",
+    ),
+    WUJI_GRIPPER_KEY: DexHandSimSpec(
+        gripper_key=WUJI_GRIPPER_KEY,
+        robot_name="g1d_wuji_hand2_1",
+        robot_dir=WUJI_ROBOT_DIR,
+        root_link="l_mount",
+        left_prefix="l_",
+        contact_links=WUJI_LEFT_CONTACT_LINKS,
+        dof=aff.WUJI_HAND2_1_DOF,
+        default_thumb_first=4,
+        standalone_name="wuji_hand2_1_left_standalone",
+        cache_tag="left_wuji_hand2_1",
+    ),
+}
 
 DEFAULT_DT = 1.0 / 240.0
 DEFAULT_APPROACH_DIST_M = 0.07
@@ -119,10 +188,14 @@ class DexHandVerificationResult:
 def build_left_hand_urdf(
     source_urdf: Path | str = SHARPA_URDF_PATH,
     out_urdf: Path | str | None = None,
+    *,
+    root_link: str = "left_hand_flange",
+    standalone_name: str = "sharpa_wave_left_standalone",
+    cache_tag: str = "left_sharpa_wave",
 ) -> Path:
-    """Extract a standalone left Sharpa Wave URDF with a 6-DoF virtual wrist root.
+    """Extract a standalone left dexterous-hand URDF with a 6-DoF virtual wrist root.
 
-    Preserves all 35 `left_*` hand links, 34 hand joints, inertial tensors, and STL meshes
+    Preserves all left-hand links, joints, inertial tensors, and STL meshes
     (rewritten to absolute paths so URDF import works from any working directory).
     """
     src_path = Path(source_urdf).resolve()
@@ -137,14 +210,14 @@ def build_left_hand_urdf(
             by_parent.setdefault(parent_el.get("link", ""), []).append(joint)
 
     link_by_name = {el.get("name", ""): el for el in root.findall("link")}
-    if "left_hand_flange" not in link_by_name:
-        raise ValueError(f"`left_hand_flange` not found in {src_path}")
+    if root_link not in link_by_name:
+        raise ValueError(f"`{root_link}` not found in {src_path}")
 
-    # BFS from left_hand_flange to collect all left-hand links & joints
-    kept_links: list[str] = ["left_hand_flange"]
+    # BFS from root_link to collect all left-hand links & joints
+    kept_links: list[str] = [root_link]
     kept_joints: list[ET.Element] = []
-    queue = ["left_hand_flange"]
-    seen = {"left_hand_flange"}
+    queue = [root_link]
+    seen = {root_link}
     while queue:
         cur = queue.pop(0)
         for j in by_parent.get(cur, ()):
@@ -158,7 +231,7 @@ def build_left_hand_urdf(
                 kept_links.append(cname)
                 queue.append(cname)
 
-    out_root = ET.Element("robot", {"name": "sharpa_wave_left_standalone"})
+    out_root = ET.Element("robot", {"name": standalone_name})
 
     def _add_dummy_link(name: str) -> None:
         lk = ET.SubElement(out_root, "link", {"name": name})
@@ -169,7 +242,7 @@ def build_left_hand_urdf(
             iner, "inertia", {"ixx": "1e-5", "ixy": "0", "ixz": "0", "iyy": "1e-5", "iyz": "0", "izz": "1e-5"}
         )
 
-    # 6-DoF virtual wrist chain: virtual_wrist_base -> tx -> ty -> tz -> rx -> ry -> rz -> left_hand_flange
+    # 6-DoF virtual wrist chain: virtual_wrist_base -> tx -> ty -> tz -> rx -> ry -> rz -> root_link
     vw_links = ["virtual_wrist_base", "vw_tx_link", "vw_ty_link", "vw_tz_link", "vw_rx_link", "vw_ry_link"]
     for lname in vw_links:
         _add_dummy_link(lname)
@@ -180,7 +253,7 @@ def build_left_hand_urdf(
         ("vw_tz", "prismatic", "vw_ty_link", "vw_tz_link", "0 0 1", "-0.6", "0.6", "500.0", "5.0"),
         ("vw_rx", "revolute", "vw_tz_link", "vw_rx_link", "1 0 0", "-1.0", "1.0", "200.0", "10.0"),
         ("vw_ry", "revolute", "vw_rx_link", "vw_ry_link", "0 1 0", "-1.0", "1.0", "200.0", "10.0"),
-        ("vw_rz", "revolute", "vw_ry_link", "left_hand_flange", "0 0 1", "-1.0", "1.0", "200.0", "10.0"),
+        ("vw_rz", "revolute", "vw_ry_link", root_link, "0 0 1", "-1.0", "1.0", "200.0", "10.0"),
     ]
     for jname, jtype, parent_n, child_n, axis_xyz, lo, hi, eff, vel in vw_specs:
         jel = ET.SubElement(out_root, "joint", {"name": jname, "type": jtype})
@@ -205,9 +278,9 @@ def build_left_hand_urdf(
     xml_bytes = ET.tostring(out_root, encoding="utf-8", xml_declaration=True)
     if out_urdf is None:
         digest = hashlib.sha256(xml_bytes).hexdigest()[:12]
-        cache_dir = Path(tempfile.gettempdir()) / "ofw_sharpa_left_urdf"
+        cache_dir = Path(tempfile.gettempdir()) / f"bzf_{cache_tag}_urdf"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        out_path = cache_dir / f"left_sharpa_wave_{digest}.urdf"
+        out_path = cache_dir / f"{cache_tag}_{digest}.urdf"
     else:
         out_path = Path(out_urdf)
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -616,7 +689,7 @@ class DryRunDexHandVerifier:
 
 
 class IsaacSimDexHandVerifier:
-    """Isaac Sim 5.1 headless physics + tactile verifier for Sharpa Wave (runs via `isaac-sim`).
+    """Isaac Sim 5.1 headless physics + tactile verifier for Sharpa Wave (runs via `bzf-sim`).
 
     Spawns lightweight standalone left Sharpa Wave articulations (IdealPD actuators, preserved
     `vendor_dynamics.json` gains/armature and `collision_exclusions`, 6-DoF virtual wrist) at
@@ -647,7 +720,11 @@ class IsaacSimDexHandVerifier:
         max_slip_deg: float = DEFAULT_MAX_SLIP_DEG,
         max_parallel: int = 28,
         save_vis_dir: Path | str | None = None,
+        gripper_type: str = SHARPA_GRIPPER_KEY,
     ):
+        if gripper_type not in HAND_SPECS:
+            raise ValueError(f"Unsupported gripper_type={gripper_type!r}; expected one of {sorted(HAND_SPECS)}")
+        self.spec = HAND_SPECS[gripper_type]
         self.dt = float(dt)
         self.device = str(device)
         self.spacing = float(spacing)
@@ -672,8 +749,9 @@ class IsaacSimDexHandVerifier:
         self._app: Any = None
         self._sim: Any = None
         self._left_urdf_path: Path | None = None
-        self._contract = json.loads(SHARPA_CONTRACT_PATH.read_text(encoding="utf-8"))
-        self._vendor_dynamics = json.loads(SHARPA_VENDOR_DYNAMICS_PATH.read_text(encoding="utf-8"))
+        self._robot_dir = self.spec.resolved_robot_dir()
+        self._contract = json.loads((self._robot_dir / "model_contract.json").read_text(encoding="utf-8"))
+        self._vendor_dynamics = json.loads((self._robot_dir / "vendor_dynamics.json").read_text(encoding="utf-8"))
         self._left_joints: tuple[str, ...] = tuple(self._contract["hands"]["left"]["joints"])
         self._left_limits: dict[str, dict[str, float]] = self._contract["hands"]["left"]["limits"]
         self._lower = np.array([float(self._left_limits[j]["lower"]) for j in self._left_joints], dtype=np.float64)
@@ -686,11 +764,16 @@ class IsaacSimDexHandVerifier:
             from isaaclab.app import AppLauncher  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "IsaacSimDexHandVerifier requires Isaac Sim + IsaacLab (run via `isaac-sim` on GPU Slurm)."
+                "IsaacSimDexHandVerifier requires Isaac Sim + IsaacLab (run via `bzf-sim` on 5090 Slurm)."
             ) from exc
         launcher = AppLauncher(headless=True, enable_cameras=self.save_vis_dir is not None)
         self._app = launcher.app
-        self._left_urdf_path = build_left_hand_urdf(SHARPA_URDF_PATH)
+        self._left_urdf_path = build_left_hand_urdf(
+            self._robot_dir / "robot.urdf",
+            root_link=self.spec.root_link,
+            standalone_name=self.spec.standalone_name,
+            cache_tag=self.spec.cache_tag,
+        )
 
     def close(self) -> None:
         if self._app is not None:
@@ -742,7 +825,9 @@ class IsaacSimDexHandVerifier:
         left_dyn = self._vendor_dynamics["left"]
         left_links = set(left_dyn["rigid_bodies"].keys())
         left_exclusions = [
-            (a, b) for a, b in contract["collision_exclusions"] if a.startswith("left_") and b.startswith("left_")
+            (a, b)
+            for a, b in contract["collision_exclusions"]
+            if a.startswith(self.spec.left_prefix) and b.startswith(self.spec.left_prefix)
         ]
         source_xml = ET.parse(left_urdf).getroot()
 
@@ -870,7 +955,7 @@ class IsaacSimDexHandVerifier:
                     effort_limit_sim=200.0,
                     velocity_limit_sim=10.0,
                 ),
-                "dexhand": IdealPDActuatorCfg(
+                "dexhand": (IdealPDActuatorCfg if "sharpa" in self.spec.gripper_key else ImplicitActuatorCfg)(
                     joint_names_expr=list(self._left_joints),
                     stiffness=None,
                     damping=None,
@@ -1009,7 +1094,7 @@ class IsaacSimDexHandVerifier:
             hand = Articulation(self._build_hand_articulation_cfg(hand_path, park_pos))
 
             sensors: dict[str, Any] = {}
-            for finger, link_name in zip(FINGER_NAMES, LEFT_CONTACT_LINKS):
+            for finger, link_name in zip(FINGER_NAMES, self.spec.contact_links):
                 sensors[finger] = ContactSensor(
                     ContactSensorCfg(
                         prim_path=f"{hand_path}/{link_name}",
@@ -1025,15 +1110,15 @@ class IsaacSimDexHandVerifier:
                     "idx": idx,
                     "asset_id": asset_id,
                     "grasp": g,
-                    "grasp_id": str(g.get("id", f"sw{idx:03d}")),
+                    "grasp_id": str(g.get("id", f"dh{idx:03d}")),
                     "grasp_type": str(g.get("grasp_type", "power_cylindrical")),
                     "origin": origin,
                     "obj": obj,
                     "hand": hand,
                     "sensors": sensors,
-                    "preshape_q": np.asarray(g["preshape_qpos"], dtype=np.float64).reshape(aff.SHARPA_WAVE_DOF),
-                    "target_q": np.asarray(g["target_qpos"], dtype=np.float64).reshape(aff.SHARPA_WAVE_DOF),
-                    "thumb_first": int(close_sched.get("thumb_first_joints", 5)),
+                    "preshape_q": np.asarray(g["preshape_qpos"], dtype=np.float64).reshape(self.spec.dof),
+                    "target_q": np.asarray(g["target_qpos"], dtype=np.float64).reshape(self.spec.dof),
+                    "thumb_first": int(close_sched.get("thumb_first_joints", self.spec.default_thumb_first)),
                     "thumb_lead": float(close_sched.get("thumb_lead_ratio", 0.35)),
                     "active": True,
                     "result": None,
@@ -1058,7 +1143,7 @@ class IsaacSimDexHandVerifier:
             jnames = list(hand.joint_names)
             t["vw_idx"] = [jnames.index(j) for j in VIRTUAL_WRIST_JOINTS]
             t["hand_idx"] = [jnames.index(j) for j in self._left_joints]
-            t["flange_body_idx"] = hand.body_names.index("left_hand_flange")
+            t["flange_body_idx"] = hand.body_names.index(self.spec.root_link)
             q_init = hand.data.default_joint_pos.clone()
             q_init[0, t["hand_idx"]] = torch.tensor(t["preshape_q"], dtype=torch.float32, device=self._sim.device)
             hand.write_joint_state_to_sim(q_init, torch.zeros_like(q_init))
@@ -1461,7 +1546,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--save-vis-dir", type=Path, default=None, help="Directory to save visual verification PNGs")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true", help="Run CPU dry-run verifier")
-    mode.add_argument("--isaac", action="store_true", help="Run Isaac Sim verifier (GPU Slurm)")
+    mode.add_argument("--isaac", action="store_true", help="Run Isaac Sim verifier (5090 Slurm)")
     args = parser.parse_args(argv)
 
     if args.affordance is None and args.manifest is None:
@@ -1474,6 +1559,7 @@ def main(argv: list[str] | None = None) -> int:
             device=args.device,
             max_parallel=args.max_parallel,
             save_vis_dir=args.save_vis_dir,
+            gripper_type=args.gripper,
         )
     )
 

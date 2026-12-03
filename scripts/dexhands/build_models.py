@@ -17,7 +17,13 @@ import numpy as np
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-MODELS = ("g1d_wuji_hand2_1", "g1d_wuji_hand2_2", "g1d_sharpa_wave")
+MODELS = (
+    "g1d_wuji_hand2_1",
+    "g1d_wuji_hand2_2",
+    "g1d_wuji_hand2_1_with_glove",
+    "g1d_wuji_hand2_2_with_glove",
+    "g1d_sharpa_wave",
+)
 PINS = {
     "wuji-description": "5c4dfa16917355d073e2e1d7e3d03897b6cf9508",
     "sharpa-models": "0d19cac602f46456b819e4b6a2c09a74982c9a3e",
@@ -34,10 +40,19 @@ def save(path, obj):
     path.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
 
 
+def wuji_spec(model):
+    rest = model.removeprefix("g1d_wuji_")
+    for suffix in ("_with_glove", "_with_cover"):
+        if rest.endswith(suffix):
+            return rest.removesuffix(suffix), suffix
+    return rest, ""
+
+
 def hand_path(vendor, model, side):
     if model.endswith("sharpa_wave"):
         return vendor / "sharpa-models/wave_01" / (side + "_sharpa_wave") / (side + "_sharpa_wave_with_flange.urdf")
-    return vendor / "wuji-description/hand2" / model.removeprefix("g1d_wuji_") / "body/urdf" / (side + ".urdf")
+    rev, variant = wuji_spec(model)
+    return vendor / "wuji-description/hand2" / rev / "body/urdf" / (side + variant + ".urdf")
 
 
 def mesh_path(urdf, filename):
@@ -117,7 +132,11 @@ def build(vendor, out, model, usd_audit):
         ET.SubElement(joint, "parent", link=side + "_wrist_yaw_link")
         ET.SubElement(joint, "child", link=mount)
         ET.SubElement(joint, "origin", xyz=" ".join(map(str, xyz)), rpy=" ".join(map(str, rpy)))
-        mjcf = source.with_suffix(".xml") if sharpa else source.parent.parent / "mjcf" / (side + ".xml")
+        if sharpa:
+            mjcf = source.with_suffix(".xml")
+        else:
+            _, variant = wuji_spec(model)
+            mjcf = source.parent.parent / "mjcf" / (side + variant + ".xml")
         xml = ET.parse(mjcf).getroot()
         inputs[str(mjcf)] = digest(mjcf)
         exclusions = [list(p.attrib.values()) for p in xml.findall("contact/exclude")]
@@ -158,7 +177,7 @@ def build(vendor, out, model, usd_audit):
             "frames": tactile_frames,
             "mode": "official_tacmap_depth"
             if sharpa
-            else ("simulation_contact_probe_only" if model.endswith("_2") else "no_tip_sensor_in_vendor_model"),
+            else ("simulation_contact_probe_only" if "hand2_2" in model else "no_tip_sensor_in_vendor_model"),
             "real_sensor_calibration": "not_available",
             "force_source": (
                 "PhysX contact force, separate from geometric depth; never convert depth to N without a calibrated law"

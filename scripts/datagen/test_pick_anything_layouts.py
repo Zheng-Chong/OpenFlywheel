@@ -189,7 +189,7 @@ class PickAnythingR3Layouts(unittest.TestCase):
         pool = json.loads((ROOT / "scripts/objects/pick_anything_pool.json").read_text())["objects"]
         libs = Counter(idx.source(o["cat"])[0] for o in pool)
         self.assertEqual(libs["AgiBot GenieSim"], 256)
-        self.assertEqual(libs["OpenFlywheel Real2Sim"], 39)
+        self.assertEqual(libs["BanzhiFlywheel Real2Sim"], 39)
         self.assertEqual(libs["RoboDojo (HF RoboDojo-Benchmark/RoboDojo)"], 33)
         self.assertEqual(sum(libs.values()), 551)
 

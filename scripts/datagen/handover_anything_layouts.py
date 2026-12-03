@@ -38,6 +38,7 @@ from scripts.objects import (
 
 TASK = ho.TASK
 ROUND = f"{TASK}-r1"
+DRAWN_BEFORE_EXCLUDED = {f"{TASK}-r1", f"{TASK}-r2", f"{TASK}_wb19-r1", f"{TASK}_wb19-r2"}
 RECEPTACLES = ROOT / "scripts/objects/place_anything_receptacles_r2.json"
 
 
@@ -61,10 +62,13 @@ class Generator(pal.Generator):
         levels=None,
         round_=ROUND,
         wholebody=None,
+        scale_rules=None,
     ):
         distractors = plal.commercial(distractors or pick_anything.load_pool())
+        if round_ not in DRAWN_BEFORE_EXCLUDED:
+            distractors = pick_anything.usable(distractors, TASK)
         wb = dict(WHOLEBODY_DEFAULT, **(wholebody if isinstance(wholebody, dict) else {})) if wholebody else None
-        super().__init__(assets, distractors, names, levels, round_, wholebody=wb)
+        super().__init__(assets, distractors, names, levels, round_, wholebody=wb, scale_rules=scale_rules)
         self.x_pool = pool or ho.load_pool()
         self.receptacles = receptacles or pa.load_receptacles(RECEPTACLES)
         lv = self.levels
@@ -76,7 +80,13 @@ class Generator(pal.Generator):
             spec["x_y"] = tuple(self.wholebody["x_y"])
             spec["y_y"] = tuple(self.wholebody["y_y"])
         self.spec = spec
-        self.order = ho.order(self.x_pool, self.receptacles)
+        w_rule = (
+            scale_rules["width"]
+            if (scale_rules and scale_rules.get("width") is not None)
+            else (scale_rules.get("narrow") if scale_rules else None)
+        )
+        max_w = w_rule[1] if isinstance(w_rule, (tuple, list)) else w_rule
+        self.order = ho.order(self.x_pool, self.receptacles, max_width=max_w)
         self.family.update({(o["cat"], o["idx"]): o["family"] for o in self.x_pool})
         self.drawn = None
 
@@ -109,6 +119,13 @@ def main(argv=None):
     parser.add_argument("--units", type=int, default=11, help="units of PER_UNIT layouts per folder")
     parser.add_argument("--levels", default="", help="diagnostics: axis=level,... (the rest at L2)")
     parser.add_argument("--round", default=ROUND, help=f"collection round (default {ROUND})")
+    parser.add_argument("--pool", type=Path, default=ho.POOL, help=f"handover X pool JSON (default {ho.POOL.name})")
+    parser.add_argument(
+        "--distractors-pool",
+        type=Path,
+        default=pick_anything.POOL,
+        help=f"distractor pick_anything pool JSON (default {pick_anything.POOL.name})",
+    )
     parser.add_argument("--receptacles", type=Path, default=RECEPTACLES, help="support pool (default round 2's)")
     parser.add_argument(
         "--wholebody",
@@ -121,10 +138,13 @@ def main(argv=None):
         parser.error(f"--levels: axes of {pal.DIMS} at 0-{pal.LEVEL}")
     gen = Generator(
         args.assets,
+        pool=ho.load_pool(args.pool),
+        distractors=pick_anything.load_pool(args.distractors_pool),
         receptacles=pa.load_receptacles(args.receptacles),
         levels=levels,
         round_=args.round,
         wholebody=args.wholebody,
+        scale_rules=pal.load_scale_rules(args.pool),
     )
     print(f"{TASK}: {len(gen.order)} of {len(gen.x_pool)} pool objects fit a training support")
     for folder in range(args.folders[0], args.folders[1] + 1):

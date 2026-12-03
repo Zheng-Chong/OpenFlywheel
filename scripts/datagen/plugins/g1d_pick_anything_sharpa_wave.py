@@ -1,15 +1,15 @@
 """scripts/datagen plugin for G1-D Sharpa Wave `g1d_pick_anything` using `affordance.json`.
 
 Consumes Stage 1+2 verified Sharpa Wave `affordance.json["grasps"]["sharpa_wave"]` sidecars
-(from the asset directory or `OPENFLYWHEEL_AFFORDANCE_DIR`) via `scripts.g1d.affordance_dexhand` and
+(from the asset directory or `BZF_AFFORDANCE_DIR`) via `scripts.g1d.affordance_dexhand` and
 automatically falls back to the geometric `x_anything_sharpa` heuristic when no affordance applies.
 
 Records per-episode `grasp_type`, `grasp_source`, `grasp_id`, `execution_mode`, `hand_side`,
 `part_tag`, `verified`, and `failure_attribution` in `summary()` / `quality.json`.
 
 Collect / smoke-test with:
-    OPENFLYWHEEL_AFFORDANCE_DIR=/path/to/affordances \\
-    isaac-sim python scripts/datagen/collect.py \\
+    BZF_AFFORDANCE_DIR=/path/to/affordances \\
+    bzf-sim python scripts/datagen/collect.py \\
         --task g1d_pick_anything --plugin g1d_pick_anything_sharpa_wave \\
         --env-cfg g1d_office_sharpa_wave --seed <seed> --layout-ids 0..19 \\
         --output /shared/tmp/$USER/sharpa-s3-smoke --device cuda:0 --device_id 0
@@ -40,8 +40,12 @@ class Episode(base.Episode):
         super().__init__(env)
         self.grasp_info: dict[str, Any] = {}
 
+    @property
+    def selected_grasp_world(self) -> np.ndarray | None:
+        return dex_plan.resolve_live_selected_grasp_world(self.env, self.grasp_info, label="target")
+
     def actions(self):
-        verified_only = os.environ.get("OPENFLYWHEEL_SHARPA_VERIFIED_ONLY", "").strip().lower() in ("1", "true", "yes")
+        verified_only = os.environ.get("BZF_SHARPA_VERIFIED_ONLY", "").strip().lower() in ("1", "true", "yes")
         return dex_plan.pick_anything_sharpa_affordance_actions(
             self.env,
             verified_only=verified_only,

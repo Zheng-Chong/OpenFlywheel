@@ -20,7 +20,7 @@
 - [Sharpa 模型](https://github.com/sharpa-robotics/sharpa-urdf-usd-xml/tree/0d19cac602f46456b819e4b6a2c09a74982c9a3e)：`0d19cac`，Apache-2.0，含 NOTICE。
 - [Sharpa TacMap](https://github.com/sharpa-robotics/sharpa-tacmap/tree/e4f8827407e15625368ef0b9cf5a72c44304e16b)：`e4f8827`，Apache-2.0，含 NOTICE。
 
-交付含三套完整厂家快照及 945 个源文件 SHA256。手部关节轴、原点、上下限、质量、惯量和网格字节保留。Sharpa 选 `with_flange`，不重复加入腕关节或浮动基座。Wuji 标准集成裸手；两版罩壳、手套与安装 CAD 原件仍在 vendor 中，未把手套外形当作柔性物理。
+交付含三套完整厂家快照及 945 个源文件 SHA256。手部关节轴、原点、上下限、质量、惯量和网格字节保留。Sharpa 选 `with_flange`，不重复加入腕关节或浮动基座。Wuji 裸手为 `g1d_wuji_hand2_1` / `g1d_wuji_hand2_2`；另提供独立配置的刚体手套外形变体 `g1d_wuji_hand2_1_with_glove` / `g1d_wuji_hand2_2_with_glove`（来自锁定上游 `5c4dfa1` 的 `*_with_glove.urdf`，单手多 21 个刚体覆盖件及指尖金属甲盖视觉，质量 +21 g/手，未把手套外形当作柔性物理）。
 
 Wuji 2.1 每手 28 links，2.2 每手 33 links，均 20 DoF、配置质量 687.8 g。2.2 新增传感器垫并重新分配远端质量，垫质量为厂家临时配置，不是实测。Sharpa 每手 35 links、22 DoF，左右配置质量约 1.311765/1.309765 kg。完整机器人分别 81/91/95 links。
 
@@ -42,7 +42,7 @@ Sharpa 的竖拇指是原始 URDF 全关节零位，不能称为自然张手。�
 
 ## 已执行的验收
 
-Isaac Sim 5.1.0-rc.19、Isaac Lab 包元数据 0.54.3（私有 Kit 配置 2.3.2）、Warp 1.11.0，在 <gpu-server> 的独立目录运行；GPU 0，未改共享库或其他任务。物理步长 1/240 s，记录 10 Hz。
+Isaac Sim 5.1.0-rc.19、Isaac Lab 包元数据 0.54.3（私有 Kit 配置 2.3.2）、Warp 1.11.0，在 5090-2 的独立目录运行；GPU 0，未改共享库或其他任务。物理步长 1/240 s，记录 10 Hz。
 
 1. 六份厂家 URDF 的树、轴、网格引用、正定惯量与惯量三角关系核对。
 2. 完整机器人逐关节有限动作与回零，0.4 rad 屈曲/卸载、独立 FK 和复位；三视角原生录像。Wuji 为 430 帧/43 s，Sharpa 为 470 帧/47 s。
@@ -69,9 +69,9 @@ Wuji 离线解码器 `env/robot_manager/wuji_tactile_contract.py` 不导入 SDK�
 
 ## 复现与数据
 
-先将交付 `repo_overlay/` 的文件与基线 `2cf5b6d177a82ce54c18dc26cfe8e61d06f47788` 对照合并；`changes.patch` 是已有文件的差异，新文件在 overlay 中。使用私有 Assets 目录，勿覆盖共享库。`install_assets.py --repo /path/to/OpenFlywheel --assets /private/Assets` 只安装三套资产，遇到不同内容的现有目录会拒绝。
+先将交付 `repo_overlay/` 的文件与基线 `2cf5b6d177a82ce54c18dc26cfe8e61d06f47788` 对照合并；`changes.patch` 是已有文件的差异，新文件在 overlay 中。使用私有 Assets 目录，勿覆盖共享库。`install_assets.py --repo /path/to/RoboRSR --assets /private/Assets` 只安装三套资产，遇到不同内容的现有目录会拒绝。
 
-平台扫描只发现配置/预览，登记文字需显式导入私有数据库：`python scripts/dexhands/register_local.py --repo /path/to/OpenFlywheel --db /private/platform.sqlite3`。只处理这三项，已有不同登记会拒绝覆盖。私有库仅装机器人，平台通用提示“资产库未找到”指未接入物体库，不影响本次三套机器人。
+平台扫描只发现配置/预览，登记文字需显式导入私有数据库：`python scripts/dexhands/register_local.py --repo /path/to/RoboRSR --db /private/platform.sqlite3`。只处理这三项，已有不同登记会拒绝覆盖。私有库仅装机器人，平台通用提示“资产库未找到”指未接入物体库，不影响本次三套机器人。
 
 预览服务：`python scripts/dexhands/review_server.py --directory /delivery --port 8785`，仅绑定本机，支持视频拖动。
 

@@ -4,11 +4,10 @@ Evaluates Stage 1 geometric grasp candidates by simulating approach -> close -> 
 in an empty scene with a Dex1-1 parallel-jaw gripper, recording `verified`, `sim_score`,
 and `sim_metrics` back into `affordance.json`.
 
-Usage (on GPU Slurm inside isaac-sim, or locally with --dry-run):
+Usage (on 5090 Slurm inside bzf-sim, or locally with --dry-run):
     python scripts/objects/verify_affordance_sim.py path/to/affordance.json --dry-run
-    isaac-sim python scripts/objects/verify_affordance_sim.py path/to/affordance.json \
-        --asset path/to/object.usdz --isaac
-    isaac-sim python scripts/objects/verify_affordance_sim.py --manifest path/to/manifest.json --isaac
+    bzf-sim python scripts/objects/verify_affordance_sim.py path/to/affordance.json --asset path/to/object.usdz --isaac
+    bzf-sim python scripts/objects/verify_affordance_sim.py --manifest path/to/manifest.json --isaac
 """
 
 from __future__ import annotations
@@ -234,7 +233,7 @@ class DryRunVerifier:
 
 
 class IsaacSimGraspVerifier:
-    """Isaac Sim 5.1 headless concurrent physics verifier (runs on GPU Slurm inside isaac-sim).
+    """Isaac Sim 5.1 headless concurrent physics verifier (runs on 5090 Slurm inside bzf-sim).
 
     Spawns all candidate grasps for an asset in parallel cells on a static floor in one
     SimulationContext (render=False), settles the objects, then executes:
@@ -260,7 +259,7 @@ class IsaacSimGraspVerifier:
         max_slip_deg: float = 20.0,
         max_force: float = 55.0,
         pad_friction: float = 1.5,
-        max_parallel: int = 32,
+        max_parallel: int = 128,
     ):
         self.dt = float(dt)
         self.device = str(device)
@@ -290,7 +289,7 @@ class IsaacSimGraspVerifier:
             from isaaclab.app import AppLauncher  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "IsaacSimGraspVerifier requires Isaac Sim + IsaacLab (run via `isaac-sim` on GPU Slurm)."
+                "IsaacSimGraspVerifier requires Isaac Sim + IsaacLab (run via `bzf-sim` on 5090 Slurm)."
             ) from exc
         launcher = AppLauncher(headless=True, enable_cameras=False)
         self._app = launcher.app
@@ -428,6 +427,9 @@ class IsaacSimGraspVerifier:
         span_y = max(20.0, rows * self.spacing + 4.0)
 
         sim_cfg = sim_utils.SimulationCfg(dt=self.dt, device=self.device)
+        if self._sim is not None:
+            self._sim.clear_instance()
+        omni.usd.get_context().new_stage()
         self._sim = sim_utils.SimulationContext(sim_cfg)
         stage = omni.usd.get_context().get_stage()
 
@@ -452,8 +454,9 @@ class IsaacSimGraspVerifier:
             from pxr import PhysxSchema  # type: ignore[import-not-found]
 
             pmat = PhysxSchema.PhysxMaterialAPI.Apply(mat_prim)
-            pmat.CreateCompliantContactStiffnessAttr().Set(6000.0)
-            pmat.CreateCompliantContactDampingAttr().Set(240.0)
+            # Match Dex1-1 real-robot 55 N pad force at 3 mm compliant squeeze (18,000 N/m * 0.003 m = 54 N)
+            pmat.CreateCompliantContactStiffnessAttr().Set(18000.0)
+            pmat.CreateCompliantContactDampingAttr().Set(720.0)
             pmat.CreateFrictionCombineModeAttr().Set("max")
         except Exception:
             pass
@@ -472,15 +475,59 @@ class IsaacSimGraspVerifier:
             size = physics_cfg.get("size") or ((meta.get("geometry") or {}).get("aligned_bbox") or {}).get("extents")
             half_h = 0.5 * float(size[2]) if (size and len(size) >= 3) else 0.06
 
-            obj = RigidObject(
-                prim_path=f"{t_root}/obj_0_{idx}",
-                usd_path=str(usd_file),
-                inst_config={"physics": physics_cfg},
-                env_origin=[0.0, 0.0, 0.0],
-                default_pos=(float(origin[0]), float(origin[1]), float(half_h + 0.008)),
-                default_ori=(1.0, 0.0, 0.0, 0.0),
-                scale=(1.0, 1.0, 1.0),
-            )
+            try:
+                obj = RigidObject(
+                    prim_path=f"{t_root}/obj_0_{idx}",
+                    usd_path=str(usd_file),
+                    inst_config={"physics": physics_cfg},
+                    env_origin=[0.0, 0.0, 0.0],
+                    default_pos=(float(origin[0]), float(origin[1]), float(half_h + 0.008)),
+                    default_ori=(1.0, 0.0, 0.0, 0.0),
+                    scale=(1.0, 1.0, 1.0),
+                )
+                # CPU PhysX in Isaac Sim 5.1 does not support dynamic SDF colliders (usdcraft_*, simready_*):
+                # replace sdf approximation with tight convexDecomposition in-memory (mirrors rigid.py).
+                if self.device == "cpu":
+                    try:
+                        from pxr import PhysxSchema, Usd  # type: ignore[import-not-found]
+
+                        root_prim = stage.GetPrimAtPath(f"{t_root}/obj_0_{idx}")
+                        if root_prim and root_prim.IsValid():
+                            for p in Usd.PrimRange(root_prim, Usd.TraverseInstanceProxies()):
+                                if p.IsInstanceProxy() or not p.HasAPI(UsdPhysics.CollisionAPI):
+                                    continue
+                                approx_attr = p.GetAttribute("physics:approximation")
+                                if approx_attr and approx_attr.Get() == "sdf":
+                                    UsdPhysics.MeshCollisionAPI.Apply(p).CreateApproximationAttr().Set(
+                                        "convexDecomposition"
+                                    )
+                                    cd = PhysxSchema.PhysxConvexDecompositionCollisionAPI.Apply(p)
+                                    cd.CreateMaxConvexHullsAttr().Set(64)
+                                    cd.CreateHullVertexLimitAttr().Set(32)
+                                    cd.CreateErrorPercentageAttr().Set(1.0)
+                                    cd.CreateShrinkWrapAttr().Set(True)
+                    except Exception:
+                        pass
+            except Exception as exc:
+                trials.append(
+                    {
+                        "idx": idx,
+                        "spec": spec,
+                        "grasp": g,
+                        "grasp_id": str(g.get("id", f"g{idx:03d}")),
+                        "origin": origin,
+                        "obj": None,
+                        "gripper": None,
+                        "active": False,
+                        "result": GraspVerificationResult(
+                            grasp_id=str(g.get("id", f"g{idx:03d}")),
+                            passed=False,
+                            sim_score=0.0,
+                            reason=f"load_error:{type(exc).__name__}",
+                        ),
+                    }
+                )
+                continue
             gripper = self._create_gripper_prim(
                 stage,
                 f"{t_root}/gripper",
@@ -502,12 +549,29 @@ class IsaacSimGraspVerifier:
                 }
             )
 
+        if not any(t["active"] for t in trials):
+            return [t["result"] for t in trials]
+
         self._sim.reset()
         for t in trials:
-            t["obj"].initialize()
-            t["gripper"]["palm"].initialize()
-            t["gripper"]["fingers"]["left"].initialize()
-            t["gripper"]["fingers"]["right"].initialize()
+            if not t["active"]:
+                continue
+            try:
+                t["obj"].initialize()
+                t["gripper"]["palm"].initialize()
+                t["gripper"]["fingers"]["left"].initialize()
+                t["gripper"]["fingers"]["right"].initialize()
+            except Exception as exc:
+                t["active"] = False
+                t["result"] = GraspVerificationResult(
+                    grasp_id=t["grasp_id"],
+                    passed=False,
+                    sim_score=0.0,
+                    reason=f"init_error:{type(exc).__name__}",
+                )
+
+        if not any(t["active"] for t in trials):
+            return [t["result"] for t in trials]
 
         # Phase 1: Settle objects on the floor
         for _ in range(self.settle_steps):
@@ -515,6 +579,8 @@ class IsaacSimGraspVerifier:
 
         # Phase 2: Compute world-frame grasp poses from settled objects and filter floor collisions
         for t in trials:
+            if not t["active"]:
+                continue
             spec = t["spec"]
             pos0, quat0 = map(self._as_np, t["obj"].get_world_pose())
             if not np.all(np.isfinite(pos0)) or not np.all(np.isfinite(quat0)):
@@ -543,8 +609,8 @@ class IsaacSimGraspVerifier:
             p_pre = p_grasp - self.approach_dist * approach_w
             p_pre[2] = max(float(p_pre[2]), 0.03)
             open_half = min(0.5 * (width + spec.grasp_clear), 0.5 * spec.max_open)
-            # 4 mm compliant squeeze per pad (~24 N normal force at k=6000 N/m, within Dex1-1 55 N limit)
-            closed_half = max(0.5 * spec.pad_closed, 0.5 * width - 0.004)
+            # 3 mm compliant squeeze per pad (~54 N normal force at k=18000 N/m, matching Dex1-1 55 N limit)
+            closed_half = max(0.5 * spec.pad_closed, 0.5 * width - 0.003)
 
             t["p_grasp"] = p_grasp
             t["r_grasp"] = r_grasp
@@ -666,7 +732,7 @@ class IsaacSimGraspVerifier:
         self,
         items: list[tuple[Path, str, list[dict[str, Any]]]],
     ) -> list[list[GraspVerificationResult]]:
-        """Verify multiple `(asset_path, gripper_type, grasps)` concurrently in one SimulationContext."""
+        """Verify multiple `(asset_path, gripper_type, grasps)` chunked by `self.max_parallel`."""
         if not items:
             return []
         self._ensure_app()
@@ -681,7 +747,11 @@ class IsaacSimGraspVerifier:
             for g in grasps:
                 flat_specs.append((usd_file, meta, spec, g))
 
-        flat_results = self._run_trials_once(flat_specs)
+        flat_results: list[GraspVerificationResult] = []
+        for start in range(0, len(flat_specs), self.max_parallel):
+            chunk = flat_specs[start : start + self.max_parallel]
+            flat_results.extend(self._run_trials_once(chunk))
+
         grouped: list[list[GraspVerificationResult]] = []
         cursor = 0
         for cnt in counts:
@@ -780,18 +850,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", "-o", type=Path, default=None, help="Output path (defaults to in-place)")
     parser.add_argument("--gripper", default="dex1_1", help="Gripper key inside grasps")
     parser.add_argument("--drop-failed", action="store_true", help="Remove failed grasps from output")
+    parser.add_argument(
+        "--skip-verified",
+        action="store_true",
+        help="Skip manifest entries whose grasps already contain `sim_metrics` (resume support)",
+    )
     parser.add_argument("--offset", type=int, default=0, help="Start offset into manifest")
     parser.add_argument("--limit", type=int, default=0, help="Max manifest items to verify (0 = all)")
+    parser.add_argument("--max-parallel", type=int, default=128, help="Max concurrent trials per SimulationContext")
     parser.add_argument("--device", default="cpu", help="Isaac Sim physics device (default: cpu)")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true", help="Run CPU dry-run verifier")
-    mode.add_argument("--isaac", action="store_true", help="Run Isaac Sim verifier (GPU Slurm)")
+    mode.add_argument("--isaac", action="store_true", help="Run Isaac Sim verifier (5090 Slurm)")
     args = parser.parse_args(argv)
 
     if args.affordance is None and args.manifest is None:
         parser.error("Provide either `affordance` path or `--manifest` path.")
 
-    verifier: GraspVerifier = DryRunVerifier() if args.dry_run else IsaacSimGraspVerifier(device=args.device)
+    verifier: GraspVerifier = (
+        DryRunVerifier() if args.dry_run else IsaacSimGraspVerifier(device=args.device, max_parallel=args.max_parallel)
+    )
     exit_code = 0
     try:
         if args.manifest is not None:
@@ -803,54 +881,78 @@ def main(argv: list[str] | None = None) -> int:
             for entry in entries:
                 if entry.get("status") not in ("ok", "skipped"):
                     continue
-                aff_path = Path(entry["affordance_path"])
-                asset_dir = Path(entry["asset_dir"])
+                aff_str = entry.get("affordance_path")
+                asset_str = entry.get("asset_dir")
+                if not aff_str or not asset_str:
+                    continue
+                aff_path = Path(aff_str)
+                asset_dir = Path(asset_str)
                 if not aff_path.is_file() or not asset_dir.exists():
                     continue
                 data = json.loads(aff_path.read_text(encoding="utf-8"))
                 grasps = list((data.get("grasps") or {}).get(args.gripper, []))
                 if not grasps:
                     continue
+                if args.skip_verified and all(isinstance(g.get("sim_metrics"), dict) for g in grasps):
+                    continue
                 valid_items.append((entry, aff_path, asset_dir, data, grasps))
-
-            if isinstance(verifier, IsaacSimGraspVerifier) and valid_items:
-                grouped_results = verifier.verify_multi_assets(
-                    [(asset_dir, args.gripper, grasps) for _, _, asset_dir, _, grasps in valid_items]
-                )
-            else:
-                grouped_results = [
-                    verifier.verify_batch(asset_dir, args.gripper, grasps) for _, _, asset_dir, _, grasps in valid_items
-                ]
 
             total_verified_assets = 0
             total_passed = 0
             total_grasps = 0
-            for (entry, aff_path, _asset_dir, data, _grasps), results in zip(valid_items, grouped_results):
 
-                class _StaticVerifier:
-                    def verify_batch(self, _a, _g, _gl):
-                        return results
+            # Flush results incrementally by asset chunks so long batches survive preemption cleanly
+            chunk_cap = max(1, int(args.max_parallel))
+            item_chunks: list[list[tuple[dict[str, Any], Path, Path, dict[str, Any], list[dict[str, Any]]]]] = []
+            cur_chunk: list[tuple[dict[str, Any], Path, Path, dict[str, Any], list[dict[str, Any]]]] = []
+            cur_trials = 0
+            for item in valid_items:
+                n_g = len(item[4])
+                if cur_chunk and cur_trials + n_g > chunk_cap:
+                    item_chunks.append(cur_chunk)
+                    cur_chunk = []
+                    cur_trials = 0
+                cur_chunk.append(item)
+                cur_trials += n_g
+            if cur_chunk:
+                item_chunks.append(cur_chunk)
 
-                updated = apply_verification(
-                    data,
-                    _StaticVerifier(),
-                    gripper_type=args.gripper,
-                    drop_failed=args.drop_failed,
-                )
-                aff_path.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-                glist = updated.get("grasps", {}).get(args.gripper, [])
-                passed = sum(1 for g in glist if g.get("verified"))
-                entry["sim_verified"] = passed
-                entry["sim_total"] = len(glist)
-                total_passed += passed
-                total_grasps += len(glist)
-                if passed > 0:
-                    total_verified_assets += 1
-                print(
-                    f"[verify] {entry.get('asset_id')}: {passed}/{len(glist)} passed for {args.gripper}",
-                    flush=True,
-                )
-            args.manifest.write_text(json.dumps(all_entries, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            for chunk in item_chunks:
+                if isinstance(verifier, IsaacSimGraspVerifier):
+                    grouped_results = verifier.verify_multi_assets(
+                        [(asset_dir, args.gripper, grasps) for _, _, asset_dir, _, grasps in chunk]
+                    )
+                else:
+                    grouped_results = [
+                        verifier.verify_batch(asset_dir, args.gripper, grasps) for _, _, asset_dir, _, grasps in chunk
+                    ]
+
+                for (entry, aff_path, _asset_dir, data, _grasps), results in zip(chunk, grouped_results):
+
+                    class _StaticVerifier:
+                        def verify_batch(self, _a, _g, _gl):
+                            return results
+
+                    updated = apply_verification(
+                        data,
+                        _StaticVerifier(),
+                        gripper_type=args.gripper,
+                        drop_failed=args.drop_failed,
+                    )
+                    aff_path.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                    glist = updated.get("grasps", {}).get(args.gripper, [])
+                    passed = sum(1 for g in glist if g.get("verified"))
+                    entry["sim_verified"] = passed
+                    entry["sim_total"] = len(glist)
+                    total_passed += passed
+                    total_grasps += len(glist)
+                    if passed > 0:
+                        total_verified_assets += 1
+                    print(
+                        f"[verify] {entry.get('asset_id')}: {passed}/{len(glist)} passed for {args.gripper}",
+                        flush=True,
+                    )
+                args.manifest.write_text(json.dumps(all_entries, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             print(
                 f"[verify batch] assets_with_verified={total_verified_assets}/{len(valid_items)} "
                 f"grasps_passed={total_passed}/{total_grasps}",

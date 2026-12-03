@@ -142,6 +142,18 @@ class Layouts(unittest.TestCase):
         targets = {lay["Generalization"]["target"] for _, _, lay in self.layouts}
         self.assertGreaterEqual(len(targets), min(len(self.gen.order), 50))
 
+    def test_new_round_filters_excluded_distractors_while_frozen_round_keeps_them(self):
+        r80 = pick_anything.load_pool(pick_anything.POOL_R80)
+        excluded = pick_anything.excluded(ho.TASK)
+        gen_frozen = hal.Generator(self.tmp.name, distractors=r80, round_="g1d_handover_anything-r1")
+        gen_r3 = hal.Generator(self.tmp.name, distractors=r80, round_="g1d_handover_anything_wb19-r3")
+        frozen_ids = {f"{o['cat']}/{o['idx']:05d}" for o in gen_frozen.pool}
+        r3_ids = {f"{o['cat']}/{o['idx']:05d}" for o in gen_r3.pool}
+        self.assertIn("thor_apple/00021", frozen_ids)
+        for bad in ("thor_apple/00021", "thor_egg/00007", "gso_action_figure/00002"):
+            self.assertNotIn(bad, r3_ids)
+        self.assertFalse(any(o["cat"] in excluded for o in gen_r3.pool))
+
 
 def episode(giver="left", drop=False, clash=False, one_hand=False, wrong=False):
     """Synthetic frames: X (pen, 18 x 2 cm) lifted by the giver, held by both over the midline, carried by the

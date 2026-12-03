@@ -21,7 +21,7 @@ import numpy as np
 from env.reward_manager import block_checks
 from scripts.datagen.plugins.g1d_build_block_pattern import gripper_openness
 from scripts.g1d import scripted_demo as demo
-from scripts.objects import block_patterns, block_sorting
+from scripts.objects import block_sorting
 
 ACCEPTANCE = "block_atomic_v1"
 TAIL = 60  # actions the last command is held after the script ends
@@ -91,7 +91,7 @@ class Episode:
             blocks=blocks,
             categories={k: entries[k]["category"] for k in self.labels},
             paints={k: entries[k]["category_idx"] for k in blocks},
-            sizes={k: list(block_patterns.SIZES[entries[k]["category"]]) for k in blocks},
+            sizes={k: [float(v) for v in env.size(0, k)] for k in blocks},
             table_z=float(env.table_z(0)),
             start={k: [float(v) for v in xy] for k, xy in env.start[0].items()},
         )

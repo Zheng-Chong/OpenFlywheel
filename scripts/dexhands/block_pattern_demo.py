@@ -87,7 +87,9 @@ WUJI = Pinch(
 )
 PINCHES = {
     "g1d_wuji_hand2_2": WUJI,
+    "g1d_wuji_hand2_2_with_glove": WUJI,
     "g1d_wuji_hand2_1": WUJI,  # same kinematics and joints, no tip sensor frames
+    "g1d_wuji_hand2_1_with_glove": WUJI,
     # Sharpa Wave: thumb CMC_FE, CMC_AA, MCP_FE, MCP_AA, IP; index, middle, ring: MCP_FE, MCP_AA, PIP, DIP; pinky CMC,
     # MCP_FE, MCP_AA, PIP, DIP
     "g1d_sharpa_wave": Pinch(

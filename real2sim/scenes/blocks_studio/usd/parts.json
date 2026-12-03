@@ -1,0 +1,135 @@
+{
+ "scene": "blocks_studio",
+ "room": "blocks_studio",
+ "top_z": 0.75,
+ "roles": {
+  "floor": {
+   "parts": [
+    {
+     "path": "Background/Floor",
+     "material": "floor",
+     "uv_m": 1.0
+    }
+   ],
+   "materials": [
+    {
+     "name": "floor",
+     "color": [
+      0.35,
+      0.36,
+      0.37
+     ],
+     "texture": null,
+     "roughness": 0.85,
+     "metallic": 0.0,
+     "tile_m": 1.0
+    }
+   ]
+  },
+  "wall": {
+   "parts": [
+    {
+     "path": "Background/Walls/back",
+     "material": "wall",
+     "uv_m": 1.0
+    },
+    {
+     "path": "Background/Walls/east",
+     "material": "wall",
+     "uv_m": 1.0
+    },
+    {
+     "path": "Background/Walls/west",
+     "material": "wall",
+     "uv_m": 1.0
+    },
+    {
+     "path": "Background/Walls/front",
+     "material": "wall",
+     "uv_m": 1.0
+    }
+   ],
+   "materials": [
+    {
+     "name": "wall",
+     "color": [
+      0.64,
+      0.64,
+      0.62
+     ],
+     "texture": null,
+     "roughness": 0.9,
+     "metallic": 0.0,
+     "tile_m": 1.0
+    }
+   ]
+  },
+  "tabletop": {
+   "parts": [
+    {
+     "path": "Table/Top/slab",
+     "material": "tabletop",
+     "uv_m": 1.0
+    }
+   ],
+   "materials": [
+    {
+     "name": "tabletop",
+     "color": [
+      0.62,
+      0.63,
+      0.61
+     ],
+     "texture": null,
+     "roughness": 0.55,
+     "metallic": 0.0,
+     "tile_m": 1.0
+    }
+   ]
+  }
+ },
+ "lift": {
+  "top_z": 0.75,
+  "split_z": 0.45,
+  "range": [
+   0.62,
+   1.05
+  ],
+  "move": [
+   "Table/Top/slab",
+   "Table/Colliders/top",
+   "Table/Colliders/Legs_pos_rail",
+   "Table/Colliders/Legs_pos_upper",
+   "Table/Colliders/Legs_neg_rail",
+   "Table/Colliders/Legs_neg_upper",
+   "Table/Colliders/Frame_beam",
+   "Table/Legs/pos/rail",
+   "Table/Legs/pos/upper",
+   "Table/Legs/neg/rail",
+   "Table/Legs/neg/upper",
+   "Table/Frame/beam"
+  ],
+  "stretch": [
+   [
+    "Table/Colliders/Legs_pos_lower",
+    0.035,
+    0.45
+   ],
+   [
+    "Table/Colliders/Legs_neg_lower",
+    0.035,
+    0.45
+   ],
+   [
+    "Table/Legs/pos/lower",
+    0.035,
+    0.45
+   ],
+   [
+    "Table/Legs/neg/lower",
+    0.035,
+    0.45
+   ]
+  ]
+ }
+}

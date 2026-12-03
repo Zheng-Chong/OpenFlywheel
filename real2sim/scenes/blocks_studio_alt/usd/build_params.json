@@ -1,0 +1,51 @@
+{
+ "frame": "Z-up, meters; origin on the floor under the tabletop centre; +X along the table; +Y to the wall",
+ "scene": "blocks_studio_alt",
+ "desensitized": true,
+ "company_assets": false,
+ "table": {
+  "top_z": 0.75,
+  "length": 1.2,
+  "width": 0.6,
+  "front_y": -0.3,
+  "thick": 0.02,
+  "physics": {
+   "static_friction": 0.5,
+   "dynamic_friction": 0.4,
+   "restitution": 0.0
+  }
+ },
+ "legs": {
+  "x": 0.48,
+  "y": 0.0,
+  "foot_front": -0.25,
+  "foot_back": 0.25,
+  "upper": [
+   0.055,
+   0.045
+  ],
+  "lower": [
+   0.065,
+   0.055
+  ],
+  "split_z": 0.45,
+  "foot": [
+   0.06,
+   0.035
+  ],
+  "rail_h": 0.03
+ },
+ "room": {
+  "x_w": -3.6,
+  "x_e": 3.6,
+  "y_s": -3.4,
+  "y_n": 1.2,
+  "z_ceiling": 3.0
+ },
+ "layers": {
+  "scene": "scene.usda",
+  "background": "background.usda",
+  "table": "table.usda",
+  "lights": "lights.usda"
+ }
+}

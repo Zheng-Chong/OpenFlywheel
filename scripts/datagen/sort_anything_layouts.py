@@ -55,12 +55,34 @@ def receptacle_maker(assets, top):
     return entry
 
 
+WHOLEBODY_DEFAULT = dict(pal.WHOLEBODY_DEFAULT, target_y=(-0.50, -0.24), receptacle_y=(-0.46, -0.28))
+
+
 class Generator(pal.Generator):
     task = TASK
 
-    def __init__(self, assets, pool=None, receptacles=None, names=None, levels=None, round_=ROUND):
+    def __init__(
+        self,
+        assets,
+        pool=None,
+        receptacles=None,
+        names=None,
+        levels=None,
+        round_=ROUND,
+        wholebody=None,
+        scale_rules=None,
+    ):
         names = names or object_names.load()
-        super().__init__(assets, pla.commercial(pool or pick_anything.load_pool()), names, levels, round_)
+        wb = dict(WHOLEBODY_DEFAULT, **(wholebody if isinstance(wholebody, dict) else {})) if wholebody else None
+        super().__init__(
+            assets,
+            pla.commercial(pool or pick_anything.load_pool()),
+            names,
+            levels,
+            round_,
+            wholebody=wb,
+            scale_rules=scale_rules,
+        )
         self.names = names
         self.settings = sa.ROUNDS[round_.rsplit("-", 1)[-1]]
         cap = self.settings["receptacle_max"]
@@ -71,6 +93,9 @@ class Generator(pal.Generator):
         lv = self.levels
         scale = self.spec["scale"]
         self.spec = dict(sa.SPEC_L2 if lv["spatial"] >= 2 else sa.SPEC_L1, **self.settings["spec"], scale=scale)
+        if self.wholebody:
+            self.spec["target_y"] = tuple(self.wholebody["target_y"])
+            self.spec["receptacle_y"] = tuple(self.wholebody["receptacle_y"])
         self.spare = sa.SPARE if lv["language"] >= 2 else 0.0
         self.same_family = sa.SAME_FAMILY if lv["language"] >= 2 else 0.0
         self.drawn = None
@@ -137,11 +162,36 @@ def main(argv=None):
     parser.add_argument("--units", type=int, default=11, help="units of PER_UNIT layouts per folder")
     parser.add_argument("--levels", default="", help="diagnostics: axis=level,... (the rest at L2)")
     parser.add_argument("--round", default=ROUND, help=f"collection round (default {ROUND})")
+    parser.add_argument(
+        "--pool",
+        type=Path,
+        default=pick_anything.POOL,
+        help=f"pick_anything pool JSON (default {pick_anything.POOL.name})",
+    )
+    parser.add_argument(
+        "--receptacles",
+        type=Path,
+        default=RECEPTACLES,
+        help=f"receptacle pool JSON (default {RECEPTACLES.name})",
+    )
+    parser.add_argument(
+        "--wholebody",
+        action="store_true",
+        help="enable 19D fixed-base wholebody recipe (expanded reach depth y, table height & initial lift/waist)",
+    )
     args = parser.parse_args(argv)
     levels = {k: int(v) for k, v in (item.split("=") for item in args.levels.split(",") if item)}
     if set(levels) - set(pal.DIMS) or not all(0 <= v <= pal.LEVEL for v in levels.values()):
         parser.error(f"--levels: axes of {pal.DIMS} at 0-{pal.LEVEL}")
-    gen = Generator(args.assets, levels=levels, round_=args.round)
+    gen = Generator(
+        args.assets,
+        pool=pick_anything.load_pool(args.pool),
+        receptacles=pa.load_receptacles(args.receptacles),
+        levels=levels,
+        round_=args.round,
+        wholebody=args.wholebody,
+        scale_rules=pal.load_scale_rules(args.pool),
+    )
     print(f"{TASK}: {', '.join(f'{c} {len(v)}' for c, v in sorted(gen.classes.items()))}")
     for folder in range(args.folders[0], args.folders[1] + 1):
         for k in range(args.units):

@@ -1,4 +1,4 @@
-"""Affordance-aware grasp planning and GraspRobot integration for OpenFlywheel.
+"""Affordance-aware grasp planning and GraspRobot integration for BanzhiFlywheel.
 
 Consumes offline-annotated `affordance.json` sidecars (produced by
 `scripts/objects/affordance.py` and optionally physics-verified by
@@ -650,6 +650,7 @@ def make_affordance_grasp_robot_class():
         affordance_exclude_tags: Sequence[str] | None = None
         affordance_prefer_tags: Sequence[str] | Mapping[str, float] | None = None
         affordance_max_approach_z: float | None = -0.35
+        affordance_side_max_approach_z: float | None = None
         affordance_verified_only: bool = False
         affordance_top_k: int = 8
         affordance_temperature: float = 0.0
@@ -669,7 +670,7 @@ def make_affordance_grasp_robot_class():
             self.affordance_label_policies: dict[str, dict[str, Any]] = {
                 str(k): dict(v) for k, v in (label_policies or {}).items()
             }
-            env_aff_dir = os.environ.get("OPENFLYWHEEL_AFFORDANCE_DIR", "").strip()
+            env_aff_dir = os.environ.get("BZF_AFFORDANCE_DIR", "").strip()
             resolved_aff_dir = affordance_dir if affordance_dir is not None else (env_aff_dir or None)
             self.affordance_dir = Path(resolved_aff_dir) if resolved_aff_dir is not None else None
             self.assets_root = Path(assets_root) if assets_root is not None else None
@@ -708,7 +709,7 @@ def make_affordance_grasp_robot_class():
                         sidecar2 = self.assets_root / Path(usd_path).parent / "affordance.json"
                         if sidecar2.is_file():
                             return load_affordance(sidecar2)
-                # Standard OpenFlywheel layout entry: category + category_idx
+                # Standard BanzhiFlywheel layout entry: category + category_idx
                 if cat is not None and idx is not None:
                     from env.global_configs import ASSETS_PATH, object_dir
 
@@ -734,7 +735,7 @@ def make_affordance_grasp_robot_class():
             return 1.0
 
         def _iter_rigid_entries(self) -> list[Mapping[str, Any]]:
-            # Canonical OpenFlywheel scene layout: env.scene_manager.config["env0"]["Rigid"] = {cat: [entry, ...]}
+            # Canonical BanzhiFlywheel scene layout: env.scene_manager.config["env0"]["Rigid"] = {cat: [entry, ...]}
             # Note: scene_manager.config uses omegaconf DictConfig/ListConfig (Mapping/Sequence, NOT dict/list).
             sm = getattr(self.env, "scene_manager", None)
             cfg = getattr(sm, "config", None)
@@ -821,27 +822,50 @@ def make_affordance_grasp_robot_class():
                 prefer_tags if prefer_tags is not None else lbl_pol.get("prefer_tags", self.affordance_prefer_tags)
             )
 
-            aff_candidates = []
-            for a in arms:
-                pref_yaw = prefer[a.arm_key] if (prefer is not None and a.arm_key in prefer) else None
-                planned = self.planner.plan_grasps(
-                    aff,
-                    obj_pos,
-                    obj_quat,
-                    scale=scale,
-                    table_z=float(bottom),
-                    part_tags=eff_part_tags,
-                    exclude_tags=eff_exclude_tags,
-                    prefer_tags=eff_prefer_tags,
-                    verified_only=self.affordance_verified_only,
-                    prefer_yaw=pref_yaw,
-                    obstacles=obstacles,
-                    top_k=self.affordance_top_k,
-                    sample_temperature=self.affordance_temperature,
-                )
-                own = "" if a is first else "other hand, "
-                for pg in planned:
-                    aff_candidates.append((a, pg.rotation, pg.position, pg.width, f"{own}{pg.name}"))
+            def _collect_aff_cands():
+                out = []
+                for a in arms:
+                    pref_yaw = prefer[a.arm_key] if (prefer is not None and a.arm_key in prefer) else None
+                    planned = self.planner.plan_grasps(
+                        aff,
+                        obj_pos,
+                        obj_quat,
+                        scale=scale,
+                        table_z=float(bottom),
+                        part_tags=eff_part_tags,
+                        exclude_tags=eff_exclude_tags,
+                        prefer_tags=eff_prefer_tags,
+                        verified_only=self.affordance_verified_only,
+                        prefer_yaw=pref_yaw,
+                        obstacles=obstacles,
+                        top_k=self.affordance_top_k,
+                        sample_temperature=self.affordance_temperature,
+                    )
+                    own = "" if a is first else "other hand, "
+                    for pg in planned:
+                        out.append((a, pg.rotation, pg.position, pg.width, f"{own}{pg.name}"))
+                return out
+
+            aff_candidates = _collect_aff_cands()
+            side_max_z = getattr(self, "affordance_side_max_approach_z", None)
+            max_bbox_w = self.planner.spec.max_width
+            is_wide_for_bbox = not any(float(c[3]) <= max_bbox_w for c in fallback)
+            if (
+                side_max_z is not None
+                and float(side_max_z) > float(self.planner.max_approach_z)
+                and (not aff_candidates or is_wide_for_bbox)
+            ):
+                old_z = self.planner.max_approach_z
+                self.planner.max_approach_z = float(side_max_z)
+                try:
+                    relaxed = _collect_aff_cands()
+                finally:
+                    self.planner.max_approach_z = old_z
+                seen_names = {c[4] for c in aff_candidates}
+                for cand in relaxed:
+                    if cand[4] not in seen_names:
+                        aff_candidates.append(cand)
+                        seen_names.add(cand[4])
 
             print(
                 f"[affordance_grasp] resolved {aff.get('asset_id')} for {label}: "
@@ -896,12 +920,19 @@ def make_affordance_grasp_robot_class():
                     if m[0] <= demo.GRASP_TOL[0] and m[1] <= demo.GRASP_TOL[1]:
                         return c, m
                     misses.append((m, c))
-            # No affordance candidate within tolerance: defer to GraspRobot41's default choice
+            # No affordance candidate within tolerance: defer to GraspRobot41's BBox choice only when the
+            # object actually fits inside the gripper's max grasp width (never pick impossible >70 mm BBox over
+            # a verified affordance grasp on wide objects).
             non_aff = [c for c in cands if not _is_affordance_name(c[4])]
-            if non_aff:
-                return super().choose(non_aff, lift)
-            m, c = min(misses, key=lambda mc: mc[0][0])
-            return c, m
+            planner = getattr(self, "planner", None)
+            max_bbox_w = planner.spec.max_width if planner is not None else 0.070
+            graspable_non_aff = [c for c in non_aff if float(c[3]) <= max_bbox_w]
+            if graspable_non_aff:
+                return super().choose(graspable_non_aff, lift)
+            if misses:
+                m, c = min(misses, key=lambda mc: mc[0][0])
+                return c, m
+            return super().choose(non_aff, lift)
 
         def pick(
             self,
@@ -1061,6 +1092,7 @@ def make_affordance_place_robot_class(task_name: str = "place"):
         affordance_exclude_tags = policy["exclude_tags"]
         affordance_prefer_tags = policy["prefer_tags"]
         affordance_max_approach_z = policy["max_approach_z"]
+        affordance_side_max_approach_z = 0.15
 
         def _command(self, arm, point, rot, grip):
             if not self.placing:

@@ -391,3 +391,41 @@ def test_right_hand_capsules_mirror_mass_routing_and_empty_pts():
     v_cube, f_cube = _make_box_mesh(0.030, 0.030, 0.030)
     cube_grasps = dex_aff.generate_sharpa_wave_grasps(v_cube, f_cube, max_grasps=28, seed=0, kin=kin)
     assert any(g["grasp_type"] == "tripod_pinch" and g["approach_dir"][2] <= -0.95 for g in cube_grasps)
+
+
+def test_elongated_flat_and_tall_narrow_tripod_pinch_generation():
+    kin = dex_aff.get_sharpa_kinematics()
+
+    # 1. Thin flat elongated bar (pen / hand_tool / tableware geometry: 180 x 20 x 22 mm)
+    v_pen, f_pen = _make_box_mesh(0.180, 0.020, 0.022)
+    res_pen = dex_aff.annotate_mesh_sharpa_wave(
+        v_pen, f_pen, asset_id="Rigid/pen/00000", max_grasps=28, seed=0, kin=kin
+    )
+    errs, _ = aff.validate_affordance(res_pen)
+    assert errs == [], f"pen validation errors: {errs}"
+    pen_tp = [g for g in res_pen["grasps"]["sharpa_wave"] if g["grasp_type"] == "tripod_pinch"]
+    assert len(pen_tp) >= 4
+    # Must include off-center end_grip grasps on both sides of the long axis for bimanual handover
+    end_xs = [g["position"][0] for g in pen_tp if g["part_tag"] == "end_grip"]
+    assert any(x > 0.025 for x in end_xs) and any(x < -0.025 for x in end_xs)
+
+    # 2. Tall narrow box (packaging geometry: 36 x 135 x 185 mm)
+    v_tall, f_tall = _make_box_mesh(0.036, 0.135, 0.185)
+    res_tall = dex_aff.annotate_mesh_sharpa_wave(
+        v_tall, f_tall, asset_id="Rigid/packaging/00209", max_grasps=28, seed=0, kin=kin
+    )
+    errs, _ = aff.validate_affordance(res_tall)
+    assert errs == []
+    tall_tp = [g for g in res_tall["grasps"]["sharpa_wave"] if g["grasp_type"] == "tripod_pinch"]
+    assert len(tall_tp) >= 4
+    assert any(g["position"][2] > 0.04 for g in tall_tp)
+
+    # 3. Heavy flat elongated object (car geometry: 135 x 58 x 38 mm, mass=0.45 kg) retains tripod_pinch
+    v_car, f_car = _make_box_mesh(0.135, 0.058, 0.038)
+    res_car = dex_aff.annotate_mesh_sharpa_wave(
+        v_car, f_car, asset_id="Rigid/car/00003", metadata={"mass": 0.45}, max_grasps=28, seed=0, kin=kin
+    )
+    errs, _ = aff.validate_affordance(res_car)
+    assert errs == []
+    car_tp = [g for g in res_car["grasps"]["sharpa_wave"] if g["grasp_type"] == "tripod_pinch"]
+    assert len(car_tp) >= 4

@@ -13,6 +13,7 @@ from collections import defaultdict
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,6 +21,11 @@ sys.path.insert(0, str(ROOT))
 from scripts.datagen.pick_anything_v2_index import NONCOMMERCIAL, source  # noqa: E402
 
 HEAD = "## Object sources and licenses"
+_NONCOMMERCIAL_LIC_RE = re.compile(r"(?:^|[^a-z])nc(?:[^a-z]|$)|non-?commercial")
+
+
+def _is_noncommercial_license(lic):
+    return lic in NONCOMMERCIAL or bool(_NONCOMMERCIAL_LIC_RE.search(lic.lower()))
 
 
 def receptacle_sources(path):
@@ -35,13 +41,20 @@ def tally(qualities, recs):
     added = defaultdict(int)
     for q in qualities:
         for label, (cat, idx) in q["objects"].items():
+            key = (cat, int(idx))
             if label == "receptacle":
-                lib, lic, joined = recs[(cat, idx)]
+                lib, lic, joined = recs[key]
                 role, added[joined] = "receptacle", added[joined] + 1
-            else:
-                role = "target" if label == "target" else "distractor"
+            elif label == "target":
+                role = "target"
                 lib, lic = source(cat)
-            seen[role][(lib, lic)].add((cat, idx))
+            else:
+                role = "distractor"
+                if key in recs:
+                    lib, lic, _ = recs[key]
+                else:
+                    lib, lic = source(cat)
+            seen[role][(lib, lic)].add(key)
             eps[role][(lib, lic)] += 1
     return {r: {k: [len(v), eps[r][k]] for k, v in seen[r].items()} for r in seen}, dict(added)
 
@@ -56,7 +69,7 @@ def section(counts, added, episodes, new_in=None):
         lines.append("")
     if new_in:
         lines += [f"Receptacles added in {new_in}: {added.get(new_in, 0)} of the {episodes} episodes.", ""]
-    nc = sorted({lic for role in counts.values() for _, lic in role if lic in NONCOMMERCIAL})
+    nc = sorted({lic for role in counts.values() for _, lic in role if _is_noncommercial_license(lic)})
     lines.append(
         f"Non-commercial licenses on the table: {', '.join(nc)}."
         if nc

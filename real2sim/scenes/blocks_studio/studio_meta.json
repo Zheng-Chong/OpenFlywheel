@@ -1,0 +1,20 @@
+{
+  "scene": "blocks_studio",
+  "room": "blocks_studio",
+  "description": "Desensitized neutral matte studio aligned to Shenzhen 0.75 m desk geometry (Train / L0-L2)",
+  "profile": "studio_train",
+  "desensitized": true,
+  "company_assets": false,
+  "aligned_workstation": "g1d_shenzhen_lab",
+  "table": {
+    "length": 1.2,
+    "width": 0.6,
+    "top_z": 0.75,
+    "thick": 0.02
+  },
+  "table_physics": {
+    "static_friction": 0.5,
+    "dynamic_friction": 0.4,
+    "restitution": 0.0
+  }
+}

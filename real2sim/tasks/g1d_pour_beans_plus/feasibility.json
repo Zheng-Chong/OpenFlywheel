@@ -1,23 +1,32 @@
 {
- "note": "Cups the scripted expert can pour (cup_pool.py split --feasible), from the feasibility batches of 2026-11-04 (<gpu-server>/<gpu-server> batch/feas_train_office, feas_train_shenzhen, feas_probe; expert 03d875d). Excluded: beans leave the cup through its wall or floor >= 2 per use (thin collision walls), never task_success, or never run (no probe scale the expert holds). The twin plastic_cup/00000 is kept (1.35 per use).",
+ "note": "Cups the scripted expert can pour (cup_pool.py split --feasible), from the feasibility batches of 2026-11-04 (5090-2/5090-4 batch/feas_train_office, feas_train_shenzhen, feas_probe; expert 03d875d). Excluded: beans leave the cup through its wall or floor >= 2 per use (thin collision walls), never task_success, or never run (no probe scale the expert holds). The twin plastic_cup/00000 is kept (1.35 per use). 2026-11-21: 18 excluded cups passed a rescreen under the 2026-11-18 physics and joined feasible (rescreen_20261121).",
  "leak_beans_per_use_max": 2,
  "feasible": [
   "Real2Sim/Clutter/metal_cup/00000",
   "Real2Sim/Clutter/metal_cup/00001",
+  "Real2Sim/Clutter/metal_cup/00002",
   "Real2Sim/Clutter/metal_cup/00003",
   "Real2Sim/Clutter/metal_cup/00004",
+  "Real2Sim/Clutter/metal_cup/00005",
   "Real2Sim/Clutter/metal_cup/00006",
   "Real2Sim/Clutter/paper_cup/00000",
   "Real2Sim/Clutter/paper_cup/00001",
   "Real2Sim/Clutter/paper_cup/00002",
   "Real2Sim/Clutter/paper_cup/00005",
+  "Real2Sim/Clutter/paper_cup/00006",
+  "Real2Sim/Rigid/ceramic_cup/00000",
   "Real2Sim/Rigid/ceramic_cup/00001",
   "Real2Sim/Rigid/ceramic_cup/00002",
+  "Real2Sim/Rigid/ceramic_cup/00003",
   "Real2Sim/Rigid/ceramic_cup/00004",
   "Real2Sim/Rigid/ceramic_cup/00006",
   "Real2Sim/Rigid/measuring_cup/00002",
+  "Real2Sim/Rigid/measuring_cup/00004",
+  "Real2Sim/Rigid/measuring_cup/00005",
   "Real2Sim/Rigid/plastic_cup/00000",
   "Real2Sim/Rigid/plastic_cup/00001",
+  "Real2Sim/Rigid/plastic_cup/00003",
+  "Real2Sim/Rigid/plastic_cup/00008",
   "Real2Sim/Rigid/tapered_cup/00000",
   "Real2Sim/Rigid/tapered_cup/00001",
   "Real2Sim/Rigid/tapered_cup/00002",
@@ -38,6 +47,7 @@
   "Real2Sim/Rigid/wide_cup/00002",
   "Real2Sim/Rigid/wide_cup/00003",
   "Real2Sim/Rigid/wide_cup/00004",
+  "Real2Sim/Rigid/wide_cup/00005",
   "RoboDojo/Clutter/cup/00003",
   "RoboDojo/Rigid/cup/00001",
   "RoboDojo/Rigid/geniesim_benchmark_cup_benchmark_cup_105/00000",
@@ -45,11 +55,15 @@
   "RoboDojo/Rigid/geniesim_benchmark_cup_benchmark_cup_107/00000",
   "RoboDojo/Rigid/geniesim_benchmark_cup_benchmark_cup_112/00000",
   "RoboDojo/Rigid/geniesim_genie_papercup/00000",
+  "RoboDojo/Rigid/geniesim_iros_pen_cup_iros_pen_cup_000/00000",
   "RoboDojo/Rigid/mug/00002",
   "RoboDojo/Rigid/mug/00004",
+  "RoboDojo/Rigid/mug/00005",
   "RoboDojo/Rigid/mug/00006",
   "RoboDojo/Rigid/mug/00007",
   "RoboDojo/Rigid/mug/00009",
+  "RoboDojo/Rigid/mug/00013",
+  "RoboDojo/Rigid/mug/00015",
   "RoboDojo/Rigid/mug/00017",
   "RoboDojo/Rigid/simready_dishware_cup_paper_a01/00000",
   "RoboDojo/Rigid/simready_dishware_cup_tea_a01/00000",
@@ -62,44 +76,34 @@
   "RoboDojo/Rigid/simready_kitchenware_cup_a01/00000",
   "RoboDojo/Rigid/simready_kitchenware_cup_b01/00000",
   "RoboDojo/Rigid/simready_kitchenware_mug_b01/00000",
+  "RoboDojo/Rigid/simready_kitchenware_mug_c01/00000",
   "RoboDojo/Rigid/simready_kitchenware_mug_e01/00000",
   "RoboDojo/Rigid/simready_kitchenware_mug_h01/00000",
   "RoboDojo/Rigid/simready_kitchenware_mug_i01/00000",
+  "RoboDojo/Rigid/simready_kitchenware_mug_k01/00000",
   "RoboDojo/Rigid/simready_kitchenware_mug_m01/00000",
   "RoboDojo/Rigid/simready_kitchenware_mug_n01/00000",
   "RoboDojo/Rigid/simready_kitchenware_mug_o01/00000",
-  "RoboDojo/Rigid/simready_kitchenware_mug_q01/00000"
+  "RoboDojo/Rigid/simready_kitchenware_mug_p01/00000",
+  "RoboDojo/Rigid/simready_kitchenware_mug_q01/00000",
+  "RoboDojo/Rigid/simready_kitchenware_mug_r01/00000"
  ],
  "excluded": {
   "leaky": [
-   "ceramic_cup/00000",
-   "ceramic_cup/00003",
    "cup/00007",
    "measuring_cup/00001",
    "measuring_cup/00003",
-   "measuring_cup/00004",
-   "measuring_cup/00005",
-   "metal_cup/00002",
-   "metal_cup/00005",
-   "mug/00005",
    "mug/00011",
    "mug/00012",
-   "mug/00013",
-   "mug/00015",
    "paper_cup/00004",
-   "paper_cup/00006",
    "plastic_cup/00002",
-   "plastic_cup/00003",
    "plastic_cup/00004",
    "plastic_cup/00005",
    "plastic_cup/00006",
    "plastic_cup/00007",
-   "plastic_cup/00008",
    "simready_dishware_glass_wine_a01/00000",
    "simready_kitchenware_cup_c01/00000",
-   "simready_kitchenware_mug_k01/00000",
-   "wave_curve_cup/00003",
-   "wide_cup/00005"
+   "wave_curve_cup/00003"
   ],
   "never": [
    "mug/00011",
@@ -117,7 +121,6 @@
    "geniesim_benchmark_beer_mug_benchmark_beer_mug_009/00000",
    "geniesim_benchmark_cup_benchmark_cup_043/00000",
    "geniesim_genie_markcup/00000",
-   "geniesim_iros_pen_cup_iros_pen_cup_000/00000",
    "mug/00000",
    "mug/00001",
    "mug/00003",
@@ -130,12 +133,9 @@
    "paper_cup/00003",
    "plastic_cup/00009",
    "simready_kitchenware_mug_a01/00000",
-   "simready_kitchenware_mug_c01/00000",
    "simready_kitchenware_mug_f01/00000",
    "simready_kitchenware_mug_g01/00000",
-   "simready_kitchenware_mug_l01/00000",
-   "simready_kitchenware_mug_p01/00000",
-   "simready_kitchenware_mug_r01/00000"
+   "simready_kitchenware_mug_l01/00000"
   ]
  },
  "leak": {
@@ -623,6 +623,195 @@
    "rate": 0.0,
    "leak": 0,
    "uses": 1
+  }
+ },
+ "rescreen_20261121": {
+  "note": "Rescreen of the excluded cups (2026-11-21): the 30 of split.excluded that load, are not in a held family or grasps.json drop, and have a holdable probe scale, 4 cycles of pour_beans_plus_layouts.py exam (each cup source and target in each hand twice), capsule beans, the physics of 2026-11-18 (g1d_beans_rigid_sim: 32 partitions, CCD, thin walls thickened), grasp exam plugin over expert v7's script (jobs 12382 / 12383). Passed: every grasp cell and both pours at >= 90% (scripts/datagen/grasp_exam.py) and beans through the wall or floor < 2 per use; these moved to cups.json split.train, the grasps.json entries the exam used kept.",
+  "passed": [
+   "Real2Sim/Clutter/metal_cup/00002",
+   "Real2Sim/Clutter/metal_cup/00005",
+   "Real2Sim/Clutter/paper_cup/00006",
+   "Real2Sim/Rigid/ceramic_cup/00000",
+   "Real2Sim/Rigid/ceramic_cup/00003",
+   "Real2Sim/Rigid/measuring_cup/00004",
+   "Real2Sim/Rigid/measuring_cup/00005",
+   "Real2Sim/Rigid/plastic_cup/00003",
+   "Real2Sim/Rigid/plastic_cup/00008",
+   "Real2Sim/Rigid/wide_cup/00005",
+   "RoboDojo/Rigid/geniesim_iros_pen_cup_iros_pen_cup_000/00000",
+   "RoboDojo/Rigid/mug/00005",
+   "RoboDojo/Rigid/mug/00013",
+   "RoboDojo/Rigid/mug/00015",
+   "RoboDojo/Rigid/simready_kitchenware_mug_c01/00000",
+   "RoboDojo/Rigid/simready_kitchenware_mug_k01/00000",
+   "RoboDojo/Rigid/simready_kitchenware_mug_p01/00000",
+   "RoboDojo/Rigid/simready_kitchenware_mug_r01/00000"
+  ],
+  "leak": {
+   "Real2Sim/Clutter/metal_cup/00002": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "Real2Sim/Clutter/metal_cup/00005": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "Real2Sim/Clutter/paper_cup/00004": {
+    "rate": 4.0,
+    "leak": 32,
+    "uses": 8
+   },
+   "Real2Sim/Clutter/paper_cup/00006": {
+    "rate": 1.88,
+    "leak": 15,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/ceramic_cup/00000": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/ceramic_cup/00003": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/measuring_cup/00001": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/measuring_cup/00003": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/measuring_cup/00004": {
+    "rate": 0.12,
+    "leak": 1,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/measuring_cup/00005": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/plastic_cup/00002": {
+    "rate": 2.75,
+    "leak": 22,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/plastic_cup/00003": {
+    "rate": 1.38,
+    "leak": 11,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/plastic_cup/00004": {
+    "rate": 2.75,
+    "leak": 22,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/plastic_cup/00005": {
+    "rate": 1.12,
+    "leak": 9,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/plastic_cup/00006": {
+    "rate": 2.12,
+    "leak": 17,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/plastic_cup/00007": {
+    "rate": 0.88,
+    "leak": 7,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/plastic_cup/00008": {
+    "rate": 0.38,
+    "leak": 3,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/tumbler/00002": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "Real2Sim/Rigid/wide_cup/00005": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "RoboDojo/Rigid/cup/00007": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "RoboDojo/Rigid/geniesim_iros_pen_cup_iros_pen_cup_000/00000": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "RoboDojo/Rigid/mug/00005": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "RoboDojo/Rigid/mug/00012": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "RoboDojo/Rigid/mug/00013": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "RoboDojo/Rigid/mug/00015": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "RoboDojo/Rigid/simready_kitchenware_cup_c01/00000": {
+    "rate": 5.88,
+    "leak": 47,
+    "uses": 8
+   },
+   "RoboDojo/Rigid/simready_kitchenware_mug_c01/00000": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "RoboDojo/Rigid/simready_kitchenware_mug_k01/00000": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "RoboDojo/Rigid/simready_kitchenware_mug_p01/00000": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   },
+   "RoboDojo/Rigid/simready_kitchenware_mug_r01/00000": {
+    "rate": 0.0,
+    "leak": 0,
+    "uses": 8
+   }
+  },
+  "failed": {
+   "Real2Sim/Clutter/paper_cup/00004": "leak >= 2 per use",
+   "Real2Sim/Rigid/plastic_cup/00002": "leak >= 2 per use",
+   "Real2Sim/Rigid/plastic_cup/00006": "leak >= 2 per use",
+   "RoboDojo/Rigid/simready_kitchenware_cup_c01/00000": "leak >= 2 per use",
+   "Real2Sim/Rigid/measuring_cup/00001": "grasp or pour cell < 90%",
+   "Real2Sim/Rigid/measuring_cup/00003": "grasp or pour cell < 90%",
+   "Real2Sim/Rigid/plastic_cup/00004": "grasp or pour cell < 90%",
+   "Real2Sim/Rigid/plastic_cup/00005": "grasp or pour cell < 90%",
+   "Real2Sim/Rigid/plastic_cup/00007": "grasp or pour cell < 90%",
+   "Real2Sim/Rigid/tumbler/00002": "grasp or pour cell < 90%",
+   "RoboDojo/Rigid/cup/00007": "grasp or pour cell < 90%",
+   "RoboDojo/Rigid/mug/00012": "grasp or pour cell < 90%"
   }
  }
 }

@@ -1,0 +1,4341 @@
+{
+ "rules": {
+  "long": 0.1,
+  "mass": 0.45
+ },
+ "shift_min": 0.035,
+ "end": 0.015,
+ "grip_gap": 0.07,
+ "scanned": 1188,
+ "release": 80,
+ "source_pool": "pick_anything_pool_r80.json",
+ "objects": [
+  {
+   "cat": "car",
+   "idx": 1,
+   "family": "toy",
+   "name": "toy car",
+   "size": [
+    0.068,
+    0.1764,
+    0.048
+   ],
+   "mass": 0.45,
+   "shift": 0.0441
+  },
+  {
+   "cat": "car",
+   "idx": 3,
+   "family": "toy",
+   "name": "toy car",
+   "size": [
+    0.1353,
+    0.0582,
+    0.04
+   ],
+   "mass": 0.45,
+   "shift": 0.035
+  },
+  {
+   "cat": "car",
+   "idx": 4,
+   "family": "toy",
+   "name": "toy police car",
+   "size": [
+    0.1456,
+    0.0654,
+    0.045
+   ],
+   "mass": 0.45,
+   "shift": 0.0364
+  },
+  {
+   "cat": "car",
+   "idx": 6,
+   "family": "toy",
+   "name": "toy car",
+   "size": [
+    0.1178,
+    0.06,
+    0.038
+   ],
+   "mass": 0.45,
+   "shift": 0.035
+  },
+  {
+   "cat": "car",
+   "idx": 7,
+   "family": "toy",
+   "name": "toy car",
+   "size": [
+    0.1288,
+    0.0576,
+    0.036
+   ],
+   "mass": 0.45,
+   "shift": 0.035
+  },
+  {
+   "cat": "fmb_assembly_part",
+   "idx": 0,
+   "family": "part",
+   "name": "plate part",
+   "size": [
+    0.03,
+    0.1,
+    0.1
+   ],
+   "mass": 0.1332,
+   "shift": 0.035,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
+  },
+  {
+   "cat": "fmb_assembly_part",
+   "idx": 1,
+   "family": "part",
+   "name": "bar part",
+   "size": [
+    0.2,
+    0.037,
+    0.037
+   ],
+   "mass": 0.1643,
+   "shift": 0.05
+  },
+  {
+   "cat": "fmb_assembly_part",
+   "idx": 2,
+   "family": "part",
+   "name": "plate part",
+   "size": [
+    0.03,
+    0.161,
+    0.1
+   ],
+   "mass": 0.1377,
+   "shift": 0.0403
+  },
+  {
+   "cat": "fmb_assembly_part",
+   "idx": 3,
+   "family": "part",
+   "name": "plate part",
+   "size": [
+    0.03,
+    0.1,
+    0.1
+   ],
+   "mass": 0.1332,
+   "shift": 0.035
+  },
+  {
+   "cat": "fmb_assembly_part",
+   "idx": 4,
+   "family": "part",
+   "name": "plate part",
+   "size": [
+    0.18,
+    0.03,
+    0.1
+   ],
+   "mass": 0.1442,
+   "shift": 0.045,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 3/3 screening episodes"
+  },
+  {
+   "cat": "fmb_assembly_part",
+   "idx": 5,
+   "family": "part",
+   "name": "plate part",
+   "size": [
+    0.03,
+    0.1,
+    0.1
+   ],
+   "mass": 0.1476,
+   "shift": 0.035
+  },
+  {
+   "cat": "fmb_assembly_part",
+   "idx": 8,
+   "family": "part",
+   "name": "bar part",
+   "size": [
+    0.037,
+    0.2,
+    0.037
+   ],
+   "mass": 0.1643,
+   "shift": 0.05
+  },
+  {
+   "cat": "fmb_assembly_part",
+   "idx": 9,
+   "family": "part",
+   "name": "bar part",
+   "size": [
+    0.037,
+    0.2,
+    0.037
+   ],
+   "mass": 0.1643,
+   "shift": 0.05
+  },
+  {
+   "cat": "fmb_assembly_part",
+   "idx": 10,
+   "family": "part",
+   "name": "plate part",
+   "size": [
+    0.156,
+    0.03,
+    0.1
+   ],
+   "mass": 0.1255,
+   "shift": 0.039
+  },
+  {
+   "cat": "fmb_assembly_part",
+   "idx": 11,
+   "family": "part",
+   "name": "plate part",
+   "size": [
+    0.156,
+    0.03,
+    0.1
+   ],
+   "mass": 0.1255,
+   "shift": 0.039
+  },
+  {
+   "cat": "game_controller",
+   "idx": 0,
+   "family": "electronics",
+   "name": "game controller",
+   "size": [
+    0.13,
+    0.062,
+    0.057
+   ],
+   "mass": 0.16,
+   "shift": 0.035,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
+  },
+  {
+   "cat": "game_controller",
+   "idx": 2,
+   "family": "electronics",
+   "name": "game controller",
+   "size": [
+    0.13,
+    0.0467,
+    0.044
+   ],
+   "mass": 0.1469,
+   "shift": 0.035,
+   "screened_out": "accepted in 0/19 round 1 episodes (game controllers 0/95)"
+  },
+  {
+   "cat": "game_controller",
+   "idx": 4,
+   "family": "electronics",
+   "name": "game controller",
+   "size": [
+    0.104,
+    0.0489,
+    0.044
+   ],
+   "mass": 0.0999,
+   "shift": 0.035,
+   "screened_out": "accepted in 0/3 round 1 episodes (game controllers 0/95)"
+  },
+  {
+   "cat": "game_controller",
+   "idx": 5,
+   "family": "electronics",
+   "name": "game controller",
+   "size": [
+    0.1625,
+    0.056,
+    0.0543
+   ],
+   "mass": 0.2334,
+   "shift": 0.0406,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 42/73 round 1 episodes"
+  },
+  {
+   "cat": "gso_action_figure",
+   "idx": 2,
+   "family": "toy",
+   "name": "action figure",
+   "size": [
+    0.1368,
+    0.0641,
+    0.0927
+   ],
+   "mass": 0.0338,
+   "shift": 0.035,
+   "screened_out": "excluded: pick_anything.EXCLUDED for handover (auto parts)"
+  },
+  {
+   "cat": "gso_action_figure",
+   "idx": 4,
+   "family": "toy",
+   "name": "action figure",
+   "size": [
+    0.1005,
+    0.0555,
+    0.0981
+   ],
+   "mass": 0.0208,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_action_figure",
+   "idx": 8,
+   "family": "toy",
+   "name": "action figure",
+   "size": [
+    0.1418,
+    0.0474,
+    0.1143
+   ],
+   "mass": 0.0222,
+   "shift": 0.0355
+  },
+  {
+   "cat": "gso_action_figure",
+   "idx": 13,
+   "family": "toy",
+   "name": "animal figure",
+   "size": [
+    0.1146,
+    0.0434,
+    0.0704
+   ],
+   "mass": 0.0225,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_consumer_goods",
+   "idx": 31,
+   "family": "goods",
+   "name": "packaged product",
+   "size": [
+    0.1105,
+    0.0205,
+    0.0207
+   ],
+   "mass": 0.01,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_consumer_goods",
+   "idx": 43,
+   "family": "goods",
+   "name": "packaged product",
+   "size": [
+    0.139,
+    0.0632,
+    0.164
+   ],
+   "mass": 0.2862,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_consumer_goods",
+   "idx": 44,
+   "family": "goods",
+   "name": "packaged product",
+   "size": [
+    0.1034,
+    0.0529,
+    0.1399
+   ],
+   "mass": 0.1487,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_consumer_goods",
+   "idx": 61,
+   "family": "goods",
+   "name": "packaged product",
+   "size": [
+    0.1023,
+    0.0393,
+    0.0841
+   ],
+   "mass": 0.0662,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_consumer_goods",
+   "idx": 98,
+   "family": "goods",
+   "name": "packaged product",
+   "size": [
+    0.1623,
+    0.0664,
+    0.0399
+   ],
+   "mass": 0.1626,
+   "shift": 0.0406
+  },
+  {
+   "cat": "gso_consumer_goods",
+   "idx": 108,
+   "family": "goods",
+   "name": "packaged product",
+   "size": [
+    0.1388,
+    0.0617,
+    0.163
+   ],
+   "mass": 0.2817,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_consumer_goods",
+   "idx": 109,
+   "family": "goods",
+   "name": "packaged product",
+   "size": [
+    0.1119,
+    0.0501,
+    0.1641
+   ],
+   "mass": 0.1867,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_consumer_goods",
+   "idx": 117,
+   "family": "goods",
+   "name": "packaged product",
+   "size": [
+    0.138,
+    0.0589,
+    0.1646
+   ],
+   "mass": 0.2747,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_consumer_goods",
+   "idx": 180,
+   "family": "goods",
+   "name": "packaged product",
+   "size": [
+    0.1061,
+    0.0667,
+    0.105
+   ],
+   "mass": 0.1462,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_consumer_goods",
+   "idx": 185,
+   "family": "item",
+   "name": "packaged product",
+   "size": [
+    0.1061,
+    0.0658,
+    0.105
+   ],
+   "mass": 0.2641,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_consumer_goods",
+   "idx": 198,
+   "family": "toiletry",
+   "name": "personal care product",
+   "size": [
+    0.1039,
+    0.0571,
+    0.1182
+   ],
+   "mass": 0.2651,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_consumer_goods",
+   "idx": 203,
+   "family": "item",
+   "name": "packaged product",
+   "size": [
+    0.1505,
+    0.0325,
+    0.0843
+   ],
+   "mass": 0.0868,
+   "shift": 0.0376
+  },
+  {
+   "cat": "gso_consumer_goods",
+   "idx": 207,
+   "family": "container",
+   "name": "storage box",
+   "size": [
+    0.1221,
+    0.0494,
+    0.1687
+   ],
+   "mass": 0.2042,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_object",
+   "idx": 49,
+   "family": "object",
+   "name": "household item",
+   "size": [
+    0.1475,
+    0.0445,
+    0.127
+   ],
+   "mass": 0.3334,
+   "shift": 0.0369
+  },
+  {
+   "cat": "gso_object",
+   "idx": 107,
+   "family": "object",
+   "name": "household item",
+   "size": [
+    0.1912,
+    0.0638,
+    0.0505
+   ],
+   "mass": 0.1028,
+   "shift": 0.0478
+  },
+  {
+   "cat": "gso_object",
+   "idx": 142,
+   "family": "object",
+   "name": "household item",
+   "size": [
+    0.1179,
+    0.0507,
+    0.115
+   ],
+   "mass": 0.0724,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_toy",
+   "idx": 37,
+   "family": "toy",
+   "name": "children toy",
+   "size": [
+    0.127,
+    0.058,
+    0.028
+   ],
+   "mass": 0.0158,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_toy",
+   "idx": 51,
+   "family": "toy",
+   "name": "children toy",
+   "size": [
+    0.1371,
+    0.0335,
+    0.0967
+   ],
+   "mass": 0.0363,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_toy",
+   "idx": 89,
+   "family": "toy",
+   "name": "children toy",
+   "size": [
+    0.1586,
+    0.0544,
+    0.152
+   ],
+   "mass": 0.1281,
+   "shift": 0.0396
+  },
+  {
+   "cat": "gso_toy",
+   "idx": 121,
+   "family": "stationery",
+   "name": "stationery item",
+   "size": [
+    0.1945,
+    0.0639,
+    0.0657
+   ],
+   "mass": 0.067,
+   "shift": 0.0486
+  },
+  {
+   "cat": "gso_toy",
+   "idx": 129,
+   "family": "toy",
+   "name": "everyday toy",
+   "size": [
+    0.1376,
+    0.0411,
+    0.0601
+   ],
+   "mass": 0.0372,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_toy",
+   "idx": 132,
+   "family": "toy",
+   "name": "everyday toy",
+   "size": [
+    0.1343,
+    0.0449,
+    0.0816
+   ],
+   "mass": 0.0477,
+   "shift": 0.035
+  },
+  {
+   "cat": "gso_toy",
+   "idx": 133,
+   "family": "toy",
+   "name": "animal figure",
+   "size": [
+    0.1446,
+    0.0624,
+    0.1016
+   ],
+   "mass": 0.0312,
+   "shift": 0.0362
+  },
+  {
+   "cat": "gso_toy",
+   "idx": 145,
+   "family": "toy",
+   "name": "everyday toy",
+   "size": [
+    0.179,
+    0.0375,
+    0.0505
+   ],
+   "mass": 0.0454,
+   "shift": 0.0447
+  },
+  {
+   "cat": "hammer",
+   "idx": 8,
+   "family": "hammer",
+   "name": "rubber mallet",
+   "size": [
+    0.1813,
+    0.0554,
+    0.037
+   ],
+   "mass": 0.05,
+   "shift": 0.0453,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 1/2 screening episodes"
+  },
+  {
+   "cat": "mallet",
+   "idx": 0,
+   "family": "instrument",
+   "name": "mallet",
+   "size": [
+    0.026,
+    0.2136,
+    0.026
+   ],
+   "mass": 0.02,
+   "shift": 0.0534,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/4 screening episodes"
+  },
+  {
+   "cat": "mango_prop",
+   "idx": 0,
+   "family": "decoration",
+   "name": "mango prop",
+   "size": [
+    0.1253,
+    0.0551,
+    0.0554
+   ],
+   "mass": 0.0162,
+   "shift": 0.035
+  },
+  {
+   "cat": "marker_box",
+   "idx": 3,
+   "family": "box",
+   "name": "marker box",
+   "size": [
+    0.1144,
+    0.0599,
+    0.0282
+   ],
+   "mass": 0.0978,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_banana",
+   "idx": 0,
+   "family": "fruit",
+   "name": "banana",
+   "size": [
+    0.1151,
+    0.05,
+    0.0212
+   ],
+   "mass": 0.05,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_banana",
+   "idx": 7,
+   "family": "fruit",
+   "name": "banana",
+   "size": [
+    0.1,
+    0.05,
+    0.0274
+   ],
+   "mass": 0.12,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_banana",
+   "idx": 19,
+   "family": "fruit",
+   "name": "banana",
+   "size": [
+    0.0674,
+    0.2,
+    0.0726
+   ],
+   "mass": 0.12,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_banana",
+   "idx": 23,
+   "family": "fruit",
+   "name": "banana",
+   "size": [
+    0.1348,
+    0.04,
+    0.03
+   ],
+   "mass": 0.15,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_battery",
+   "idx": 0,
+   "family": "electronics",
+   "name": "battery cell",
+   "size": [
+    0.065,
+    0.1,
+    0.0329
+   ],
+   "mass": 0.2,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_battery",
+   "idx": 3,
+   "family": "electronics",
+   "name": "battery cell",
+   "size": [
+    0.0253,
+    0.1,
+    0.0253
+   ],
+   "mass": 0.2,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_battery",
+   "idx": 5,
+   "family": "electronics",
+   "name": "battery cell",
+   "size": [
+    0.0583,
+    0.12,
+    0.0583
+   ],
+   "mass": 0.2,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_battery",
+   "idx": 15,
+   "family": "electronics",
+   "name": "battery cell",
+   "size": [
+    0.0416,
+    0.12,
+    0.0417
+   ],
+   "mass": 0.2,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_battery",
+   "idx": 23,
+   "family": "electronics",
+   "name": "battery cell",
+   "size": [
+    0.0436,
+    0.1,
+    0.068
+   ],
+   "mass": 0.2,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_battery",
+   "idx": 24,
+   "family": "electronics",
+   "name": "battery cell",
+   "size": [
+    0.153,
+    0.05,
+    0.05
+   ],
+   "mass": 0.02,
+   "shift": 0.0382
+  },
+  {
+   "cat": "obja_battery",
+   "idx": 36,
+   "family": "electronics",
+   "name": "battery cell",
+   "size": [
+    0.11,
+    0.06,
+    0.06
+   ],
+   "mass": 0.1,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 0,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0586,
+    0.12,
+    0.0586
+   ],
+   "mass": 0.035,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 2,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0671,
+    0.12,
+    0.0671
+   ],
+   "mass": 0.015,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 6,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0611,
+    0.15,
+    0.0621
+   ],
+   "mass": 0.03,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 7,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0597,
+    0.15,
+    0.0593
+   ],
+   "mass": 0.05,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 8,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0621,
+    0.15,
+    0.0627
+   ],
+   "mass": 0.03,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 9,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0655,
+    0.15,
+    0.0655
+   ],
+   "mass": 0.03,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 10,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0648,
+    0.12,
+    0.0648
+   ],
+   "mass": 0.015,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 13,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.066,
+    0.12,
+    0.066
+   ],
+   "mass": 0.03,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 16,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.051,
+    0.15,
+    0.051
+   ],
+   "mass": 0.25,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 18,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.061,
+    0.15,
+    0.061
+   ],
+   "mass": 0.03,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 21,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0647,
+    0.1201,
+    0.0648
+   ],
+   "mass": 0.03,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 22,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0573,
+    0.12,
+    0.0573
+   ],
+   "mass": 0.03,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 23,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0622,
+    0.12,
+    0.0622
+   ],
+   "mass": 0.35,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 27,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0633,
+    0.12,
+    0.0633
+   ],
+   "mass": 0.015,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 28,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0633,
+    0.12,
+    0.0633
+   ],
+   "mass": 0.35,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 29,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0656,
+    0.15,
+    0.0656
+   ],
+   "mass": 0.03,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 30,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0594,
+    0.15,
+    0.065
+   ],
+   "mass": 0.025,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 31,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.066,
+    0.12,
+    0.066
+   ],
+   "mass": 0.03,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 33,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.056,
+    0.1499,
+    0.0561
+   ],
+   "mass": 0.025,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 35,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0659,
+    0.12,
+    0.0655
+   ],
+   "mass": 0.025,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 36,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0649,
+    0.12,
+    0.0649
+   ],
+   "mass": 0.03,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 38,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0633,
+    0.15,
+    0.0637
+   ],
+   "mass": 0.03,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 39,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0622,
+    0.12,
+    0.0622
+   ],
+   "mass": 0.015,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 40,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0613,
+    0.12,
+    0.0613
+   ],
+   "mass": 0.03,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 41,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0612,
+    0.12,
+    0.0621
+   ],
+   "mass": 0.015,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 42,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0666,
+    0.12,
+    0.0666
+   ],
+   "mass": 0.015,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 43,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0634,
+    0.12,
+    0.064
+   ],
+   "mass": 0.03,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 46,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0622,
+    0.15,
+    0.0622
+   ],
+   "mass": 0.03,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 47,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0644,
+    0.12,
+    0.0644
+   ],
+   "mass": 0.015,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 48,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0555,
+    0.12,
+    0.0555
+   ],
+   "mass": 0.015,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 52,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0553,
+    0.12,
+    0.0548
+   ],
+   "mass": 0.03,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_beverage_can",
+   "idx": 53,
+   "family": "can",
+   "name": "beverage can",
+   "size": [
+    0.0449,
+    0.15,
+    0.045
+   ],
+   "mass": 0.05,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_bottle",
+   "idx": 3,
+   "family": "container",
+   "name": "drink bottle",
+   "size": [
+    0.0418,
+    0.15,
+    0.0418
+   ],
+   "mass": 0.1,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_bottle",
+   "idx": 27,
+   "family": "container",
+   "name": "drink bottle",
+   "size": [
+    0.0418,
+    0.15,
+    0.0418
+   ],
+   "mass": 0.1,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_bottle",
+   "idx": 45,
+   "family": "container",
+   "name": "drink bottle",
+   "size": [
+    0.0418,
+    0.15,
+    0.0418
+   ],
+   "mass": 0.05,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_bottle",
+   "idx": 50,
+   "family": "container",
+   "name": "drink bottle",
+   "size": [
+    0.0585,
+    0.15,
+    0.0585
+   ],
+   "mass": 0.2,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_bottle",
+   "idx": 51,
+   "family": "container",
+   "name": "drink bottle",
+   "size": [
+    0.0418,
+    0.15,
+    0.0418
+   ],
+   "mass": 0.1,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_box",
+   "idx": 5,
+   "family": "container",
+   "name": "storage box",
+   "size": [
+    0.1679,
+    0.0499,
+    0.1686
+   ],
+   "mass": 0.1,
+   "shift": 0.042
+  },
+  {
+   "cat": "obja_cake",
+   "idx": 11,
+   "family": "dessert",
+   "name": "sliced cake",
+   "size": [
+    0.108,
+    0.05,
+    0.1226
+   ],
+   "mass": 0.2,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_can",
+   "idx": 2,
+   "family": "container",
+   "name": "metal can",
+   "size": [
+    0.0626,
+    0.12,
+    0.0626
+   ],
+   "mass": 0.03,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_can",
+   "idx": 4,
+   "family": "container",
+   "name": "metal can",
+   "size": [
+    0.0649,
+    0.15,
+    0.0649
+   ],
+   "mass": 0.03,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_can",
+   "idx": 6,
+   "family": "container",
+   "name": "metal can",
+   "size": [
+    0.0608,
+    0.15,
+    0.0608
+   ],
+   "mass": 0.1,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_can",
+   "idx": 12,
+   "family": "container",
+   "name": "metal can",
+   "size": [
+    0.1591,
+    0.03,
+    0.1591
+   ],
+   "mass": 0.15,
+   "shift": 0.0398
+  },
+  {
+   "cat": "obja_canister",
+   "idx": 2,
+   "family": "container",
+   "name": "storage canister",
+   "size": [
+    0.0452,
+    0.2,
+    0.0452
+   ],
+   "mass": 0.15,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_cheese",
+   "idx": 4,
+   "family": "food",
+   "name": "cheese wedge",
+   "size": [
+    0.1574,
+    0.05,
+    0.0713
+   ],
+   "mass": 0.1,
+   "shift": 0.0394
+  },
+  {
+   "cat": "obja_compass",
+   "idx": 12,
+   "family": "instrument",
+   "name": "pocket compass",
+   "size": [
+    0.1009,
+    0.03,
+    0.0925
+   ],
+   "mass": 0.2,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_cookie",
+   "idx": 18,
+   "family": "dessert",
+   "name": "baked cookie",
+   "size": [
+    0.1161,
+    0.021,
+    0.1171
+   ],
+   "mass": 0.01,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_croissant",
+   "idx": 14,
+   "family": "pastry",
+   "name": "croissant",
+   "size": [
+    0.1216,
+    0.05,
+    0.0869
+   ],
+   "mass": 0.05,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_donut",
+   "idx": 0,
+   "family": "dessert",
+   "name": "glazed donut",
+   "size": [
+    0.1349,
+    0.0501,
+    0.131
+   ],
+   "mass": 0.05,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_flashlight",
+   "idx": 0,
+   "family": "tool",
+   "name": "flashlight",
+   "size": [
+    0.0478,
+    0.2,
+    0.0944
+   ],
+   "mass": 0.3,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_flashlight",
+   "idx": 1,
+   "family": "tool",
+   "name": "flashlight",
+   "size": [
+    0.0409,
+    0.1501,
+    0.0614
+   ],
+   "mass": 0.3,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_flashlight",
+   "idx": 13,
+   "family": "tool",
+   "name": "flashlight",
+   "size": [
+    0.0517,
+    0.2,
+    0.0738
+   ],
+   "mass": 0.3,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_flashlight",
+   "idx": 18,
+   "family": "tool",
+   "name": "flashlight",
+   "size": [
+    0.0473,
+    0.2,
+    0.0473
+   ],
+   "mass": 0.3,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_flashlight",
+   "idx": 19,
+   "family": "tool",
+   "name": "flashlight",
+   "size": [
+    0.0412,
+    0.2,
+    0.0412
+   ],
+   "mass": 0.3,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_flashlight",
+   "idx": 28,
+   "family": "tool",
+   "name": "flashlight",
+   "size": [
+    0.0601,
+    0.2,
+    0.0606
+   ],
+   "mass": 0.3,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_fork",
+   "idx": 5,
+   "family": "cutlery",
+   "name": "dining fork",
+   "size": [
+    0.028,
+    0.2,
+    0.0285
+   ],
+   "mass": 0.05,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_game_controller",
+   "idx": 2,
+   "family": "electronics",
+   "name": "game controller",
+   "size": [
+    0.1443,
+    0.02,
+    0.062
+   ],
+   "mass": 0.2,
+   "shift": 0.0361
+  },
+  {
+   "cat": "obja_game_controller",
+   "idx": 5,
+   "family": "electronics",
+   "name": "game controller",
+   "size": [
+    0.1741,
+    0.05,
+    0.1217
+   ],
+   "mass": 0.3,
+   "shift": 0.0435
+  },
+  {
+   "cat": "obja_game_controller",
+   "idx": 12,
+   "family": "electronics",
+   "name": "game controller",
+   "size": [
+    0.2177,
+    0.05,
+    0.1569
+   ],
+   "mass": 0.3,
+   "shift": 0.0544
+  },
+  {
+   "cat": "obja_game_controller",
+   "idx": 14,
+   "family": "electronics",
+   "name": "game controller",
+   "size": [
+    0.1251,
+    0.0501,
+    0.0845
+   ],
+   "mass": 0.3,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_game_controller",
+   "idx": 15,
+   "family": "electronics",
+   "name": "game controller",
+   "size": [
+    0.0364,
+    0.15,
+    0.0342
+   ],
+   "mass": 0.2,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_game_controller",
+   "idx": 23,
+   "family": "electronics",
+   "name": "game controller",
+   "size": [
+    0.1593,
+    0.02,
+    0.07
+   ],
+   "mass": 0.2,
+   "shift": 0.0398
+  },
+  {
+   "cat": "obja_game_controller",
+   "idx": 40,
+   "family": "electronics",
+   "name": "game controller",
+   "size": [
+    0.1174,
+    0.05,
+    0.0765
+   ],
+   "mass": 0.2,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_game_controller",
+   "idx": 42,
+   "family": "electronics",
+   "name": "game controller",
+   "size": [
+    0.1151,
+    0.05,
+    0.0241
+   ],
+   "mass": 0.2,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_glass",
+   "idx": 0,
+   "family": "drinkware",
+   "name": "drinking glass",
+   "size": [
+    0.0604,
+    0.15,
+    0.0604
+   ],
+   "mass": 0.3,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_glass",
+   "idx": 5,
+   "family": "drinkware",
+   "name": "drinking glass",
+   "size": [
+    0.0624,
+    0.15,
+    0.0624
+   ],
+   "mass": 0.3,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_glasses",
+   "idx": 13,
+   "family": "eyewear",
+   "name": "eyeglasses",
+   "size": [
+    0.1658,
+    0.05,
+    0.1399
+   ],
+   "mass": 0.03,
+   "shift": 0.0415
+  },
+  {
+   "cat": "obja_glasses",
+   "idx": 36,
+   "family": "eyewear",
+   "name": "eyeglasses",
+   "size": [
+    0.1877,
+    0.05,
+    0.1447
+   ],
+   "mass": 0.03,
+   "shift": 0.0469
+  },
+  {
+   "cat": "obja_glasses",
+   "idx": 39,
+   "family": "eyewear",
+   "name": "eyeglasses",
+   "size": [
+    0.1796,
+    0.04,
+    0.1756
+   ],
+   "mass": 0.03,
+   "shift": 0.0449
+  },
+  {
+   "cat": "obja_handheld_gaming_console",
+   "idx": 24,
+   "family": "electronics",
+   "name": "handheld console",
+   "size": [
+    0.0505,
+    0.15,
+    0.0505
+   ],
+   "mass": 0.2,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_key",
+   "idx": 19,
+   "family": "hardware",
+   "name": "metal key",
+   "size": [
+    0.125,
+    0.05,
+    0.0208
+   ],
+   "mass": 0.05,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_keyboard",
+   "idx": 23,
+   "family": "electronics",
+   "name": "computer keyboard",
+   "size": [
+    0.2011,
+    0.015,
+    0.0861
+   ],
+   "mass": 0.4,
+   "shift": 0.0503
+  },
+  {
+   "cat": "obja_light_bulb",
+   "idx": 0,
+   "family": "lighting",
+   "name": "light bulb",
+   "size": [
+    0.0378,
+    0.12,
+    0.0371
+   ],
+   "mass": 0.05,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_light_bulb",
+   "idx": 18,
+   "family": "lighting",
+   "name": "light bulb",
+   "size": [
+    0.0282,
+    0.12,
+    0.0283
+   ],
+   "mass": 0.05,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_light_bulb",
+   "idx": 19,
+   "family": "lighting",
+   "name": "light bulb",
+   "size": [
+    0.0359,
+    0.1,
+    0.0356
+   ],
+   "mass": 0.05,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_light_bulb",
+   "idx": 26,
+   "family": "lighting",
+   "name": "light bulb",
+   "size": [
+    0.0564,
+    0.1501,
+    0.0548
+   ],
+   "mass": 0.2,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_light_bulb",
+   "idx": 28,
+   "family": "lighting",
+   "name": "light bulb",
+   "size": [
+    0.0565,
+    0.1202,
+    0.0562
+   ],
+   "mass": 0.1,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_light_bulb",
+   "idx": 37,
+   "family": "lighting",
+   "name": "light bulb",
+   "size": [
+    0.0371,
+    0.1,
+    0.0371
+   ],
+   "mass": 0.05,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_light_bulb",
+   "idx": 39,
+   "family": "lighting",
+   "name": "light bulb",
+   "size": [
+    0.0433,
+    0.12,
+    0.0433
+   ],
+   "mass": 0.1,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_light_bulb",
+   "idx": 42,
+   "family": "lighting",
+   "name": "light bulb",
+   "size": [
+    0.0368,
+    0.1,
+    0.0355
+   ],
+   "mass": 0.05,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_marker",
+   "idx": 1,
+   "family": "stationery",
+   "name": "marker pen",
+   "size": [
+    0.0508,
+    0.15,
+    0.0367
+   ],
+   "mass": 0.05,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_marker",
+   "idx": 7,
+   "family": "stationery",
+   "name": "marker pen",
+   "size": [
+    0.0262,
+    0.15,
+    0.0304
+   ],
+   "mass": 0.02,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_padlock",
+   "idx": 2,
+   "family": "hardware",
+   "name": "padlock",
+   "size": [
+    0.066,
+    0.1,
+    0.0355
+   ],
+   "mass": 0.3,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_padlock",
+   "idx": 3,
+   "family": "hardware",
+   "name": "padlock",
+   "size": [
+    0.0566,
+    0.1,
+    0.0202
+   ],
+   "mass": 0.3,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_padlock",
+   "idx": 11,
+   "family": "hardware",
+   "name": "padlock",
+   "size": [
+    0.068,
+    0.1,
+    0.034
+   ],
+   "mass": 0.3,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_padlock",
+   "idx": 13,
+   "family": "hardware",
+   "name": "padlock",
+   "size": [
+    0.0629,
+    0.1,
+    0.0435
+   ],
+   "mass": 0.3,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_padlock",
+   "idx": 24,
+   "family": "hardware",
+   "name": "padlock",
+   "size": [
+    0.0545,
+    0.1,
+    0.026
+   ],
+   "mass": 0.2,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_paintbrush",
+   "idx": 5,
+   "family": "tool",
+   "name": "paintbrush",
+   "size": [
+    0.0553,
+    0.2,
+    0.0243
+   ],
+   "mass": 0.1,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_pen",
+   "idx": 18,
+   "family": "stationery",
+   "name": "ballpoint pen",
+   "size": [
+    0.0173,
+    0.14,
+    0.021
+   ],
+   "mass": 0.02,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_pencil",
+   "idx": 2,
+   "family": "stationery",
+   "name": "wooden pencil",
+   "size": [
+    0.0299,
+    0.15,
+    0.0279
+   ],
+   "mass": 0.02,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_pencil",
+   "idx": 7,
+   "family": "stationery",
+   "name": "wooden pencil",
+   "size": [
+    0.0222,
+    0.15,
+    0.0224
+   ],
+   "mass": 0.01,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_pencil",
+   "idx": 51,
+   "family": "stationery",
+   "name": "wooden pencil",
+   "size": [
+    0.0393,
+    0.2,
+    0.039
+   ],
+   "mass": 0.05,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_remote",
+   "idx": 1,
+   "family": "electronics",
+   "name": "remote control",
+   "size": [
+    0.0504,
+    0.2,
+    0.029
+   ],
+   "mass": 0.15,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_remote",
+   "idx": 17,
+   "family": "electronics",
+   "name": "remote control",
+   "size": [
+    0.0433,
+    0.1499,
+    0.0228
+   ],
+   "mass": 0.1,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_remote",
+   "idx": 24,
+   "family": "electronics",
+   "name": "remote control",
+   "size": [
+    0.0405,
+    0.15,
+    0.0257
+   ],
+   "mass": 0.2,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_remote",
+   "idx": 29,
+   "family": "electronics",
+   "name": "remote control",
+   "size": [
+    0.1273,
+    0.05,
+    0.0299
+   ],
+   "mass": 0.15,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_remote",
+   "idx": 42,
+   "family": "electronics",
+   "name": "remote control",
+   "size": [
+    0.0352,
+    0.15,
+    0.0478
+   ],
+   "mass": 0.2,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_remote",
+   "idx": 43,
+   "family": "electronics",
+   "name": "remote control",
+   "size": [
+    0.0518,
+    0.15,
+    0.0257
+   ],
+   "mass": 0.2,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_screwdriver",
+   "idx": 5,
+   "family": "tool",
+   "name": "screwdriver",
+   "size": [
+    0.028,
+    0.2,
+    0.0251
+   ],
+   "mass": 0.15,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_screwdriver",
+   "idx": 15,
+   "family": "tool",
+   "name": "screwdriver",
+   "size": [
+    0.1878,
+    0.03,
+    0.028
+   ],
+   "mass": 0.1,
+   "shift": 0.0469
+  },
+  {
+   "cat": "obja_screwdriver",
+   "idx": 19,
+   "family": "tool",
+   "name": "screwdriver",
+   "size": [
+    0.0285,
+    0.2,
+    0.028
+   ],
+   "mass": 0.15,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_screwdriver",
+   "idx": 21,
+   "family": "tool",
+   "name": "screwdriver",
+   "size": [
+    0.0301,
+    0.2,
+    0.0301
+   ],
+   "mass": 0.15,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_screwdriver",
+   "idx": 28,
+   "family": "tool",
+   "name": "screwdriver",
+   "size": [
+    0.1708,
+    0.02,
+    0.0203
+   ],
+   "mass": 0.1,
+   "shift": 0.0427
+  },
+  {
+   "cat": "obja_screwdriver",
+   "idx": 33,
+   "family": "tool",
+   "name": "screwdriver",
+   "size": [
+    0.1736,
+    0.02,
+    0.0228
+   ],
+   "mass": 0.1,
+   "shift": 0.0434
+  },
+  {
+   "cat": "obja_screwdriver",
+   "idx": 45,
+   "family": "tool",
+   "name": "screwdriver",
+   "size": [
+    0.1655,
+    0.02,
+    0.02
+   ],
+   "mass": 0.15,
+   "shift": 0.0414
+  },
+  {
+   "cat": "obja_screwdriver",
+   "idx": 50,
+   "family": "tool",
+   "name": "screwdriver",
+   "size": [
+    0.053,
+    0.15,
+    0.053
+   ],
+   "mass": 0.1,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_screwdriver",
+   "idx": 53,
+   "family": "tool",
+   "name": "screwdriver",
+   "size": [
+    0.0206,
+    0.15,
+    0.0207
+   ],
+   "mass": 0.05,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_smartphone",
+   "idx": 9,
+   "family": "electronics",
+   "name": "smartphone",
+   "size": [
+    0.0541,
+    0.1,
+    0.0202
+   ],
+   "mass": 0.15,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_smartphone",
+   "idx": 12,
+   "family": "electronics",
+   "name": "smartphone",
+   "size": [
+    0.0478,
+    0.11,
+    0.0239
+   ],
+   "mass": 0.1,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_smartphone",
+   "idx": 38,
+   "family": "electronics",
+   "name": "smartphone",
+   "size": [
+    0.0498,
+    0.15,
+    0.0301
+   ],
+   "mass": 0.15,
+   "shift": 0.0375
+  },
+  {
+   "cat": "obja_smartphone",
+   "idx": 41,
+   "family": "electronics",
+   "name": "smartphone",
+   "size": [
+    0.0462,
+    0.11,
+    0.0217
+   ],
+   "mass": 0.13,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_soap",
+   "idx": 1,
+   "family": "toiletries",
+   "name": "bar soap",
+   "size": [
+    0.1365,
+    0.03,
+    0.0683
+   ],
+   "mass": 0.15,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_soap",
+   "idx": 4,
+   "family": "toiletries",
+   "name": "bar soap",
+   "size": [
+    0.1414,
+    0.05,
+    0.0918
+   ],
+   "mass": 0.15,
+   "shift": 0.0353
+  },
+  {
+   "cat": "obja_spray_bottle",
+   "idx": 0,
+   "family": "container",
+   "name": "spray bottle",
+   "size": [
+    0.0487,
+    0.2,
+    0.0486
+   ],
+   "mass": 0.1,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_spray_bottle",
+   "idx": 3,
+   "family": "container",
+   "name": "spray bottle",
+   "size": [
+    0.0628,
+    0.2,
+    0.0597
+   ],
+   "mass": 0.1,
+   "shift": 0.05
+  },
+  {
+   "cat": "obja_sunglasses",
+   "idx": 9,
+   "family": "eyewear",
+   "name": "sunglasses",
+   "size": [
+    0.1487,
+    0.05,
+    0.1562
+   ],
+   "mass": 0.03,
+   "shift": 0.0372
+  },
+  {
+   "cat": "obja_sunglasses",
+   "idx": 11,
+   "family": "eyewear",
+   "name": "sunglasses",
+   "size": [
+    0.1495,
+    0.05,
+    0.0984
+   ],
+   "mass": 0.03,
+   "shift": 0.0374
+  },
+  {
+   "cat": "obja_sunglasses",
+   "idx": 23,
+   "family": "eyewear",
+   "name": "sunglasses",
+   "size": [
+    0.1221,
+    0.05,
+    0.0994
+   ],
+   "mass": 0.03,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_sunglasses",
+   "idx": 28,
+   "family": "eyewear",
+   "name": "sunglasses",
+   "size": [
+    0.1511,
+    0.05,
+    0.0642
+   ],
+   "mass": 0.03,
+   "shift": 0.0378
+  },
+  {
+   "cat": "obja_sunglasses",
+   "idx": 30,
+   "family": "eyewear",
+   "name": "sunglasses",
+   "size": [
+    0.1225,
+    0.05,
+    0.0851
+   ],
+   "mass": 0.05,
+   "shift": 0.035
+  },
+  {
+   "cat": "obja_toothbrush",
+   "idx": 4,
+   "family": "toiletries",
+   "name": "toothbrush",
+   "size": [
+    0.2116,
+    0.02,
+    0.0205
+   ],
+   "mass": 0.02,
+   "shift": 0.0529
+  },
+  {
+   "cat": "obja_watch",
+   "idx": 22,
+   "family": "timepiece",
+   "name": "wristwatch",
+   "size": [
+    0.127,
+    0.05,
+    0.0799
+   ],
+   "mass": 0.05,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_clock",
+   "idx": 0,
+   "family": "clock",
+   "name": "alarm clock",
+   "size": [
+    0.1196,
+    0.0679,
+    0.1624
+   ],
+   "mass": 0.35,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_container",
+   "idx": 135,
+   "family": "container",
+   "name": "pasta box",
+   "size": [
+    0.123,
+    0.0608,
+    0.1614
+   ],
+   "mass": 0.28,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_cutlery",
+   "idx": 0,
+   "family": "cutlery",
+   "name": "metal cutlery",
+   "size": [
+    0.0295,
+    0.1928,
+    0.0281
+   ],
+   "mass": 0.106,
+   "shift": 0.0482
+  },
+  {
+   "cat": "palatial_cutlery",
+   "idx": 4,
+   "family": "cutlery",
+   "name": "fork knife",
+   "size": [
+    0.0264,
+    0.1971,
+    0.02
+   ],
+   "mass": 0.0912,
+   "shift": 0.0493
+  },
+  {
+   "cat": "palatial_cutlery",
+   "idx": 11,
+   "family": "cutlery",
+   "name": "spoon knife",
+   "size": [
+    0.1745,
+    0.0317,
+    0.0319
+   ],
+   "mass": 0.05,
+   "shift": 0.0436
+  },
+  {
+   "cat": "palatial_food",
+   "idx": 5,
+   "family": "food",
+   "name": "butter",
+   "size": [
+    0.1141,
+    0.0351,
+    0.035
+   ],
+   "mass": 0.113,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_food",
+   "idx": 6,
+   "family": "food",
+   "name": "butter",
+   "size": [
+    0.1141,
+    0.0351,
+    0.035
+   ],
+   "mass": 0.113,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_food",
+   "idx": 7,
+   "family": "food",
+   "name": "cake",
+   "size": [
+    0.1175,
+    0.0552,
+    0.1082
+   ],
+   "mass": 0.12,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_food",
+   "idx": 53,
+   "family": "food",
+   "name": "hot dog",
+   "size": [
+    0.0655,
+    0.1428,
+    0.0459
+   ],
+   "mass": 0.12,
+   "shift": 0.0357
+  },
+  {
+   "cat": "palatial_food",
+   "idx": 58,
+   "family": "food",
+   "name": "shortbread biscuit",
+   "size": [
+    0.1172,
+    0.0432,
+    0.0284
+   ],
+   "mass": 0.015,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_kitchenware",
+   "idx": 13,
+   "family": "kitchenware",
+   "name": "pastry blender",
+   "size": [
+    0.0428,
+    0.1186,
+    0.11
+   ],
+   "mass": 0.15,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_kitchenware",
+   "idx": 14,
+   "family": "kitchenware",
+   "name": "potato peeler",
+   "size": [
+    0.0557,
+    0.1364,
+    0.0238
+   ],
+   "mass": 0.04,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_kitchenware",
+   "idx": 71,
+   "family": "kitchenware",
+   "name": "kitchen sponge",
+   "size": [
+    0.0654,
+    0.1086,
+    0.0339
+   ],
+   "mass": 0.014,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_kitchenware",
+   "idx": 80,
+   "family": "kitchenware",
+   "name": "napkin holder",
+   "size": [
+    0.12,
+    0.0562,
+    0.1464
+   ],
+   "mass": 0.35,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_kitchenware",
+   "idx": 112,
+   "family": "kitchenware",
+   "name": "sponge",
+   "size": [
+    0.0325,
+    0.1064,
+    0.075
+   ],
+   "mass": 0.018,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_kitchenware",
+   "idx": 158,
+   "family": "kitchenware",
+   "name": "kernel stripper",
+   "size": [
+    0.066,
+    0.1201,
+    0.0295
+   ],
+   "mass": 0.075,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_knife",
+   "idx": 11,
+   "family": "knife",
+   "name": "knife sharpener",
+   "size": [
+    0.199,
+    0.0477,
+    0.0649
+   ],
+   "mass": 0.2,
+   "shift": 0.0498
+  },
+  {
+   "cat": "palatial_spoon",
+   "idx": 0,
+   "family": "spoon",
+   "name": "measuring spoons",
+   "size": [
+    0.1331,
+    0.0463,
+    0.0343
+   ],
+   "mass": 0.088,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_spoon",
+   "idx": 12,
+   "family": "spoon",
+   "name": "dessert spoon",
+   "size": [
+    0.1751,
+    0.0485,
+    0.0234
+   ],
+   "mass": 0.045,
+   "shift": 0.0438
+  },
+  {
+   "cat": "palatial_spoon",
+   "idx": 15,
+   "family": "spoon",
+   "name": "spoons cutter",
+   "size": [
+    0.1491,
+    0.0213,
+    0.0378
+   ],
+   "mass": 0.055,
+   "shift": 0.0373
+  },
+  {
+   "cat": "palatial_work_of_art",
+   "idx": 2,
+   "family": "decor",
+   "name": "s",
+   "size": [
+    0.1206,
+    0.0332,
+    0.1325
+   ],
+   "mass": 0.041,
+   "shift": 0.035
+  },
+  {
+   "cat": "palatial_work_of_art",
+   "idx": 3,
+   "family": "decor",
+   "name": "letter w",
+   "size": [
+    0.1479,
+    0.0223,
+    0.0958
+   ],
+   "mass": 0.022,
+   "shift": 0.037
+  },
+  {
+   "cat": "pen",
+   "idx": 0,
+   "family": "pen",
+   "name": "mechanical pencil",
+   "size": [
+    0.1605,
+    0.0164,
+    0.02
+   ],
+   "mass": 0.018,
+   "shift": 0.0401
+  },
+  {
+   "cat": "pen",
+   "idx": 4,
+   "family": "pen",
+   "name": "fountain pen",
+   "size": [
+    0.1825,
+    0.0183,
+    0.021
+   ],
+   "mass": 0.03,
+   "shift": 0.0456,
+   "screened_out": "accepted in 0/127 round 1 episodes (under 10%)"
+  },
+  {
+   "cat": "ph_decor",
+   "idx": 1,
+   "family": "ornament",
+   "name": "elephant figurine",
+   "size": [
+    0.1092,
+    0.0576,
+    0.0962
+   ],
+   "mass": 0.0742,
+   "shift": 0.035
+  },
+  {
+   "cat": "ph_food",
+   "idx": 5,
+   "family": "food",
+   "name": "food cans",
+   "size": [
+    0.1424,
+    0.0462,
+    0.0849
+   ],
+   "mass": 0.2641,
+   "shift": 0.0356
+  },
+  {
+   "cat": "ph_tool",
+   "idx": 11,
+   "family": "tool",
+   "name": "drain cleaner",
+   "size": [
+    0.1654,
+    0.0563,
+    0.1786
+   ],
+   "mass": 0.45,
+   "shift": 0.0413
+  },
+  {
+   "cat": "ph_tool",
+   "idx": 21,
+   "family": "tool",
+   "name": "measuring tape",
+   "size": [
+    0.0406,
+    0.1694,
+    0.0734
+   ],
+   "mass": 0.1367,
+   "shift": 0.0423
+  },
+  {
+   "cat": "ph_tool",
+   "idx": 33,
+   "family": "tool",
+   "name": "screwdriver",
+   "size": [
+    0.0271,
+    0.209,
+    0.0267
+   ],
+   "mass": 0.0186,
+   "shift": 0.0522
+  },
+  {
+   "cat": "ph_tool",
+   "idx": 45,
+   "family": "tool",
+   "name": "stapler",
+   "size": [
+    0.2085,
+    0.0474,
+    0.0953
+   ],
+   "mass": 0.2731,
+   "shift": 0.0521
+  },
+  {
+   "cat": "robocasa_chicken_drumstick",
+   "idx": 1,
+   "family": "food",
+   "name": "chicken drumstick",
+   "size": [
+    0.0567,
+    0.1028,
+    0.0252
+   ],
+   "mass": 0.0433,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_chicken_drumstick",
+   "idx": 5,
+   "family": "food",
+   "name": "chicken drumstick",
+   "size": [
+    0.0418,
+    0.1013,
+    0.034
+   ],
+   "mass": 0.0501,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_chicken_drumstick",
+   "idx": 8,
+   "family": "food",
+   "name": "chicken drumstick",
+   "size": [
+    0.0492,
+    0.114,
+    0.0528
+   ],
+   "mass": 0.1038,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_hotdog_bun",
+   "idx": 1,
+   "family": "bread",
+   "name": "hot dog bun",
+   "size": [
+    0.0669,
+    0.1321,
+    0.0451
+   ],
+   "mass": 0.1643,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_hotdog_bun",
+   "idx": 3,
+   "family": "bread",
+   "name": "hot dog bun",
+   "size": [
+    0.0483,
+    0.1488,
+    0.056
+   ],
+   "mass": 0.175,
+   "shift": 0.0372
+  },
+  {
+   "cat": "robocasa_hotdog_bun",
+   "idx": 6,
+   "family": "bread",
+   "name": "hot dog bun",
+   "size": [
+    0.0647,
+    0.1228,
+    0.044
+   ],
+   "mass": 0.1562,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_hotdog_bun",
+   "idx": 7,
+   "family": "bread",
+   "name": "hot dog bun",
+   "size": [
+    0.059,
+    0.1276,
+    0.0419
+   ],
+   "mass": 0.1689,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_hotdog_bun",
+   "idx": 8,
+   "family": "bread",
+   "name": "hot dog bun",
+   "size": [
+    0.0656,
+    0.1435,
+    0.0424
+   ],
+   "mass": 0.1819,
+   "shift": 0.0359
+  },
+  {
+   "cat": "robocasa_hotdog_bun",
+   "idx": 11,
+   "family": "bread",
+   "name": "hot dog bun",
+   "size": [
+    0.0533,
+    0.1454,
+    0.0564
+   ],
+   "mass": 0.1841,
+   "shift": 0.0364
+  },
+  {
+   "cat": "robocasa_measuring_cup",
+   "idx": 1,
+   "family": "cup",
+   "name": "measuring cup",
+   "size": [
+    0.06,
+    0.1308,
+    0.045
+   ],
+   "mass": 0.0371,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_measuring_cup",
+   "idx": 3,
+   "family": "cup",
+   "name": "measuring cup",
+   "size": [
+    0.0592,
+    0.1277,
+    0.0618
+   ],
+   "mass": 0.07,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_measuring_cup",
+   "idx": 5,
+   "family": "cup",
+   "name": "measuring cup",
+   "size": [
+    0.0517,
+    0.1193,
+    0.0405
+   ],
+   "mass": 0.0212,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_measuring_cup",
+   "idx": 6,
+   "family": "cup",
+   "name": "measuring cup",
+   "size": [
+    0.0629,
+    0.1321,
+    0.0466
+   ],
+   "mass": 0.0323,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_measuring_cup",
+   "idx": 7,
+   "family": "cup",
+   "name": "measuring cup",
+   "size": [
+    0.0461,
+    0.1088,
+    0.036
+   ],
+   "mass": 0.0148,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_measuring_cup",
+   "idx": 9,
+   "family": "cup",
+   "name": "measuring cup",
+   "size": [
+    0.0471,
+    0.1138,
+    0.0376
+   ],
+   "mass": 0.028,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_measuring_cup",
+   "idx": 11,
+   "family": "cup",
+   "name": "measuring cup",
+   "size": [
+    0.0517,
+    0.1166,
+    0.0403
+   ],
+   "mass": 0.0224,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_mustard",
+   "idx": 9,
+   "family": "condiment",
+   "name": "mustard",
+   "size": [
+    0.0632,
+    0.1456,
+    0.0268
+   ],
+   "mass": 0.0848,
+   "shift": 0.0364
+  },
+  {
+   "cat": "robocasa_peeler",
+   "idx": 4,
+   "family": "utensil",
+   "name": "peeler",
+   "size": [
+    0.0462,
+    0.2048,
+    0.0277
+   ],
+   "mass": 0.0716,
+   "shift": 0.0512
+  },
+  {
+   "cat": "robocasa_turkey_slice",
+   "idx": 3,
+   "family": "food",
+   "name": "turkey slice",
+   "size": [
+    0.1137,
+    0.0664,
+    0.0256
+   ],
+   "mass": 0.0654,
+   "shift": 0.035
+  },
+  {
+   "cat": "robocasa_wooden_spoon",
+   "idx": 2,
+   "family": "utensil",
+   "name": "wooden spoon",
+   "size": [
+    0.0432,
+    0.2096,
+    0.0245
+   ],
+   "mass": 0.0408,
+   "shift": 0.0524
+  },
+  {
+   "cat": "sand3d_container",
+   "idx": 52,
+   "family": "box",
+   "name": "marker box",
+   "size": [
+    0.0367,
+    0.1009,
+    0.0697
+   ],
+   "mass": 0.0605,
+   "shift": 0.035
+  },
+  {
+   "cat": "sand3d_electronics",
+   "idx": 12,
+   "family": "electronics",
+   "name": "smart switch",
+   "size": [
+    0.0169,
+    0.14,
+    0.0999
+   ],
+   "mass": 0.0592,
+   "shift": 0.035
+  },
+  {
+   "cat": "sand3d_fastener_or_hardware",
+   "idx": 2,
+   "family": "car part",
+   "name": "mega fuse",
+   "size": [
+    0.1028,
+    0.0394,
+    0.0394
+   ],
+   "mass": 0.0214,
+   "shift": 0.035,
+   "screened_out": "accepted in 10/126 round 1 episodes (under 10%)"
+  },
+  {
+   "cat": "sand3d_fastener_or_hardware",
+   "idx": 27,
+   "family": "tool",
+   "name": "gun stand",
+   "size": [
+    0.0494,
+    0.1767,
+    0.1256
+   ],
+   "mass": 0.1819,
+   "shift": 0.0442
+  },
+  {
+   "cat": "sand3d_food_and_drink",
+   "idx": 30,
+   "family": "bread",
+   "name": "bread slice",
+   "size": [
+    0.062,
+    0.1578,
+    0.021
+   ],
+   "mass": 0.0347,
+   "shift": 0.0394
+  },
+  {
+   "cat": "sand3d_food_and_drink",
+   "idx": 51,
+   "family": "dessert",
+   "name": "cake slice",
+   "size": [
+    0.0679,
+    0.106,
+    0.1007
+   ],
+   "mass": 0.0649,
+   "shift": 0.035,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
+  },
+  {
+   "cat": "sand3d_food_and_drink",
+   "idx": 55,
+   "family": "dessert",
+   "name": "cake bar",
+   "size": [
+    0.0523,
+    0.1197,
+    0.0706
+   ],
+   "mass": 0.0795,
+   "shift": 0.035
+  },
+  {
+   "cat": "sand3d_food_and_drink",
+   "idx": 147,
+   "family": "vegetable",
+   "name": "bitter melon",
+   "size": [
+    0.0372,
+    0.2,
+    0.0393
+   ],
+   "mass": 0.0315,
+   "shift": 0.05
+  },
+  {
+   "cat": "sand3d_food_and_drink",
+   "idx": 150,
+   "family": "vegetable",
+   "name": "corn",
+   "size": [
+    0.0623,
+    0.1529,
+    0.062
+   ],
+   "mass": 0.0712,
+   "shift": 0.0382
+  },
+  {
+   "cat": "sand3d_food_and_drink",
+   "idx": 155,
+   "family": "vegetable",
+   "name": "cucumber",
+   "size": [
+    0.0381,
+    0.2,
+    0.0393
+   ],
+   "mass": 0.0397,
+   "shift": 0.05,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/4 screening episodes"
+  },
+  {
+   "cat": "sand3d_food_and_drink",
+   "idx": 157,
+   "family": "vegetable",
+   "name": "cucumber",
+   "size": [
+    0.0521,
+    0.1697,
+    0.0516
+   ],
+   "mass": 0.0548,
+   "shift": 0.0424
+  },
+  {
+   "cat": "sand3d_food_and_drink",
+   "idx": 161,
+   "family": "vegetable",
+   "name": "eggplant",
+   "size": [
+    0.22,
+    0.057,
+    0.045
+   ],
+   "mass": 0.0622,
+   "shift": 0.055
+  },
+  {
+   "cat": "sand3d_food_and_drink",
+   "idx": 266,
+   "family": "vegetable",
+   "name": "potato",
+   "size": [
+    0.1098,
+    0.06,
+    0.0492
+   ],
+   "mass": 0.0397,
+   "shift": 0.035
+  },
+  {
+   "cat": "sand3d_food_and_drink",
+   "idx": 268,
+   "family": "vegetable",
+   "name": "potato",
+   "size": [
+    0.1035,
+    0.0463,
+    0.036
+   ],
+   "mass": 0.021,
+   "shift": 0.035
+  },
+  {
+   "cat": "sand3d_food_and_drink",
+   "idx": 272,
+   "family": "vegetable",
+   "name": "potato",
+   "size": [
+    0.1096,
+    0.0679,
+    0.0579
+   ],
+   "mass": 0.0519,
+   "shift": 0.035,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
+  },
+  {
+   "cat": "sand3d_food_and_drink",
+   "idx": 277,
+   "family": "vegetable",
+   "name": "squash",
+   "size": [
+    0.068,
+    0.1263,
+    0.0673
+   ],
+   "mass": 0.0536,
+   "shift": 0.035,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
+  },
+  {
+   "cat": "sand3d_food_and_drink",
+   "idx": 278,
+   "family": "vegetable",
+   "name": "squash",
+   "size": [
+    0.0585,
+    0.1361,
+    0.0588
+   ],
+   "mass": 0.0618,
+   "shift": 0.035
+  },
+  {
+   "cat": "sand3d_hand_tool",
+   "idx": 16,
+   "family": "tool",
+   "name": "trim tool",
+   "size": [
+    0.0203,
+    0.1747,
+    0.0242
+   ],
+   "mass": 0.0091,
+   "shift": 0.0437
+  },
+  {
+   "cat": "sand3d_hand_tool",
+   "idx": 17,
+   "family": "tool",
+   "name": "pry tool",
+   "size": [
+    0.0201,
+    0.2061,
+    0.0374
+   ],
+   "mass": 0.018,
+   "shift": 0.0515
+  },
+  {
+   "cat": "sand3d_machine_or_industrial",
+   "idx": 15,
+   "family": "car part",
+   "name": "shaped hose",
+   "size": [
+    0.1698,
+    0.0523,
+    0.0271
+   ],
+   "mass": 0.0358,
+   "shift": 0.0425
+  },
+  {
+   "cat": "sand3d_machine_or_industrial",
+   "idx": 35,
+   "family": "car part",
+   "name": "chain tensioner",
+   "size": [
+    0.1131,
+    0.0598,
+    0.0402
+   ],
+   "mass": 0.0232,
+   "shift": 0.035,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 4/4 screening episodes"
+  },
+  {
+   "cat": "sand3d_packaging",
+   "idx": 208,
+   "family": "box",
+   "name": "pasta box",
+   "size": [
+    0.0372,
+    0.1294,
+    0.1298
+   ],
+   "mass": 0.1562,
+   "shift": 0.035
+  },
+  {
+   "cat": "sand3d_packaging",
+   "idx": 209,
+   "family": "box",
+   "name": "pasta box",
+   "size": [
+    0.035,
+    0.135,
+    0.19
+   ],
+   "mass": 0.2244,
+   "shift": 0.035
+  },
+  {
+   "cat": "sand3d_packaging",
+   "idx": 211,
+   "family": "box",
+   "name": "pasta box",
+   "size": [
+    0.0372,
+    0.1294,
+    0.1298
+   ],
+   "mass": 0.1562,
+   "shift": 0.035
+  },
+  {
+   "cat": "sand3d_packaging",
+   "idx": 212,
+   "family": "box",
+   "name": "yogurt box",
+   "size": [
+    0.0185,
+    0.1499,
+    0.0771
+   ],
+   "mass": 0.0534,
+   "shift": 0.0375
+  },
+  {
+   "cat": "sand3d_packaging",
+   "idx": 213,
+   "family": "box",
+   "name": "pasta box",
+   "size": [
+    0.0367,
+    0.1299,
+    0.1279
+   ],
+   "mass": 0.1524,
+   "shift": 0.035
+  },
+  {
+   "cat": "sand3d_packaging",
+   "idx": 215,
+   "family": "box",
+   "name": "pasta box",
+   "size": [
+    0.0372,
+    0.1294,
+    0.13
+   ],
+   "mass": 0.1564,
+   "shift": 0.035
+  },
+  {
+   "cat": "sand3d_packaging",
+   "idx": 216,
+   "family": "box",
+   "name": "cake mix box",
+   "size": [
+    0.0601,
+    0.1507,
+    0.1801
+   ],
+   "mass": 0.4078,
+   "shift": 0.0377
+  },
+  {
+   "cat": "sand3d_packaging",
+   "idx": 251,
+   "family": "condiment",
+   "name": "mayonnaise bottle",
+   "size": [
+    0.0611,
+    0.1012,
+    0.1778
+   ],
+   "mass": 0.1611,
+   "shift": 0.035,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
+  },
+  {
+   "cat": "sand3d_packaging",
+   "idx": 332,
+   "family": "tube",
+   "name": "paint tube",
+   "size": [
+    0.0343,
+    0.1214,
+    0.0223
+   ],
+   "mass": 0.0088,
+   "shift": 0.035
+  },
+  {
+   "cat": "sand3d_packaging",
+   "idx": 333,
+   "family": "tube",
+   "name": "paint tube",
+   "size": [
+    0.034,
+    0.115,
+    0.0235
+   ],
+   "mass": 0.0075,
+   "shift": 0.035,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
+  },
+  {
+   "cat": "sand3d_packaging",
+   "idx": 334,
+   "family": "tube",
+   "name": "paint tube",
+   "size": [
+    0.0342,
+    0.1149,
+    0.0238
+   ],
+   "mass": 0.0078,
+   "shift": 0.035,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 4/4 screening episodes"
+  },
+  {
+   "cat": "sand3d_power_tool",
+   "idx": 0,
+   "family": "tool",
+   "name": "spray gun",
+   "size": [
+    0.043,
+    0.1535,
+    0.153
+   ],
+   "mass": 0.1374,
+   "shift": 0.0384
+  },
+  {
+   "cat": "sand3d_remote",
+   "idx": 0,
+   "family": "electronics",
+   "name": "remote control",
+   "size": [
+    0.048,
+    0.188,
+    0.0256
+   ],
+   "mass": 0.0384,
+   "shift": 0.047
+  },
+  {
+   "cat": "sand3d_stationery",
+   "idx": 8,
+   "family": "stationery",
+   "name": "tape dispenser",
+   "size": [
+    0.0629,
+    0.1569,
+    0.066
+   ],
+   "mass": 0.1283,
+   "shift": 0.0392
+  },
+  {
+   "cat": "sand3d_stationery",
+   "idx": 58,
+   "family": "pen",
+   "name": "marker pen",
+   "size": [
+    0.0191,
+    0.1356,
+    0.0269
+   ],
+   "mass": 0.0074,
+   "shift": 0.035,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
+  },
+  {
+   "cat": "sand3d_tableware",
+   "idx": 64,
+   "family": "utensil",
+   "name": "fork",
+   "size": [
+    0.025,
+    0.2001,
+    0.0227
+   ],
+   "mass": 0.014,
+   "shift": 0.05
+  },
+  {
+   "cat": "sand3d_tableware",
+   "idx": 71,
+   "family": "utensil",
+   "name": "fork",
+   "size": [
+    0.028,
+    0.199,
+    0.03
+   ],
+   "mass": 0.0112,
+   "shift": 0.0498,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 3/4 screening episodes"
+  },
+  {
+   "cat": "sand3d_tableware",
+   "idx": 72,
+   "family": "utensil",
+   "name": "fork",
+   "size": [
+    0.0355,
+    0.2195,
+    0.0223
+   ],
+   "mass": 0.0139,
+   "shift": 0.0549,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 3/3 screening episodes"
+  },
+  {
+   "cat": "sand3d_tableware",
+   "idx": 109,
+   "family": "utensil",
+   "name": "metal spoon",
+   "size": [
+    0.0431,
+    0.1842,
+    0.0264
+   ],
+   "mass": 0.0122,
+   "shift": 0.0461,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 3/3 screening episodes"
+  },
+  {
+   "cat": "sand3d_vehicle",
+   "idx": 22,
+   "family": "auto part",
+   "name": "tie rod end",
+   "size": [
+    0.0535,
+    0.152,
+    0.0965
+   ],
+   "mass": 0.0678,
+   "shift": 0.038,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 1/2 screening episodes"
+  },
+  {
+   "cat": "simready_consumable_hose_shaped_a02",
+   "idx": 0,
+   "family": "consumable",
+   "name": "hose shaped",
+   "size": [
+    0.1704,
+    0.0531,
+    0.0272
+   ],
+   "mass": 0.0257,
+   "shift": 0.0426
+  },
+  {
+   "cat": "simready_dishware_cutlery_spoon_a01",
+   "idx": 0,
+   "family": "tableware",
+   "name": "cutlery spoon",
+   "size": [
+    0.1638,
+    0.0364,
+    0.0248
+   ],
+   "mass": 0.0417,
+   "shift": 0.041
+  },
+  {
+   "cat": "simready_food_box_pudding_a01",
+   "idx": 0,
+   "family": "box",
+   "name": "pudding box",
+   "size": [
+    0.1137,
+    0.0385,
+    0.0898
+   ],
+   "mass": 0.1767,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_food_prepared_baguette_e01",
+   "idx": 0,
+   "family": "bread",
+   "name": "bread slice",
+   "size": [
+    0.0628,
+    0.1587,
+    0.0216
+   ],
+   "mass": 0.0541,
+   "shift": 0.0397
+  },
+  {
+   "cat": "simready_food_prepared_cake_i01",
+   "idx": 0,
+   "family": "dessert",
+   "name": "cake bar",
+   "size": [
+    0.0531,
+    0.1206,
+    0.0711
+   ],
+   "mass": 0.0911,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_food_prepared_croissant_a01",
+   "idx": 0,
+   "family": "bread",
+   "name": "croissant",
+   "size": [
+    0.0669,
+    0.14,
+    0.0433
+   ],
+   "mass": 0.0601,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_food_prepared_hotDog_a01",
+   "idx": 0,
+   "family": "food",
+   "name": "hot dog",
+   "size": [
+    0.05,
+    0.13,
+    0.04
+   ],
+   "mass": 0.0487,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_food_prepared_hotDog_d01",
+   "idx": 0,
+   "family": "food",
+   "name": "hot dog",
+   "size": [
+    0.0484,
+    0.1494,
+    0.0324
+   ],
+   "mass": 0.1332,
+   "shift": 0.0374
+  },
+  {
+   "cat": "simready_food_prepared_hotDog_e01",
+   "idx": 0,
+   "family": "food",
+   "name": "hot dog",
+   "size": [
+    0.0594,
+    0.1516,
+    0.0528
+   ],
+   "mass": 0.0996,
+   "shift": 0.0379
+  },
+  {
+   "cat": "simready_food_prepared_hotDog_f01",
+   "idx": 0,
+   "family": "food",
+   "name": "hot dog",
+   "size": [
+    0.067,
+    0.1497,
+    0.0511
+   ],
+   "mass": 0.1181,
+   "shift": 0.0374
+  },
+  {
+   "cat": "simready_food_prepared_hot_dog_0",
+   "idx": 0,
+   "family": "food",
+   "name": "hot dog",
+   "size": [
+    0.0634,
+    0.15,
+    0.0509
+   ],
+   "mass": 0.11,
+   "shift": 0.0375
+  },
+  {
+   "cat": "simready_food_processed_boxedFood_b01",
+   "idx": 0,
+   "family": "box",
+   "name": "pasta box",
+   "size": [
+    0.0372,
+    0.1294,
+    0.1299
+   ],
+   "mass": 0.429,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_food_processed_boxedFood_e01",
+   "idx": 0,
+   "family": "box",
+   "name": "pasta box",
+   "size": [
+    0.0372,
+    0.1294,
+    0.1299
+   ],
+   "mass": 0.429,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_food_processed_boxedFood_g01",
+   "idx": 0,
+   "family": "box",
+   "name": "pasta box",
+   "size": [
+    0.0367,
+    0.1299,
+    0.1279
+   ],
+   "mass": 0.4198,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_food_processed_boxedFood_i01",
+   "idx": 0,
+   "family": "box",
+   "name": "pasta box",
+   "size": [
+    0.0372,
+    0.1294,
+    0.13
+   ],
+   "mass": 0.4306,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_food_processed_boxedFood_j01",
+   "idx": 0,
+   "family": "box",
+   "name": "cake mix box",
+   "size": [
+    0.0601,
+    0.1507,
+    0.1801
+   ],
+   "mass": 0.45,
+   "shift": 0.0377
+  },
+  {
+   "cat": "simready_food_processed_condiment_b01",
+   "idx": 0,
+   "family": "condiment",
+   "name": "mayonnaise bottle",
+   "size": [
+    0.0615,
+    0.1013,
+    0.1778
+   ],
+   "mass": 0.45,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_food_produce_banana_q01",
+   "idx": 0,
+   "family": "fruit",
+   "name": "banana",
+   "size": [
+    0.067,
+    0.1811,
+    0.0263
+   ],
+   "mass": 0.0497,
+   "shift": 0.0453
+  },
+  {
+   "cat": "simready_food_produce_bitterMelon_a01",
+   "idx": 0,
+   "family": "vegetable",
+   "name": "bitter melon",
+   "size": [
+    0.2,
+    0.0371,
+    0.0394
+   ],
+   "mass": 0.0767,
+   "shift": 0.05
+  },
+  {
+   "cat": "simready_food_produce_cornCob_a01",
+   "idx": 0,
+   "family": "vegetable",
+   "name": "corn cob",
+   "size": [
+    0.2046,
+    0.0488,
+    0.0468
+   ],
+   "mass": 0.1197,
+   "shift": 0.0512
+  },
+  {
+   "cat": "simready_food_produce_cucumber_e01",
+   "idx": 0,
+   "family": "vegetable",
+   "name": "cucumber",
+   "size": [
+    0.0515,
+    0.1697,
+    0.0522
+   ],
+   "mass": 0.1199,
+   "shift": 0.0424
+  },
+  {
+   "cat": "simready_food_produce_freshCarrot_a02",
+   "idx": 0,
+   "family": "vegetable",
+   "name": "carrot",
+   "size": [
+    0.042,
+    0.145,
+    0.0418
+   ],
+   "mass": 0.0637,
+   "shift": 0.0362
+  },
+  {
+   "cat": "simready_food_produce_potato_g01",
+   "idx": 0,
+   "family": "vegetable",
+   "name": "potato",
+   "size": [
+    0.0614,
+    0.1091,
+    0.0489
+   ],
+   "mass": 0.0866,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_food_produce_squash_g01",
+   "idx": 0,
+   "family": "vegetable",
+   "name": "squash",
+   "size": [
+    0.0447,
+    0.1768,
+    0.0402
+   ],
+   "mass": 0.062,
+   "shift": 0.0442
+  },
+  {
+   "cat": "simready_food_produce_sweetPotato_c01",
+   "idx": 0,
+   "family": "vegetable",
+   "name": "sweet potato",
+   "size": [
+    0.0612,
+    0.1981,
+    0.0539
+   ],
+   "mass": 0.1496,
+   "shift": 0.0495
+  },
+  {
+   "cat": "simready_food_produce_zucchini_a01",
+   "idx": 0,
+   "family": "vegetable",
+   "name": "zucchini",
+   "size": [
+    0.2051,
+    0.0515,
+    0.0518
+   ],
+   "mass": 0.1369,
+   "shift": 0.0513
+  },
+  {
+   "cat": "simready_grocery_bakery_croissant_a01",
+   "idx": 0,
+   "family": "food",
+   "name": "bakery croissant",
+   "size": [
+    0.1598,
+    0.0669,
+    0.0429
+   ],
+   "mass": 0.0642,
+   "shift": 0.0399
+  },
+  {
+   "cat": "simready_handTool_pliers_hoseClamp_a01",
+   "idx": 0,
+   "family": "pliers",
+   "name": "hose clamp pliers",
+   "size": [
+    0.2187,
+    0.0423,
+    0.0205
+   ],
+   "mass": 0.0808,
+   "shift": 0.0547
+  },
+  {
+   "cat": "simready_handTool_pry_bar_hook_a01",
+   "idx": 0,
+   "family": "tool",
+   "name": "trim tool",
+   "size": [
+    0.1746,
+    0.0241,
+    0.02
+   ],
+   "mass": 0.01,
+   "shift": 0.0437
+  },
+  {
+   "cat": "simready_handTool_screwdriver_phillips_ph1_a01",
+   "idx": 0,
+   "family": "screwdriver",
+   "name": "Phillips screwdriver",
+   "size": [
+    0.1471,
+    0.0272,
+    0.026
+   ],
+   "mass": 0.4088,
+   "shift": 0.0368
+  },
+  {
+   "cat": "simready_handTool_screwdriver_slotted_4mm_a01",
+   "idx": 0,
+   "family": "screwdriver",
+   "name": "flathead screwdriver",
+   "size": [
+    0.148,
+    0.0272,
+    0.026
+   ],
+   "mass": 0.4114,
+   "shift": 0.037
+  },
+  {
+   "cat": "simready_handTool_screwdriver_torx_t10_a01",
+   "idx": 0,
+   "family": "screwdriver",
+   "name": "Torx screwdriver",
+   "size": [
+    0.1477,
+    0.0272,
+    0.026
+   ],
+   "mass": 0.4105,
+   "shift": 0.0369
+  },
+  {
+   "cat": "simready_instrument_ligature_needle_a01",
+   "idx": 0,
+   "family": "instrument",
+   "name": "ligature needle",
+   "size": [
+    0.2186,
+    0.0236,
+    0.0221
+   ],
+   "mass": 0.0583,
+   "shift": 0.0546
+  },
+  {
+   "cat": "simready_instrument_spoon_a01",
+   "idx": 0,
+   "family": "instrument",
+   "name": "instrument spoon",
+   "size": [
+    0.1825,
+    0.0289,
+    0.0288
+   ],
+   "mass": 0.431,
+   "shift": 0.0456
+  },
+  {
+   "cat": "simready_instrument_tamper_a01",
+   "idx": 0,
+   "family": "instrument",
+   "name": "instrument tamper",
+   "size": [
+    0.1936,
+    0.0289,
+    0.0288
+   ],
+   "mass": 0.4336,
+   "shift": 0.0484
+  },
+  {
+   "cat": "simready_kitchenware_fork_a01",
+   "idx": 0,
+   "family": "utensil",
+   "name": "fork",
+   "size": [
+    0.025,
+    0.2,
+    0.0231
+   ],
+   "mass": 0.1531,
+   "shift": 0.05
+  },
+  {
+   "cat": "simready_kitchenware_fork_h01",
+   "idx": 0,
+   "family": "utensil",
+   "name": "fork",
+   "size": [
+    0.0299,
+    0.199,
+    0.028
+   ],
+   "mass": 0.01,
+   "shift": 0.0498
+  },
+  {
+   "cat": "simready_kitchenware_fork_i01",
+   "idx": 0,
+   "family": "utensil",
+   "name": "fork",
+   "size": [
+    0.0355,
+    0.2193,
+    0.0223
+   ],
+   "mass": 0.01,
+   "shift": 0.0548
+  },
+  {
+   "cat": "simready_misc_tape_dispenser_a01",
+   "idx": 0,
+   "family": "stationery",
+   "name": "tape dispenser",
+   "size": [
+    0.1587,
+    0.0639,
+    0.066
+   ],
+   "mass": 0.3181,
+   "shift": 0.0397
+  },
+  {
+   "cat": "simready_needle_surgical_a01",
+   "idx": 0,
+   "family": "medical",
+   "name": "surgical needle",
+   "size": [
+    0.1205,
+    0.0598,
+    0.0604
+   ],
+   "mass": 0.1784,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_paint_container_tube_d01",
+   "idx": 0,
+   "family": "paint",
+   "name": "container tube",
+   "size": [
+    0.1213,
+    0.0343,
+    0.0225
+   ],
+   "mass": 0.3665,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_paint_container_tube_d02",
+   "idx": 0,
+   "family": "paint",
+   "name": "container tube",
+   "size": [
+    0.1214,
+    0.0343,
+    0.0225
+   ],
+   "mass": 0.3667,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_paint_container_tube_e01",
+   "idx": 0,
+   "family": "paint",
+   "name": "container tube",
+   "size": [
+    0.1152,
+    0.0343,
+    0.0231
+   ],
+   "mass": 0.3585,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_paint_container_tube_e02",
+   "idx": 0,
+   "family": "paint",
+   "name": "container tube",
+   "size": [
+    0.1154,
+    0.0343,
+    0.0231
+   ],
+   "mass": 0.3593,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_paint_supplies_brush_a08",
+   "idx": 0,
+   "family": "paint",
+   "name": "supplies brush",
+   "size": [
+    0.2047,
+    0.0179,
+    0.0213
+   ],
+   "mass": 0.0369,
+   "shift": 0.0512
+  },
+  {
+   "cat": "simready_paint_supplies_spraygun_b01",
+   "idx": 0,
+   "family": "paint",
+   "name": "supplies spraygun",
+   "size": [
+    0.1546,
+    0.0418,
+    0.153
+   ],
+   "mass": 0.45,
+   "shift": 0.0386
+  },
+  {
+   "cat": "simready_syringe_a01",
+   "idx": 0,
+   "family": "medical",
+   "name": "utility syringe",
+   "size": [
+    0.1751,
+    0.0353,
+    0.0252
+   ],
+   "mass": 0.2595,
+   "shift": 0.0438
+  },
+  {
+   "cat": "simready_syringe_a02",
+   "idx": 0,
+   "family": "medical",
+   "name": "utility syringe",
+   "size": [
+    0.1521,
+    0.0294,
+    0.0201
+   ],
+   "mass": 0.1499,
+   "shift": 0.038
+  },
+  {
+   "cat": "simready_thermometer_fever_a01",
+   "idx": 0,
+   "family": "instrument",
+   "name": "thermometer fever",
+   "size": [
+    0.1496,
+    0.0375,
+    0.0487
+   ],
+   "mass": 0.2355,
+   "shift": 0.0374
+  },
+  {
+   "cat": "thor_bathtub_faucet",
+   "idx": 7,
+   "family": "fixture",
+   "name": "bathtub faucet",
+   "size": [
+    0.0568,
+    0.1075,
+    0.1161
+   ],
+   "mass": 0.3542,
+   "shift": 0.035
+  },
+  {
+   "cat": "thor_candle",
+   "idx": 2,
+   "family": "decor",
+   "name": "pillar candle",
+   "size": [
+    0.0425,
+    0.1256,
+    0.0425
+   ],
+   "mass": 0.1132,
+   "shift": 0.035
+  },
+  {
+   "cat": "thor_toilet_paper_used_up",
+   "idx": 0,
+   "family": "paper",
+   "name": "empty paper roll",
+   "size": [
+    0.0343,
+    0.1209,
+    0.0349
+   ],
+   "mass": 0.0724,
+   "shift": 0.035
+  },
+  {
+   "cat": "usdcraft_check_valve",
+   "idx": 1,
+   "family": "equipment",
+   "name": "check valve",
+   "size": [
+    0.0346,
+    0.1,
+    0.0303
+   ],
+   "mass": 0.2734,
+   "shift": 0.035
+  },
+  {
+   "cat": "usdcraft_picture_frame",
+   "idx": 1,
+   "family": "object",
+   "name": "picture frame",
+   "size": [
+    0.1,
+    0.0631,
+    0.15
+   ],
+   "mass": 0.2076,
+   "shift": 0.035
+  },
+  {
+   "cat": "usdcraft_pressure_gauge",
+   "idx": 1,
+   "family": "equipment",
+   "name": "pressure gauge",
+   "size": [
+    0.1,
+    0.061,
+    0.1
+   ],
+   "mass": 0.3751,
+   "shift": 0.035
+  },
+  {
+   "cat": "usdcraft_sharps_container",
+   "idx": 2,
+   "family": "gear",
+   "name": "sharps container",
+   "size": [
+    0.15,
+    0.0305,
+    0.03
+   ],
+   "mass": 0.0287,
+   "shift": 0.0375
+  }
+ ]
+}

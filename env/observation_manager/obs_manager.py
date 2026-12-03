@@ -69,9 +69,9 @@ class ObsManager:
         vision_cfg = self.obs_config.get("vision", {})
         self.collect_approximate_depth = vision_cfg.get("approximate_depth", True)
         self._cfg_depth_cameras = parse_camera_selection(vision_cfg.get("depth", False))
-        self._env_depth_cameras = parse_camera_selection(os.environ.get("OPENFLYWHEEL_COLLECT_DEPTH", ""))
+        self._env_depth_cameras = parse_camera_selection(os.environ.get("BZF_COLLECT_DEPTH", ""))
         self.collect_depth = bool(self._cfg_depth_cameras or self._env_depth_cameras)
-        env_matrices = _env_truthy("OPENFLYWHEEL_COLLECT_CAMERA_MATRICES")
+        env_matrices = _env_truthy("BZF_COLLECT_CAMERA_MATRICES")
         self.collect_intrinsic_matrix = bool(vision_cfg.get("intrinsic_matrix", False) or env_matrices)
         self.collect_extrinsic_matrix = bool(vision_cfg.get("extrinsic_matrix", False) or env_matrices)
         self.collect_shape = vision_cfg.get("shape", True)
@@ -79,16 +79,16 @@ class ObsManager:
         aff_dict = aff_cfg if isinstance(aff_cfg, Mapping) else {}
         self._aff_cameras = merge_camera_selections(
             parse_camera_selection(aff_cfg),
-            parse_camera_selection(os.environ.get("OPENFLYWHEEL_COLLECT_AFFORDANCE", "")),
+            parse_camera_selection(os.environ.get("BZF_COLLECT_AFFORDANCE", "")),
         )
         self.collect_affordance = bool(self._aff_cameras)
-        hm_env = os.environ.get("OPENFLYWHEEL_AFFORDANCE_HEATMAP_SIZE", "").strip()
+        hm_env = os.environ.get("BZF_AFFORDANCE_HEATMAP_SIZE", "").strip()
         self._aff_heatmap_hw = _parse_heatmap_hw(hm_env or aff_dict.get("heatmap_hw"))
-        top_k_env = os.environ.get("OPENFLYWHEEL_AFFORDANCE_TOP_K", "").strip()
+        top_k_env = os.environ.get("BZF_AFFORDANCE_TOP_K", "").strip()
         self._aff_top_k = int(top_k_env) if top_k_env else int(aff_dict.get("top_k", DEFAULT_AFFORDANCE_TOP_K))
         if self._aff_top_k < 1:
             raise ValueError(f"affordance top_k must be >= 1, got {self._aff_top_k}")
-        lbl_env = os.environ.get("OPENFLYWHEEL_AFFORDANCE_TARGET_LABEL", "").strip()
+        lbl_env = os.environ.get("BZF_AFFORDANCE_TARGET_LABEL", "").strip()
         self._aff_target_label = lbl_env or aff_dict.get("target_label")
         self._aff_path = aff_dict.get("affordance_path")
         self._aff_verified_only = bool(aff_dict.get("verified_only", False))
@@ -297,7 +297,9 @@ class ObsManager:
                                 else:
                                     obs[env_idx]["action"][key] = position
                                     if self.robot_cfg["joint_states"]:
-                                        obs[env_idx]["state"][key] = position
+                                        obs[env_idx]["state"][key] = measured.get(end_effector_name, {}).get(
+                                            env_idx, position
+                                        )
 
             except Exception as e:
                 import traceback
@@ -315,20 +317,35 @@ class ObsManager:
         return (q - lo) / (hi - lo) if robot.gripper_move["sign"] == 1 else (hi - q) / (hi - lo)
 
     def _measured_grippers(self, env_idx_list):
-        """{gripper_name: {env_idx: opening}} from the finger joints on the command scale: the mean over the fingers,
-        the mimic finger mapped back onto the base one (Dex1 fingers are separate joints and stop on an object apart)."""
+        """{gripper_name: {env_idx: value}} from the real end-effector joints:
+        - `ee_type == "gripper"`: scalar opening on the 0..1 command scale (mean over the fingers, the mimic finger
+          mapped back onto the base one, since Dex1 fingers are separate joints and stop on an object apart).
+        - Non-gripper (`hand` / `dexhand`): measured joint positions in `gripper_joints_name` order."""
         result = {}
         for robot in self.robot_manager.robot_list:
-            if robot.type != "target" or robot.ee_type != "gripper":
+            if robot.type != "target" or not getattr(robot, "gripper_name", None):
                 continue
             joints = self.robot_manager.get_end_effector_real_val(robot=robot, env_idx_list=env_idx_list)
-            mimic, gain, offset = robot.gripper_move["mimic"]
-            result[robot.gripper_name] = {}
-            for env_idx in env_idx_list:
-                base = [
-                    (q - offset) / gain if n == mimic else q for n, q in zip(robot.gripper_joints_name, joints[env_idx])
-                ]
-                result[robot.gripper_name][env_idx] = float(self._to_gripper_scale(robot, np.mean(base)))
+            if joints is None:
+                continue
+            if getattr(robot, "ee_type", "gripper") == "gripper":
+                mimic, gain, offset = robot.gripper_move["mimic"]
+                result[robot.gripper_name] = {}
+                for env_idx in env_idx_list:
+                    raw_q = joints.get(env_idx)
+                    if raw_q is None:
+                        continue
+                    base = [
+                        (q - offset) / gain if n == mimic else q
+                        for n, q in zip(robot.gripper_joints_name, _as_numpy(raw_q).reshape(-1))
+                    ]
+                    result[robot.gripper_name][env_idx] = float(self._to_gripper_scale(robot, np.mean(base)))
+            else:
+                result[robot.gripper_name] = {
+                    env_idx: np.array(_as_numpy(joints[env_idx]), copy=True).reshape(-1)
+                    for env_idx in env_idx_list
+                    if joints.get(env_idx) is not None
+                }
         return result
 
     def _env_origin(self, env_idx: int) -> np.ndarray:

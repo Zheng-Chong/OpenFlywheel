@@ -229,7 +229,7 @@ def test_sidecar_resolution_and_failure_attribution(tmp_path: Path, monkeypatch:
         def entries(self, env_idx: int = 0):
             return {"target": {"category": "cube", "category_idx": 0}}
 
-    monkeypatch.setenv("OPENFLYWHEEL_AFFORDANCE_DIR", str(tmp_path))
+    monkeypatch.setenv("BZF_AFFORDANCE_DIR", str(tmp_path))
     loaded = dex_plan.resolve_affordance_for_env(_FakeEnv(), "target")
     assert loaded is not None
     assert loaded["asset_id"] == "Rigid/test_cube/00000"
@@ -325,3 +325,384 @@ def test_tripod_antipodal_flip_and_topdown_wrist_clearance_preference():
     ranked = planner.plan_grasps(flat_payload, [0.0, -0.35, 0.728], [1, 0, 0, 0], table_z=0.715, top_k=8)
     assert len(ranked) >= 1
     assert ranked[0].grasp_id.startswith("sw_top")
+
+
+def test_selected_grasp_live_tracking_and_route_a_multitask_plugins():
+    from pathlib import Path
+
+    import yaml
+
+    from scripts.datagen import early_abort
+    from scripts.datagen.plugins import (
+        g1d_handover_anything_sharpa_wave as ho_wave,
+        g1d_pick_anything_sharpa_wave as pick_wave,
+        g1d_place_anything_sharpa_wave as place_wave,
+        g1d_put_anything_in_sharpa_wave as put_wave,
+    )
+
+    # 1. All 4 Route A Sharpa Wave plugins export expected contracts & are registered in early_abort
+    assert pick_wave.TASK == "g1d_pick_anything"
+    assert place_wave.TASK == "g1d_place_anything" and place_wave.KIND == "support"
+    assert put_wave.TASK == "g1d_put_anything_in" and put_wave.KIND == "container"
+    assert ho_wave.TASK == "g1d_handover_anything" and ho_wave.KIND == "support"
+    assert "scripts.datagen.plugins.g1d_pick_anything_sharpa_wave" in early_abort.PICK
+    assert "scripts.datagen.plugins.g1d_place_anything_sharpa_wave" in early_abort.PLACE
+    assert "scripts.datagen.plugins.g1d_put_anything_in_sharpa_wave" in early_abort.PLACE
+    assert "scripts.datagen.plugins.g1d_handover_anything_sharpa_wave" in early_abort.HANDOVER
+
+    # 2. _record_selected_grasp + resolve_live_selected_grasp_world tracks rigid object motion + rotation
+    info: dict = {}
+    obj_pos0 = np.array([0.10, -0.38, 0.76], dtype=np.float64)
+    obj_quat0 = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    grasp0 = np.array([0.12, -0.38, 0.79], dtype=np.float64)
+    dex_plan._record_selected_grasp(info, grasp0, obj_pos0, obj_quat0)
+    assert np.allclose(info["selected_grasp_local"], [0.02, 0.0, 0.03], atol=1e-6)
+
+    # Rotate object +90 deg around Z and lift +0.15 m
+    q_z90 = np.array([np.cos(np.pi / 4), 0.0, 0.0, np.sin(np.pi / 4)], dtype=np.float64)
+    obj_pos1 = obj_pos0 + np.array([0.0, 0.0, 0.15])
+
+    class _LM:
+        def get_instance_pose(self, env_idx, label="target"):
+            return obj_pos1, q_z90
+
+    class _SM:
+        layout_manager = _LM()
+
+    class _Env:
+        scene_manager = _SM()
+
+    live = dex_plan.resolve_live_selected_grasp_world(_Env(), info)
+    assert live is not None
+    # Local (+0.02, 0, +0.03) rotated +90 deg around Z -> (0, +0.02, +0.03)
+    np.testing.assert_allclose(live, obj_pos1 + np.array([0.0, 0.02, 0.03]), atol=1e-6)
+
+    # 3. Unobstructed Sharpa start pose overrides cover all 6 shoulder joints + both elbows
+    repo_root = Path(__file__).resolve().parents[2]
+    req_keys = {
+        "left_shoulder_pitch_joint",
+        "right_shoulder_pitch_joint",
+        "left_shoulder_roll_joint",
+        "right_shoulder_roll_joint",
+        "left_shoulder_yaw_joint",
+        "right_shoulder_yaw_joint",
+        "left_elbow_joint",
+        "right_elbow_joint",
+    }
+    for fname in ("g1d_office_sharpa_wave.yml", "g1d_shenzhen_lab_sharpa_wave.yml"):
+        cfg_path = repo_root / "env_cfg/robot" / fname
+        if not cfg_path.is_file():
+            continue
+        cfg = yaml.safe_load(cfg_path.read_text())
+        init_pos = cfg["robots"][0]["init_joint_pos"]
+        assert req_keys.issubset(init_pos.keys()), f"{fname} missing explicit arm init keys"
+        assert init_pos["left_shoulder_roll_joint"] == -init_pos["right_shoulder_roll_joint"]
+        assert init_pos["left_shoulder_yaw_joint"] == -init_pos["right_shoulder_yaw_joint"]
+
+
+def test_carry_waist_yaw_and_handover_taker_pinch_planner():
+    from scipy.spatial.transform import Rotation
+
+    # 1. Cross-midline waist yaw turns torso toward receptacle (+yaw = left/-X, -yaw = right/+X)
+    yaw_l_to_r = dex_plan.compute_carry_waist_yaw("left", target_x=0.10, cur_waist_yaw=0.05)
+    assert yaw_l_to_r < -0.45  # left arm reaching +0.10 turns torso right (-yaw)
+    yaw_r_to_l = dex_plan.compute_carry_waist_yaw("right", target_x=-0.12, cur_waist_yaw=-0.05)
+    assert yaw_r_to_l > 0.45  # right arm reaching -0.12 turns torso left (+yaw)
+
+    # Narrow rectangular support that only fits the bar at rel_yaw ~ 0 constrains waist rotation
+    narrow_rec = {"region": {"center": [0.0, 0.0], "half": [0.10, 0.035], "radius": 0.035}, "floor": 0.01, "rim": 0.01}
+    yaw_narrow = dex_plan.compute_carry_waist_yaw(
+        "left", target_x=0.10, cur_waist_yaw=0.0, rec_geom=narrow_rec, obj_size=[0.14, 0.03, 0.03], rel_yaw_now=0.0
+    )
+    assert abs(yaw_narrow) < abs(yaw_l_to_r)
+
+    # 2. Handover taker pinch planner: horizontal bar held by left giver near -X end -> right taker grabs +X free end
+    obj_pos = np.array([0.0, -0.37, 0.92])
+    obj_rot = Rotation.identity()
+    ext = np.array([0.14, 0.032, 0.045])  # long along X, narrow along Y
+    # Simulated left giver fingers hovering around left end (-0.045, -0.37, 0.94..1.05)
+    giver_pts_left = np.array(
+        [
+            [-0.045, -0.37, 0.94],
+            [-0.055, -0.37, 1.00],
+            [-0.080, -0.37, 1.08],
+        ]
+    )
+    plan_r = dex_plan.plan_handover_taker_pinch(
+        obj_pos, obj_rot, ext, taker_side="right", giver_link_pts=giver_pts_left, min_clash_gap=0.044
+    )
+    assert plan_r is not None
+    assert plan_r.min_gap >= 0.044
+    assert plan_r.wrist_pos[0] > obj_pos[0]  # right taker on +X free end
+    assert plan_r.preshape_q.shape == (22,) and plan_r.target_q.shape == (22,)
+
+    # Mirror: right giver holding +X end -> left taker grabs -X free end
+    giver_pts_right = giver_pts_left.copy()
+    giver_pts_right[:, 0] *= -1.0
+    plan_l = dex_plan.plan_handover_taker_pinch(
+        obj_pos, obj_rot, ext, taker_side="left", giver_link_pts=giver_pts_right, min_clash_gap=0.044
+    )
+    assert plan_l is not None
+    assert plan_l.min_gap >= 0.044
+    assert plan_l.wrist_pos[0] < obj_pos[0]
+
+    # Tall object where top is crowded by giver -> selects lower_side_pinch cleanly
+    tall_ext = np.array([0.11, 0.032, 0.11])
+    giver_top_dense = np.array([[x, -0.37, z] for x in (-0.04, 0.0, 0.04) for z in (0.96, 1.01, 1.06)])
+    plan_tall = dex_plan.plan_handover_taker_pinch(
+        obj_pos, obj_rot, tall_ext, taker_side="right", giver_link_pts=giver_top_dense, min_clash_gap=0.044
+    )
+    assert plan_tall is not None
+    assert plan_tall.mode == "lower_side_pinch"
+    assert plan_tall.min_gap >= 0.044
+
+    # IK filter rejecting all poses returns None
+    assert (
+        dex_plan.plan_handover_taker_pinch(obj_pos, obj_rot, ext, taker_side="right", ik_fn=lambda _p, _r: (False, 1.0))
+        is None
+    )
+
+
+def test_handover_taker_wide_bottle_power_wrap_and_quad_pinch():
+    from scipy.spatial.transform import Rotation
+
+    from scripts.objects import affordance_dexhand as dex_aff
+
+    kin = dex_aff.get_sharpa_kinematics()
+    obj_pos = np.array([-0.015, -0.37, 0.92])
+    obj_rot = Rotation.identity()
+    # Wide cylindrical bottle/corn profile (144 mm long, 59 mm diameter)
+    bottle_ext = np.array([0.144, 0.059, 0.058])
+    giver_pts_left = np.array([[-0.065, -0.37, 0.96], [-0.075, -0.37, 1.02], [-0.095, -0.37, 1.10]])
+
+    # 1. Both right and left takers select 4-finger equator quad_pinch on wide bottles with clash clearance
+    for side, g_pts in (("right", giver_pts_left), ("left", giver_pts_left * np.array([-1.0, 1.0, 1.0]))):
+        pos_s = obj_pos * np.array([-1.0 if side == "left" else 1.0, 1.0, 1.0])
+        plan = dex_plan.plan_handover_taker_pinch(
+            pos_s, obj_rot, bottle_ext, taker_side=side, giver_link_pts=g_pts, min_clash_gap=0.044
+        )
+        assert plan is not None
+        assert plan.grasp_type == "quad_pinch"
+        assert plan.mode.startswith("free_end_quad_")
+        assert plan.min_gap >= 0.044
+        pads_w = kin.elastomer_pads(plan.preshape_q, side=side)
+        th_y = float((plan.wrist_pos + plan.wrist_rot.apply(pads_w["thumb"][0]))[1] - pos_s[1])
+        ix_y = float((plan.wrist_pos + plan.wrist_rot.apply(pads_w["index"][0]))[1] - pos_s[1])
+        # Opposing pads straddle the bottle centerline on opposite sides with wide total opening > bottle width
+        assert th_y * ix_y < 0.0
+        assert abs(th_y - ix_y) >= bottle_ext[1] + 0.012
+
+    # 1b. Very long wide cylinder (19.1 cm cucumber) prefers 5-finger power_cylindrical wrap over cantilever end-pinch
+    cuc_ext = np.array([0.191, 0.059, 0.058])
+    plan_cuc = dex_plan.plan_handover_taker_pinch(
+        obj_pos, obj_rot, cuc_ext, taker_side="right", giver_link_pts=giver_pts_left, min_clash_gap=0.044
+    )
+    assert plan_cuc is not None
+    assert plan_cuc.grasp_type == "power_cylindrical"
+    assert plan_cuc.mode == "free_end_power_wrap"
+    assert plan_cuc.min_gap >= 0.044
+
+    # 2. When side/overhead pinches are excluded (chest-side wrist only), falls back to desk-safe 5-finger wrap
+    for side, g_pts in (("right", giver_pts_left), ("left", giver_pts_left * np.array([-1.0, 1.0, 1.0]))):
+        pos_s = obj_pos * np.array([-1.0 if side == "left" else 1.0, 1.0, 1.0])
+        plan_wrap = dex_plan.plan_handover_taker_pinch(
+            pos_s,
+            obj_rot,
+            bottle_ext,
+            taker_side=side,
+            giver_link_pts=g_pts,
+            min_clash_gap=0.044,
+            ik_fn=lambda w_pos, _w_rot, ox=float(pos_s[0]), oy=float(pos_s[1]), oz=float(pos_s[2]): (
+                float(w_pos[1]) > oy + 0.05 and float(w_pos[2]) >= oz + 0.03 and abs(float(w_pos[0]) - ox) <= 0.08,
+                0.0,
+            ),
+        )
+        assert plan_wrap is not None
+        assert plan_wrap.mode == "free_end_power_wrap"
+        assert plan_wrap.grasp_type == "power_cylindrical"
+        assert plan_wrap.thumb_first_joints == 5
+        assert plan_wrap.min_gap >= 0.044
+        assert plan_wrap.wrist_pos[2] > pos_s[2] + 0.03
+        obj_bot = float(pos_s[2]) - 0.5 * float(bottle_ext[2])
+        rm = plan_wrap.wrist_rot.as_matrix()
+        for q_hand in (plan_wrap.preshape_q, plan_wrap.target_q):
+            p0, p1, r = kin.link_capsules(q_hand, side=side)
+            min_z = float(
+                min(
+                    np.min((p0 @ rm.T + plan_wrap.wrist_pos)[:, 2] - r),
+                    np.min((p1 @ rm.T + plan_wrap.wrist_pos)[:, 2] - r),
+                )
+            )
+            assert min_z >= obj_bot - 0.011
+
+    # 3. _taker_pinch_qpos closes symmetrically along the FK manifold (no thumb_ip inversion skew)
+    gaps = []
+    for w_mm in (0.058, 0.038, 0.018):
+        q_pre, q_tgt = dex_plan._taker_pinch_qpos(w_mm, "right", kin, quad=True, squeeze_m=0.018)
+        assert all(abs(q_tgt[i]) <= dex_aff.MCP_AA_SAFE_LIMIT + 1e-9 for i in dex_aff.MCP_AA_INDICES)
+        # Ring finger recruited parallel to middle (not tucked to PIP=1.50 rad)
+        assert q_pre[13] == pytest.approx(q_pre[9], abs=1e-6)
+        assert q_pre[15] < 0.25 and q_tgt[13] == pytest.approx(q_tgt[9], abs=1e-6)
+        pads = kin.elastomer_pads(q_tgt, side="right")
+        d_ix = float(np.linalg.norm(pads["thumb"][0] - pads["index"][0]))
+        d_mi = float(np.linalg.norm(pads["thumb"][0] - pads["middle"][0]))
+        assert abs(d_ix - d_mi) < 0.004
+        gaps.append(0.5 * (d_ix + d_mi))
+    assert gaps[0] > gaps[1] > gaps[2]
+
+    # 4. Compact 10.4 cm potato crowded from above on giver's half still yields a collision-free taker plan
+    potato_ext = np.array([0.104, 0.046, 0.036])
+    giver_dense_top = np.array([[x, -0.37, z] for x in (0.015, 0.045, 0.075) for z in (0.94, 0.99, 1.04)])
+    plan_potato = dex_plan.plan_handover_taker_pinch(
+        np.array([0.015, -0.37, 0.92]),
+        obj_rot,
+        potato_ext,
+        taker_side="left",
+        giver_link_pts=giver_dense_top,
+        min_clash_gap=0.044,
+    )
+    assert plan_potato is not None
+    assert plan_potato.min_gap >= 0.044
+
+
+def test_real_lift_limits_speed_and_center_biased_placement():
+    from scripts.dexhands import pour_beans_sharpa as pbs
+    from scripts.g1d import wholebody_demo as wb
+    from scripts.objects import place_anything as pa
+
+    # 1. Lift limits & speed strictly obey CONTRACT.md / motion.py real robot bounds
+    assert pbs.LIFT_VMAX <= wb.REAL_LIFT_VMAX
+    assert 0.0 <= float(pbs.LIFT_LIMITS[0, 0]) < float(pbs.LIFT_LIMITS[0, 1]) <= 0.42
+    assert 0.0 <= float(dex_plan.LIFT_LIMITS[0, 0]) < float(dex_plan.LIFT_LIMITS[0, 1]) <= 0.42
+
+    # 2. Wholebody posture caps lift_grasp <= 0.28 so >= 0.13 m lift stroke always fits below 0.42 m
+    p_tall = dex_plan.compute_wholebody_posture("tripod_pinch", [0.10, -0.40], 0.84, [0.0, 0.0], 0.05, wrist_z=1.30)
+    assert float(p_tall.lift_grasp[0]) <= 0.28 + 1e-9
+    assert float(p_tall.lift_up[0]) <= 0.42
+    assert float(p_tall.lift_up[0] - p_tall.lift_grasp[0]) >= 0.13 - 1e-6
+
+    # 3. _center_biased_spot stays strictly inside region and moves closer to center than pa.spot_toward
+    rec_geom = {"region": {"center": [0.01, -0.02], "half": [0.10, 0.08], "radius": 0.08}, "floor": 0.01, "rim": 0.01}
+    obj_size = [0.04, 0.04, 0.06]
+    toward = [0.50, 0.40]
+    edge = pa.spot_toward(rec_geom, obj_size, 0.0, toward)
+    sup_spot = dex_plan._center_biased_spot(rec_geom, obj_size, 0.0, toward, "support")
+    cnt_spot = dex_plan._center_biased_spot(rec_geom, obj_size, 0.0, toward, "container")
+    center = np.array(rec_geom["region"]["center"])
+    assert pa.in_region(rec_geom, sup_spot)
+    assert pa.in_region(rec_geom, cnt_spot)
+    assert np.linalg.norm(np.array(cnt_spot) - center) < np.linalg.norm(np.array(sup_spot) - center)
+    assert np.linalg.norm(np.array(sup_spot) - center) < np.linalg.norm(np.array(edge) - center)
+
+
+def test_manifold_pinch_closure_has_no_thumb_ip_inversion_across_widths():
+    kin = dex_aff.get_sharpa_kinematics()
+    geom = kin.tripod_pinch_geometry()
+    for side in ("left", "right"):
+        prev_gap = float("inf")
+        for w_m in (0.068, 0.050, 0.035, 0.022, 0.012):
+            _, q_firm = dex_plan._taker_pinch_qpos(
+                w_m, side, kin, quad=False, squeeze_m=0.012 if w_m < 0.035 else 0.015, distal_curl=0.04
+            )
+            pads = kin.elastomer_pads(q_firm, side=side)
+            cls_ax = (dex_aff.HAND_MIRROR_Y @ geom.closing_axis) if side == "right" else geom.closing_axis
+            signed_gap = float(-np.dot(pads["thumb"][0] - pads["index"][0], cls_ax))
+            opp_dot = float(np.dot(pads["thumb"][1], pads["index"][1]))
+            # Strong antipodal opposition preserved across all widths (old +preload bug dropped opp_dot to -0.45)
+            assert opp_dot <= -0.75, f"side={side} w={w_m} opp_dot={opp_dot}"
+            # Monotonic non-increasing clearance (narrow 12 mm never opens wider than 22 mm!)
+            assert signed_gap <= prev_gap + 1e-4, f"side={side} w={w_m} gap={signed_gap} > {prev_gap}"
+            prev_gap = signed_gap
+
+
+def test_collect_scene_obstacles_uses_tight_aabbs_not_giant_spheres():
+    class _LM:
+        def get_instance_pose(self, env_idx, label):
+            if label == "receptacle":
+                return np.array([0.0, -0.40, 0.76]), np.array([1.0, 0.0, 0.0, 0.0])
+            raise KeyError(label)
+
+        def get_instance_extents(self, env_idx, label):
+            return np.array([0.24, 0.16, 0.02])
+
+    class _SM:
+        layout_manager = _LM()
+
+    class _Env:
+        scene_manager = _SM()
+
+        def entries(self, idx=0):
+            return {"target": {}, "receptacle": {"physics": {"size": [0.24, 0.16, 0.02]}}}
+
+    # Patch sd.Robot.object directly to verify AABB calculation independent of Isaac Sim
+    from unittest.mock import patch
+
+    from scipy.spatial.transform import Rotation
+
+    from scripts.g1d import scripted_demo as sd
+
+    with patch.object(
+        sd.Robot,
+        "object",
+        return_value=(np.array([0.0, -0.40, 0.76]), Rotation.identity(), np.array([0.24, 0.16, 0.02]), 0.75, 0.77),
+    ):
+        obs = dex_plan._collect_scene_obstacles(_Env(), exclude_label="target")
+    assert len(obs) == 1
+    assert "min" in obs[0] and "max" in obs[0]
+    height = float(obs[0]["max"][2] - obs[0]["min"][2])
+    assert height == pytest.approx(0.02, abs=1e-6)
+    # A point 5 cm above the flat book must NOT collide (old 14 cm sphere falsely blocked it!)
+    assert not dex_plan._collides_obstacles([np.array([0.0, -0.40, 0.82])], obs, margin=0.015)
+
+
+def test_wide_pinch_preshape_clears_thumb_without_shifting_closed_center():
+    kin = dex_aff.get_sharpa_kinematics()
+    geom = kin.tripod_pinch_geometry()
+    for side in ("left", "right"):
+        cls_ax = (dex_aff.HAND_MIRROR_Y @ geom.closing_axis) if side == "right" else geom.closing_axis
+        c_pinch = (dex_aff.HAND_MIRROR_Y @ geom.pinch_center) if side == "right" else geom.pinch_center
+        for w_m in (0.015, 0.030, 0.046, 0.060, 0.065):
+            q_pre, q_tgt = dex_plan._taker_pinch_qpos(w_m, side, kin, quad=(w_m >= 0.044), clear_m=0.028)
+            pads_pre = kin.elastomer_pads(q_pre, side=side)
+            pads_tgt = kin.elastomer_pads(q_tgt, side=side)
+            th_pre = float(-np.dot(pads_pre["thumb"][0] - c_pinch, cls_ax))
+            fg_pre = float(np.dot(0.5 * (pads_pre["index"][0] + pads_pre["middle"][0]) - c_pinch, cls_ax))
+            # Strictly positive preshape clearance on BOTH thumb and fingers (old clear_m=0.018 had th_pre < 0.5*w_m!)
+            assert th_pre > 0.5 * w_m + 0.0015, f"thumb collides side={side} w={w_m}: th_pre={th_pre:.4f}"
+            assert fg_pre > 0.5 * w_m + 0.008, f"fingers tight side={side} w={w_m}: fg_pre={fg_pre:.4f}"
+            # Closed target stays bracketed across c_pinch (zero one-sided off-center push-out)
+            th_tgt = float(np.dot(pads_tgt["thumb"][0] - c_pinch, cls_ax))
+            fg_tgt = float(np.dot(0.5 * (pads_tgt["index"][0] + pads_tgt["middle"][0]) - c_pinch, cls_ax))
+            if w_m >= 0.030:
+                assert th_tgt < 0.0 < fg_tgt, f"not bracketed side={side} w={w_m}: th={th_tgt} fg={fg_tgt}"
+            assert abs(0.5 * (th_tgt + fg_tgt)) < 0.010, f"off-center target side={side} w={w_m}"
+
+
+def test_tighten_power_qpos_pulls_thumb_inward_for_cylindrical_and_hook():
+    kin = dex_aff.get_sharpa_kinematics()
+    for r_cyl in (0.035, 0.045):
+        q_pre, q_tgt = dex_aff.power_cylindrical_qpos(r_cyl, kin)
+        cyl_c = dex_aff.PALM_SURFACE_POINT + (r_cyl + 0.001) * dex_aff.PALM_NORMAL_AXIS
+        q_tight = dex_plan._tighten_power_qpos(q_pre, q_tgt, q_tgt, 0.12, "left", kin)
+        # Thumb joints 2 and 4 must close negatively (smaller than target), not open positively
+        assert q_tight[2] < q_tgt[2]
+        assert q_tight[4] < q_tgt[4]
+        p0 = kin.elastomer_pads(q_tgt, side="left")["thumb"][0] - cyl_c
+        p1 = kin.elastomer_pads(q_tight, side="left")["thumb"][0] - cyl_c
+        r0 = float(np.linalg.norm(p0 - np.dot(p0, dex_aff.PALM_THUMB_AXIS) * dex_aff.PALM_THUMB_AXIS))
+        r1 = float(np.linalg.norm(p1 - np.dot(p1, dex_aff.PALM_THUMB_AXIS) * dex_aff.PALM_THUMB_AXIS))
+        assert r1 < r0 - 0.001, f"thumb failed to tighten inward for r={r_cyl}: {r0:.4f} -> {r1:.4f}"
+        assert np.all(np.abs(q_tight[list(dex_plan.MCP_AA_INDICES)]) <= dex_plan.MCP_AA_SAFE_LIMIT + 1e-9)
+
+
+def test_adapt_qpos_for_scale_widens_preshape_when_upscaled():
+    kin = dex_aff.get_sharpa_kinematics()
+    q_pre0, q_tgt0 = dex_aff.tripod_pinch_qpos(0.045, kin)
+    q_pre_big, q_tgt_big = dex_plan.adapt_qpos_for_scale(q_pre0, q_tgt0, 0.045, 0.045 * 1.25, side="left", kin=kin)
+    p0 = kin.elastomer_pads(q_pre0, side="left")
+    p1 = kin.elastomer_pads(q_pre_big, side="left")
+    gap0 = float(np.linalg.norm(p0["thumb"][0] - p0["index"][0]))
+    gap1 = float(np.linalg.norm(p1["thumb"][0] - p1["index"][0]))
+    assert gap1 > gap0 + 0.002, f"preshape did not widen on DR upscale: {gap0:.4f} -> {gap1:.4f}"
+    assert np.all(q_pre_big >= kin.lower["left"] - 1e-6)
+    assert np.all(q_pre_big <= kin.upper["left"] + 1e-6)

@@ -1,0 +1,9549 @@
+{
+  "about": "Commercially usable Sharpa Wave X-Anything object pool screened from pick_anything_pool_r80.json",
+  "rules": {
+    "mass": [
+      0.015,
+      0.4
+    ],
+    "narrow": [
+      0.022,
+      0.068
+    ],
+    "long_max": 0.19,
+    "height": [
+      0.024,
+      0.195
+    ],
+    "power_wrap": {
+      "height_min": 0.072,
+      "narrow_min": 0.03,
+      "long_max": 0.14
+    },
+    "tripod_pinch": {
+      "height_min": 0.036,
+      "narrow_min": 0.024,
+      "long_max": 0.12
+    },
+    "lateral": {
+      "height_min": 0.024,
+      "height_max": 0.06,
+      "long_min": 0.06,
+      "narrow_max": 0.06
+    }
+  },
+  "family_cap": null,
+  "prim_caps": null,
+  "receptacles": "place_anything_receptacles_r2.json",
+  "count": 731,
+  "primitive_counts": {
+    "tripod_pinch": 203,
+    "power_wrap": 433,
+    "lateral": 95
+  },
+  "release": 80,
+  "objects": [
+    {
+      "cat": "block",
+      "idx": 2,
+      "family": "block",
+      "name": "rectangular block",
+      "size": [
+        0.0383,
+        0.0622,
+        0.038
+      ],
+      "mass": 0.2,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "block",
+      "idx": 3,
+      "family": "block",
+      "name": "triangular block",
+      "size": [
+        0.0606,
+        0.0375,
+        0.046
+      ],
+      "mass": 0.2,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "ceramic_cup",
+      "idx": 1,
+      "family": "cup",
+      "name": "ceramic cup",
+      "size": [
+        0.064,
+        0.064,
+        0.075
+      ],
+      "mass": 0.0847,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "charger",
+      "idx": 0,
+      "family": "electronics",
+      "name": "charger",
+      "size": [
+        0.042,
+        0.0631,
+        0.027
+      ],
+      "mass": 0.03,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "drink_bottle",
+      "idx": 2,
+      "family": "bottle",
+      "name": "drink bottle",
+      "size": [
+        0.0597,
+        0.046,
+        0.1784
+      ],
+      "mass": 0.3928,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "empty_bottle",
+      "idx": 4,
+      "family": "bottle",
+      "name": "empty bottle",
+      "size": [
+        0.0453,
+        0.0453,
+        0.1584
+      ],
+      "mass": 0.016,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_assembly_part",
+      "idx": 0,
+      "family": "part",
+      "name": "plate part",
+      "size": [
+        0.03,
+        0.1,
+        0.1
+      ],
+      "mass": 0.1332,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_assembly_part",
+      "idx": 3,
+      "family": "part",
+      "name": "plate part",
+      "size": [
+        0.03,
+        0.1,
+        0.1
+      ],
+      "mass": 0.1332,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_assembly_part",
+      "idx": 5,
+      "family": "part",
+      "name": "plate part",
+      "size": [
+        0.03,
+        0.1,
+        0.1
+      ],
+      "mass": 0.1476,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_arch",
+      "idx": 0,
+      "family": "peg",
+      "name": "arch peg",
+      "size": [
+        0.0593,
+        0.0356,
+        0.1
+      ],
+      "mass": 0.0918,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_arch",
+      "idx": 10,
+      "family": "peg",
+      "name": "arch peg",
+      "size": [
+        0.0593,
+        0.0356,
+        0.15
+      ],
+      "mass": 0.1377,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_arch",
+      "idx": 20,
+      "family": "peg",
+      "name": "arch peg",
+      "size": [
+        0.048,
+        0.0288,
+        0.1
+      ],
+      "mass": 0.0601,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "fmb_peg_arch",
+      "idx": 30,
+      "family": "peg",
+      "name": "arch peg",
+      "size": [
+        0.048,
+        0.0288,
+        0.15
+      ],
+      "mass": 0.0902,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "fmb_peg_double_square",
+      "idx": 0,
+      "family": "peg",
+      "name": "double square peg",
+      "size": [
+        0.0636,
+        0.0245,
+        0.1
+      ],
+      "mass": 0.0819,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "fmb_peg_double_square",
+      "idx": 4,
+      "family": "peg",
+      "name": "double square peg",
+      "size": [
+        0.0636,
+        0.0245,
+        0.1
+      ],
+      "mass": 0.0819,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "fmb_peg_hexagon",
+      "idx": 0,
+      "family": "peg",
+      "name": "hexagon peg",
+      "size": [
+        0.0452,
+        0.0511,
+        0.1
+      ],
+      "mass": 0.1058,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_hexagon",
+      "idx": 12,
+      "family": "peg",
+      "name": "hexagon peg",
+      "size": [
+        0.0452,
+        0.0511,
+        0.15
+      ],
+      "mass": 0.1588,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_hexagon",
+      "idx": 24,
+      "family": "peg",
+      "name": "hexagon peg",
+      "size": [
+        0.0366,
+        0.0413,
+        0.15
+      ],
+      "mass": 0.1041,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_hexagon",
+      "idx": 36,
+      "family": "peg",
+      "name": "hexagon peg",
+      "size": [
+        0.0294,
+        0.0333,
+        0.1
+      ],
+      "mass": 0.0449,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "fmb_peg_oval",
+      "idx": 0,
+      "family": "peg",
+      "name": "oval peg",
+      "size": [
+        0.0534,
+        0.0356,
+        0.1
+      ],
+      "mass": 0.0894,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_oval",
+      "idx": 10,
+      "family": "peg",
+      "name": "oval peg",
+      "size": [
+        0.0534,
+        0.0356,
+        0.15
+      ],
+      "mass": 0.134,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_oval",
+      "idx": 20,
+      "family": "peg",
+      "name": "oval peg",
+      "size": [
+        0.0432,
+        0.0288,
+        0.1
+      ],
+      "mass": 0.0586,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "fmb_peg_oval",
+      "idx": 30,
+      "family": "peg",
+      "name": "oval peg",
+      "size": [
+        0.0432,
+        0.0288,
+        0.15
+      ],
+      "mass": 0.0878,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "fmb_peg_rectangle",
+      "idx": 0,
+      "family": "peg",
+      "name": "rectangle peg",
+      "size": [
+        0.0498,
+        0.032,
+        0.1
+      ],
+      "mass": 0.095,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_rectangle",
+      "idx": 10,
+      "family": "peg",
+      "name": "rectangle peg",
+      "size": [
+        0.0498,
+        0.032,
+        0.15
+      ],
+      "mass": 0.1425,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_rectangle",
+      "idx": 20,
+      "family": "peg",
+      "name": "rectangle peg",
+      "size": [
+        0.0403,
+        0.0259,
+        0.1
+      ],
+      "mass": 0.0623,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "fmb_peg_rectangle",
+      "idx": 30,
+      "family": "peg",
+      "name": "rectangle peg",
+      "size": [
+        0.0403,
+        0.0259,
+        0.15
+      ],
+      "mass": 0.0934,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "fmb_peg_round",
+      "idx": 0,
+      "family": "peg",
+      "name": "round peg",
+      "size": [
+        0.0498,
+        0.0498,
+        0.1
+      ],
+      "mass": 0.1167,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_round",
+      "idx": 12,
+      "family": "peg",
+      "name": "round peg",
+      "size": [
+        0.0498,
+        0.0498,
+        0.15
+      ],
+      "mass": 0.1751,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_round",
+      "idx": 24,
+      "family": "peg",
+      "name": "round peg",
+      "size": [
+        0.0403,
+        0.0403,
+        0.15
+      ],
+      "mass": 0.1147,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_round",
+      "idx": 36,
+      "family": "peg",
+      "name": "round peg",
+      "size": [
+        0.0324,
+        0.0324,
+        0.1
+      ],
+      "mass": 0.0495,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_star",
+      "idx": 0,
+      "family": "peg",
+      "name": "star peg",
+      "size": [
+        0.0543,
+        0.052,
+        0.1
+      ],
+      "mass": 0.0819,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_star",
+      "idx": 12,
+      "family": "peg",
+      "name": "star peg",
+      "size": [
+        0.0543,
+        0.052,
+        0.15
+      ],
+      "mass": 0.1229,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_star",
+      "idx": 24,
+      "family": "peg",
+      "name": "star peg",
+      "size": [
+        0.044,
+        0.0421,
+        0.15
+      ],
+      "mass": 0.0805,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_star",
+      "idx": 36,
+      "family": "peg",
+      "name": "star peg",
+      "size": [
+        0.0354,
+        0.0338,
+        0.1
+      ],
+      "mass": 0.0347,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_three_prong",
+      "idx": 0,
+      "family": "peg",
+      "name": "three-prong peg",
+      "size": [
+        0.0634,
+        0.0591,
+        0.1
+      ],
+      "mass": 0.1028,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_three_prong",
+      "idx": 12,
+      "family": "peg",
+      "name": "three-prong peg",
+      "size": [
+        0.0634,
+        0.0591,
+        0.15
+      ],
+      "mass": 0.1306,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_three_prong",
+      "idx": 24,
+      "family": "peg",
+      "name": "three-prong peg",
+      "size": [
+        0.0528,
+        0.0493,
+        0.15
+      ],
+      "mass": 0.0907,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "fmb_peg_three_prong",
+      "idx": 36,
+      "family": "peg",
+      "name": "three-prong peg",
+      "size": [
+        0.04,
+        0.0373,
+        0.1
+      ],
+      "mass": 0.041,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "game_controller",
+      "idx": 2,
+      "family": "electronics",
+      "name": "game controller",
+      "size": [
+        0.13,
+        0.0467,
+        0.044
+      ],
+      "mass": 0.1469,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "game_controller",
+      "idx": 4,
+      "family": "electronics",
+      "name": "game controller",
+      "size": [
+        0.104,
+        0.0489,
+        0.044
+      ],
+      "mass": 0.0999,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "game_controller",
+      "idx": 5,
+      "family": "electronics",
+      "name": "game controller",
+      "size": [
+        0.1625,
+        0.056,
+        0.0543
+      ],
+      "mass": 0.2334,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "glass_bottle",
+      "idx": 3,
+      "family": "bottle",
+      "name": "plastic bottle",
+      "size": [
+        0.0467,
+        0.0467,
+        0.1888
+      ],
+      "mass": 0.088,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_action_figure",
+      "idx": 4,
+      "family": "toy",
+      "name": "action figure",
+      "size": [
+        0.1005,
+        0.0555,
+        0.0981
+      ],
+      "mass": 0.0208,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_action_figure",
+      "idx": 9,
+      "family": "toy",
+      "name": "action figure",
+      "size": [
+        0.0977,
+        0.0664,
+        0.1296
+      ],
+      "mass": 0.0271,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_action_figure",
+      "idx": 12,
+      "family": "toy",
+      "name": "action figure",
+      "size": [
+        0.0928,
+        0.0519,
+        0.1416
+      ],
+      "mass": 0.0281,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_action_figure",
+      "idx": 13,
+      "family": "toy",
+      "name": "animal figure",
+      "size": [
+        0.1146,
+        0.0434,
+        0.0704
+      ],
+      "mass": 0.0225,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 0,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.0531,
+        0.0525,
+        0.0888
+      ],
+      "mass": 0.2969,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 2,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.0541,
+        0.0542,
+        0.0976
+      ],
+      "mass": 0.3444,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 3,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.054,
+        0.0532,
+        0.0965
+      ],
+      "mass": 0.3366,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 4,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.054,
+        0.0541,
+        0.0973
+      ],
+      "mass": 0.3437,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 6,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.0474,
+        0.0475,
+        0.0844
+      ],
+      "mass": 0.2386,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 7,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.0475,
+        0.0474,
+        0.0837
+      ],
+      "mass": 0.2381,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 8,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.0475,
+        0.0472,
+        0.084
+      ],
+      "mass": 0.2373,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 10,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.0477,
+        0.0477,
+        0.0843
+      ],
+      "mass": 0.2413,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 12,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.0475,
+        0.0476,
+        0.0839
+      ],
+      "mass": 0.2384,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 13,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.0439,
+        0.0439,
+        0.0774
+      ],
+      "mass": 0.1782,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 14,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.054,
+        0.0545,
+        0.098
+      ],
+      "mass": 0.3457,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 22,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.0538,
+        0.0539,
+        0.0972
+      ],
+      "mass": 0.3431,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 23,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.0474,
+        0.0477,
+        0.0841
+      ],
+      "mass": 0.2396,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 26,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.0545,
+        0.054,
+        0.0973
+      ],
+      "mass": 0.344,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 27,
+      "family": "vessel",
+      "name": "beverage container",
+      "size": [
+        0.0529,
+        0.0531,
+        0.0888
+      ],
+      "mass": 0.2956,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 33,
+      "family": "toiletry",
+      "name": "personal care product",
+      "size": [
+        0.0558,
+        0.0556,
+        0.1023
+      ],
+      "mass": 0.3887,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 38,
+      "family": "container",
+      "name": "bottle or cup",
+      "size": [
+        0.0539,
+        0.0539,
+        0.0978
+      ],
+      "mass": 0.3433,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 41,
+      "family": "container",
+      "name": "bottle or cup",
+      "size": [
+        0.054,
+        0.0537,
+        0.0974
+      ],
+      "mass": 0.3443,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_bottle_can_cup",
+      "idx": 51,
+      "family": "food",
+      "name": "packaged food",
+      "size": [
+        0.0457,
+        0.0456,
+        0.1345
+      ],
+      "mass": 0.346,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_camera",
+      "idx": 0,
+      "family": "camera",
+      "name": "digital camera",
+      "size": [
+        0.0628,
+        0.0628,
+        0.0786
+      ],
+      "mass": 0.1665,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 1,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0594,
+        0.0311,
+        0.0955
+      ],
+      "mass": 0.0179,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 4,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0691,
+        0.046,
+        0.0815
+      ],
+      "mass": 0.0407,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 5,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0693,
+        0.0459,
+        0.0807
+      ],
+      "mass": 0.0745,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 6,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0697,
+        0.0462,
+        0.0757
+      ],
+      "mass": 0.04,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 13,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0571,
+        0.0591,
+        0.1451
+      ],
+      "mass": 0.1818,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 18,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0987,
+        0.0598,
+        0.1449
+      ],
+      "mass": 0.1322,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 43,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.139,
+        0.0632,
+        0.164
+      ],
+      "mass": 0.2862,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 44,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.1034,
+        0.0529,
+        0.1399
+      ],
+      "mass": 0.1487,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 46,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0701,
+        0.0402,
+        0.1341
+      ],
+      "mass": 0.1049,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 59,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0909,
+        0.0469,
+        0.123
+      ],
+      "mass": 0.1333,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 60,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0922,
+        0.0475,
+        0.1234
+      ],
+      "mass": 0.1315,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 61,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.1023,
+        0.0393,
+        0.0841
+      ],
+      "mass": 0.0662,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 78,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.06,
+        0.0468,
+        0.109
+      ],
+      "mass": 0.064,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 79,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0607,
+        0.0475,
+        0.0923
+      ],
+      "mass": 0.054,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 80,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0797,
+        0.0469,
+        0.1438
+      ],
+      "mass": 0.2139,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 81,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0812,
+        0.0502,
+        0.1451
+      ],
+      "mass": 0.2168,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 82,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0801,
+        0.0487,
+        0.1564
+      ],
+      "mass": 0.2453,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 83,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0795,
+        0.0481,
+        0.1571
+      ],
+      "mass": 0.2466,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 84,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0779,
+        0.0476,
+        0.1568
+      ],
+      "mass": 0.2441,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 86,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0445,
+        0.0445,
+        0.0717
+      ],
+      "mass": 0.0558,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 89,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0545,
+        0.0543,
+        0.0976
+      ],
+      "mass": 0.0766,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 108,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.1388,
+        0.0617,
+        0.163
+      ],
+      "mass": 0.2817,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 109,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.1119,
+        0.0501,
+        0.1641
+      ],
+      "mass": 0.1867,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 117,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.138,
+        0.0589,
+        0.1646
+      ],
+      "mass": 0.2747,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 120,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.089,
+        0.0432,
+        0.1527
+      ],
+      "mass": 0.1152,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 121,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.087,
+        0.0521,
+        0.1179
+      ],
+      "mass": 0.1857,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 122,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0863,
+        0.0506,
+        0.1472
+      ],
+      "mass": 0.1848,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 123,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0854,
+        0.0495,
+        0.1183
+      ],
+      "mass": 0.1875,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 125,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0857,
+        0.0503,
+        0.1183
+      ],
+      "mass": 0.1868,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 126,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0876,
+        0.0511,
+        0.1182
+      ],
+      "mass": 0.1889,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 127,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0853,
+        0.0497,
+        0.1179
+      ],
+      "mass": 0.1883,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 128,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0874,
+        0.0531,
+        0.119
+      ],
+      "mass": 0.1897,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 129,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.087,
+        0.0513,
+        0.1183
+      ],
+      "mass": 0.1882,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 130,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0865,
+        0.0489,
+        0.1179
+      ],
+      "mass": 0.1853,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 131,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0858,
+        0.0498,
+        0.1184
+      ],
+      "mass": 0.1878,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 132,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0876,
+        0.0509,
+        0.1188
+      ],
+      "mass": 0.1887,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 133,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0881,
+        0.053,
+        0.1478
+      ],
+      "mass": 0.1898,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 135,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0854,
+        0.0495,
+        0.1179
+      ],
+      "mass": 0.1881,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 136,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0867,
+        0.051,
+        0.1178
+      ],
+      "mass": 0.1885,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 137,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0863,
+        0.0531,
+        0.1182
+      ],
+      "mass": 0.191,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 138,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0862,
+        0.0496,
+        0.1181
+      ],
+      "mass": 0.1879,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 139,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0861,
+        0.0514,
+        0.1475
+      ],
+      "mass": 0.189,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 140,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0861,
+        0.0495,
+        0.1177
+      ],
+      "mass": 0.1867,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 143,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0863,
+        0.0514,
+        0.1175
+      ],
+      "mass": 0.1872,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 145,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0862,
+        0.0508,
+        0.1468
+      ],
+      "mass": 0.1889,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 147,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0868,
+        0.052,
+        0.1177
+      ],
+      "mass": 0.1865,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 148,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0865,
+        0.0515,
+        0.118
+      ],
+      "mass": 0.187,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 149,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0854,
+        0.0499,
+        0.1471
+      ],
+      "mass": 0.1889,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 150,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0856,
+        0.0495,
+        0.1477
+      ],
+      "mass": 0.1885,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 157,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0546,
+        0.0464,
+        0.1108
+      ],
+      "mass": 0.0923,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 158,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0805,
+        0.0586,
+        0.1058
+      ],
+      "mass": 0.1772,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 159,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0804,
+        0.057,
+        0.1078
+      ],
+      "mass": 0.1788,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 161,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0954,
+        0.0602,
+        0.0949
+      ],
+      "mass": 0.1815,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 162,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0608,
+        0.0429,
+        0.1198
+      ],
+      "mass": 0.1159,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 169,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0637,
+        0.0475,
+        0.1212
+      ],
+      "mass": 0.116,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 172,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0603,
+        0.0454,
+        0.1204
+      ],
+      "mass": 0.1131,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 173,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0609,
+        0.0602,
+        0.0734
+      ],
+      "mass": 0.1143,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 174,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0551,
+        0.0466,
+        0.1007
+      ],
+      "mass": 0.0831,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 175,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0647,
+        0.0481,
+        0.1216
+      ],
+      "mass": 0.1228,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 176,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0644,
+        0.0434,
+        0.1223
+      ],
+      "mass": 0.1247,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 177,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0519,
+        0.0447,
+        0.079
+      ],
+      "mass": 0.0649,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 178,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0621,
+        0.0567,
+        0.1287
+      ],
+      "mass": 0.1076,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 179,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.0842,
+        0.0609,
+        0.1487
+      ],
+      "mass": 0.2638,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 180,
+      "family": "goods",
+      "name": "packaged product",
+      "size": [
+        0.1061,
+        0.0667,
+        0.105
+      ],
+      "mass": 0.1462,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 185,
+      "family": "item",
+      "name": "packaged product",
+      "size": [
+        0.1061,
+        0.0658,
+        0.105
+      ],
+      "mass": 0.2641,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 192,
+      "family": "toiletry",
+      "name": "personal care product",
+      "size": [
+        0.0819,
+        0.065,
+        0.1303
+      ],
+      "mass": 0.2878,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 193,
+      "family": "toiletry",
+      "name": "personal care product",
+      "size": [
+        0.082,
+        0.0585,
+        0.1053
+      ],
+      "mass": 0.2024,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 197,
+      "family": "item",
+      "name": "supplement bottle",
+      "size": [
+        0.0804,
+        0.0465,
+        0.0857
+      ],
+      "mass": 0.2136,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 198,
+      "family": "toiletry",
+      "name": "personal care product",
+      "size": [
+        0.1039,
+        0.0571,
+        0.1182
+      ],
+      "mass": 0.2651,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 199,
+      "family": "food",
+      "name": "packaged food",
+      "size": [
+        0.0729,
+        0.057,
+        0.1741
+      ],
+      "mass": 0.1874,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 207,
+      "family": "container",
+      "name": "storage box",
+      "size": [
+        0.1221,
+        0.0494,
+        0.1687
+      ],
+      "mass": 0.2042,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 209,
+      "family": "item",
+      "name": "packaged product",
+      "size": [
+        0.087,
+        0.0493,
+        0.1588
+      ],
+      "mass": 0.1338,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 210,
+      "family": "item",
+      "name": "packaged product",
+      "size": [
+        0.0829,
+        0.0484,
+        0.131
+      ],
+      "mass": 0.1063,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 231,
+      "family": "item",
+      "name": "packaged product",
+      "size": [
+        0.0879,
+        0.0377,
+        0.0501
+      ],
+      "mass": 0.0451,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 239,
+      "family": "container",
+      "name": "storage jar",
+      "size": [
+        0.0595,
+        0.0599,
+        0.1094
+      ],
+      "mass": 0.1476,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_consumer_goods",
+      "idx": 249,
+      "family": "item",
+      "name": "packaged product",
+      "size": [
+        0.0426,
+        0.0412,
+        0.1001
+      ],
+      "mass": 0.0726,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_object",
+      "idx": 104,
+      "family": "object",
+      "name": "household item",
+      "size": [
+        0.0985,
+        0.0499,
+        0.0248
+      ],
+      "mass": 0.03,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "gso_object",
+      "idx": 108,
+      "family": "object",
+      "name": "household item",
+      "size": [
+        0.0694,
+        0.0458,
+        0.0792
+      ],
+      "mass": 0.0347,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_object",
+      "idx": 142,
+      "family": "object",
+      "name": "household item",
+      "size": [
+        0.1179,
+        0.0507,
+        0.115
+      ],
+      "mass": 0.0724,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_toy",
+      "idx": 1,
+      "family": "toy",
+      "name": "children toy",
+      "size": [
+        0.048,
+        0.0466,
+        0.1668
+      ],
+      "mass": 0.0311,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_toy",
+      "idx": 37,
+      "family": "toy",
+      "name": "children toy",
+      "size": [
+        0.127,
+        0.058,
+        0.028
+      ],
+      "mass": 0.0158,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "gso_toy",
+      "idx": 51,
+      "family": "toy",
+      "name": "children toy",
+      "size": [
+        0.1371,
+        0.0335,
+        0.0967
+      ],
+      "mass": 0.0363,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_toy",
+      "idx": 75,
+      "family": "toy",
+      "name": "children toy",
+      "size": [
+        0.0843,
+        0.057,
+        0.0303
+      ],
+      "mass": 0.0248,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "gso_toy",
+      "idx": 94,
+      "family": "toy",
+      "name": "children toy",
+      "size": [
+        0.0749,
+        0.0484,
+        0.1024
+      ],
+      "mass": 0.0228,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_toy",
+      "idx": 95,
+      "family": "toy",
+      "name": "children toy",
+      "size": [
+        0.0693,
+        0.0659,
+        0.113
+      ],
+      "mass": 0.0354,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_toy",
+      "idx": 100,
+      "family": "toy",
+      "name": "children toy",
+      "size": [
+        0.0633,
+        0.0455,
+        0.0583
+      ],
+      "mass": 0.0361,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "gso_toy",
+      "idx": 116,
+      "family": "toy",
+      "name": "toy vehicle",
+      "size": [
+        0.0979,
+        0.0319,
+        0.0383
+      ],
+      "mass": 0.0311,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "gso_toy",
+      "idx": 132,
+      "family": "toy",
+      "name": "everyday toy",
+      "size": [
+        0.1343,
+        0.0449,
+        0.0816
+      ],
+      "mass": 0.0477,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "gso_toy",
+      "idx": 145,
+      "family": "toy",
+      "name": "everyday toy",
+      "size": [
+        0.179,
+        0.0375,
+        0.0505
+      ],
+      "mass": 0.0454,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "gso_toy",
+      "idx": 148,
+      "family": "toy",
+      "name": "everyday toy",
+      "size": [
+        0.0881,
+        0.0382,
+        0.0503
+      ],
+      "mass": 0.0442,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "gso_toy",
+      "idx": 155,
+      "family": "toy",
+      "name": "animal figure",
+      "size": [
+        0.0731,
+        0.0583,
+        0.038
+      ],
+      "mass": 0.0212,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "hammer",
+      "idx": 8,
+      "family": "hammer",
+      "name": "rubber mallet",
+      "size": [
+        0.1813,
+        0.0554,
+        0.037
+      ],
+      "mass": 0.05,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "mango_prop",
+      "idx": 0,
+      "family": "decoration",
+      "name": "mango prop",
+      "size": [
+        0.1253,
+        0.0551,
+        0.0554
+      ],
+      "mass": 0.0162,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "marker_box",
+      "idx": 3,
+      "family": "box",
+      "name": "marker box",
+      "size": [
+        0.1144,
+        0.0599,
+        0.0282
+      ],
+      "mass": 0.0978,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "matryoshka_dolls",
+      "idx": 1,
+      "family": "toy",
+      "name": "nesting doll",
+      "size": [
+        0.0621,
+        0.0613,
+        0.11
+      ],
+      "mass": 0.05,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "matryoshka_dolls",
+      "idx": 2,
+      "family": "toy",
+      "name": "nesting doll",
+      "size": [
+        0.0508,
+        0.0502,
+        0.09
+      ],
+      "mass": 0.05,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "matryoshka_dolls",
+      "idx": 3,
+      "family": "toy",
+      "name": "nesting doll",
+      "size": [
+        0.0395,
+        0.039,
+        0.07
+      ],
+      "mass": 0.05,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "matryoshka_dolls",
+      "idx": 4,
+      "family": "toy",
+      "name": "nesting doll",
+      "size": [
+        0.0282,
+        0.0279,
+        0.05
+      ],
+      "mass": 0.05,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "matryoshka_dolls",
+      "idx": 6,
+      "family": "toy",
+      "name": "nesting doll",
+      "size": [
+        0.0614,
+        0.0614,
+        0.11
+      ],
+      "mass": 0.05,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "matryoshka_dolls",
+      "idx": 7,
+      "family": "toy",
+      "name": "nesting doll",
+      "size": [
+        0.0502,
+        0.0503,
+        0.09
+      ],
+      "mass": 0.05,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "matryoshka_dolls",
+      "idx": 8,
+      "family": "toy",
+      "name": "nesting doll",
+      "size": [
+        0.0391,
+        0.0391,
+        0.07
+      ],
+      "mass": 0.05,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "matryoshka_dolls",
+      "idx": 9,
+      "family": "toy",
+      "name": "nesting doll",
+      "size": [
+        0.0279,
+        0.0279,
+        0.05
+      ],
+      "mass": 0.05,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "matryoshka_dolls",
+      "idx": 12,
+      "family": "toy",
+      "name": "rubber duck",
+      "size": [
+        0.0661,
+        0.0858,
+        0.09
+      ],
+      "mass": 0.05,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "matryoshka_dolls",
+      "idx": 13,
+      "family": "toy",
+      "name": "rubber duck",
+      "size": [
+        0.0514,
+        0.0667,
+        0.07
+      ],
+      "mass": 0.05,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "mug",
+      "idx": 4,
+      "family": "mug",
+      "name": "coffee mug",
+      "size": [
+        0.0907,
+        0.0643,
+        0.076
+      ],
+      "mass": 0.25,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "mug",
+      "idx": 9,
+      "family": "mug",
+      "name": "wooden mug",
+      "size": [
+        0.0821,
+        0.0593,
+        0.076
+      ],
+      "mass": 0.25,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_banana",
+      "idx": 7,
+      "family": "fruit",
+      "name": "banana",
+      "size": [
+        0.1,
+        0.05,
+        0.0274
+      ],
+      "mass": 0.12,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_banana",
+      "idx": 23,
+      "family": "fruit",
+      "name": "banana",
+      "size": [
+        0.1348,
+        0.04,
+        0.03
+      ],
+      "mass": 0.15,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_battery",
+      "idx": 3,
+      "family": "electronics",
+      "name": "battery cell",
+      "size": [
+        0.0253,
+        0.1,
+        0.0253
+      ],
+      "mass": 0.2,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_battery",
+      "idx": 5,
+      "family": "electronics",
+      "name": "battery cell",
+      "size": [
+        0.0583,
+        0.12,
+        0.0583
+      ],
+      "mass": 0.2,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_battery",
+      "idx": 15,
+      "family": "electronics",
+      "name": "battery cell",
+      "size": [
+        0.0416,
+        0.12,
+        0.0417
+      ],
+      "mass": 0.2,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_battery",
+      "idx": 23,
+      "family": "electronics",
+      "name": "battery cell",
+      "size": [
+        0.0436,
+        0.1,
+        0.068
+      ],
+      "mass": 0.2,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_battery",
+      "idx": 24,
+      "family": "electronics",
+      "name": "battery cell",
+      "size": [
+        0.153,
+        0.05,
+        0.05
+      ],
+      "mass": 0.02,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_battery",
+      "idx": 28,
+      "family": "electronics",
+      "name": "battery cell",
+      "size": [
+        0.0375,
+        0.05,
+        0.0375
+      ],
+      "mass": 0.05,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_battery",
+      "idx": 36,
+      "family": "electronics",
+      "name": "battery cell",
+      "size": [
+        0.11,
+        0.06,
+        0.06
+      ],
+      "mass": 0.1,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 0,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0586,
+        0.12,
+        0.0586
+      ],
+      "mass": 0.035,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 2,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0671,
+        0.12,
+        0.0671
+      ],
+      "mass": 0.015,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 7,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0597,
+        0.15,
+        0.0593
+      ],
+      "mass": 0.05,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 10,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0648,
+        0.12,
+        0.0648
+      ],
+      "mass": 0.015,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 13,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.066,
+        0.12,
+        0.066
+      ],
+      "mass": 0.03,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 16,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.051,
+        0.15,
+        0.051
+      ],
+      "mass": 0.25,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 22,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0573,
+        0.12,
+        0.0573
+      ],
+      "mass": 0.03,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 23,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0622,
+        0.12,
+        0.0622
+      ],
+      "mass": 0.35,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 27,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0633,
+        0.12,
+        0.0633
+      ],
+      "mass": 0.015,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 28,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0633,
+        0.12,
+        0.0633
+      ],
+      "mass": 0.35,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 31,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.066,
+        0.12,
+        0.066
+      ],
+      "mass": 0.03,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 33,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.056,
+        0.1499,
+        0.0561
+      ],
+      "mass": 0.025,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 35,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0659,
+        0.12,
+        0.0655
+      ],
+      "mass": 0.025,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 36,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0649,
+        0.12,
+        0.0649
+      ],
+      "mass": 0.03,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 39,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0622,
+        0.12,
+        0.0622
+      ],
+      "mass": 0.015,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 40,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0613,
+        0.12,
+        0.0613
+      ],
+      "mass": 0.03,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 41,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0612,
+        0.12,
+        0.0621
+      ],
+      "mass": 0.015,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 42,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0666,
+        0.12,
+        0.0666
+      ],
+      "mass": 0.015,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 43,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0634,
+        0.12,
+        0.064
+      ],
+      "mass": 0.03,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 47,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0644,
+        0.12,
+        0.0644
+      ],
+      "mass": 0.015,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 48,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0555,
+        0.12,
+        0.0555
+      ],
+      "mass": 0.015,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 52,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0553,
+        0.12,
+        0.0548
+      ],
+      "mass": 0.03,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_beverage_can",
+      "idx": 53,
+      "family": "can",
+      "name": "beverage can",
+      "size": [
+        0.0449,
+        0.15,
+        0.045
+      ],
+      "mass": 0.05,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_bottle",
+      "idx": 3,
+      "family": "container",
+      "name": "drink bottle",
+      "size": [
+        0.0418,
+        0.15,
+        0.0418
+      ],
+      "mass": 0.1,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_bottle",
+      "idx": 27,
+      "family": "container",
+      "name": "drink bottle",
+      "size": [
+        0.0418,
+        0.15,
+        0.0418
+      ],
+      "mass": 0.1,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_bottle",
+      "idx": 45,
+      "family": "container",
+      "name": "drink bottle",
+      "size": [
+        0.0418,
+        0.15,
+        0.0418
+      ],
+      "mass": 0.05,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_bottle",
+      "idx": 50,
+      "family": "container",
+      "name": "drink bottle",
+      "size": [
+        0.0585,
+        0.15,
+        0.0585
+      ],
+      "mass": 0.2,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_bottle",
+      "idx": 51,
+      "family": "container",
+      "name": "drink bottle",
+      "size": [
+        0.0418,
+        0.15,
+        0.0418
+      ],
+      "mass": 0.1,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_cake",
+      "idx": 8,
+      "family": "dessert",
+      "name": "sliced cake",
+      "size": [
+        0.0638,
+        0.05,
+        0.1071
+      ],
+      "mass": 0.15,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_cake",
+      "idx": 11,
+      "family": "dessert",
+      "name": "sliced cake",
+      "size": [
+        0.108,
+        0.05,
+        0.1226
+      ],
+      "mass": 0.2,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_can",
+      "idx": 2,
+      "family": "container",
+      "name": "metal can",
+      "size": [
+        0.0626,
+        0.12,
+        0.0626
+      ],
+      "mass": 0.03,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_can",
+      "idx": 15,
+      "family": "container",
+      "name": "metal can",
+      "size": [
+        0.0995,
+        0.03,
+        0.0995
+      ],
+      "mass": 0.1,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_compass",
+      "idx": 12,
+      "family": "instrument",
+      "name": "pocket compass",
+      "size": [
+        0.1009,
+        0.03,
+        0.0925
+      ],
+      "mass": 0.2,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_croissant",
+      "idx": 14,
+      "family": "pastry",
+      "name": "croissant",
+      "size": [
+        0.1216,
+        0.05,
+        0.0869
+      ],
+      "mass": 0.05,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_dice",
+      "idx": 6,
+      "family": "game",
+      "name": "game die",
+      "size": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "mass": 0.02,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_dice",
+      "idx": 12,
+      "family": "game",
+      "name": "game die",
+      "size": [
+        0.05,
+        0.05,
+        0.0537
+      ],
+      "mass": 0.02,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_dice",
+      "idx": 21,
+      "family": "game",
+      "name": "game die",
+      "size": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "mass": 0.2,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_dice",
+      "idx": 26,
+      "family": "game",
+      "name": "game die",
+      "size": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "mass": 0.1,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_dice",
+      "idx": 38,
+      "family": "game",
+      "name": "game die",
+      "size": [
+        0.0432,
+        0.05,
+        0.0367
+      ],
+      "mass": 0.02,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_donut",
+      "idx": 0,
+      "family": "dessert",
+      "name": "glazed donut",
+      "size": [
+        0.1349,
+        0.0501,
+        0.131
+      ],
+      "mass": 0.05,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_donut",
+      "idx": 32,
+      "family": "dessert",
+      "name": "glazed donut",
+      "size": [
+        0.081,
+        0.04,
+        0.0808
+      ],
+      "mass": 0.05,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_flashlight",
+      "idx": 22,
+      "family": "tool",
+      "name": "flashlight",
+      "size": [
+        0.0281,
+        0.03,
+        0.1372
+      ],
+      "mass": 0.2,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_flashlight",
+      "idx": 23,
+      "family": "tool",
+      "name": "flashlight",
+      "size": [
+        0.0499,
+        0.05,
+        0.1352
+      ],
+      "mass": 0.3,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_game_controller",
+      "idx": 14,
+      "family": "electronics",
+      "name": "game controller",
+      "size": [
+        0.1251,
+        0.0501,
+        0.0845
+      ],
+      "mass": 0.3,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_game_controller",
+      "idx": 15,
+      "family": "electronics",
+      "name": "game controller",
+      "size": [
+        0.0364,
+        0.15,
+        0.0342
+      ],
+      "mass": 0.2,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_game_controller",
+      "idx": 40,
+      "family": "electronics",
+      "name": "game controller",
+      "size": [
+        0.1174,
+        0.05,
+        0.0765
+      ],
+      "mass": 0.2,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_game_controller",
+      "idx": 42,
+      "family": "electronics",
+      "name": "game controller",
+      "size": [
+        0.1151,
+        0.05,
+        0.0241
+      ],
+      "mass": 0.2,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_handheld_gaming_console",
+      "idx": 24,
+      "family": "electronics",
+      "name": "handheld console",
+      "size": [
+        0.0505,
+        0.15,
+        0.0505
+      ],
+      "mass": 0.2,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_light_bulb",
+      "idx": 0,
+      "family": "lighting",
+      "name": "light bulb",
+      "size": [
+        0.0378,
+        0.12,
+        0.0371
+      ],
+      "mass": 0.05,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_light_bulb",
+      "idx": 18,
+      "family": "lighting",
+      "name": "light bulb",
+      "size": [
+        0.0282,
+        0.12,
+        0.0283
+      ],
+      "mass": 0.05,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_light_bulb",
+      "idx": 19,
+      "family": "lighting",
+      "name": "light bulb",
+      "size": [
+        0.0359,
+        0.1,
+        0.0356
+      ],
+      "mass": 0.05,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_light_bulb",
+      "idx": 26,
+      "family": "lighting",
+      "name": "light bulb",
+      "size": [
+        0.0564,
+        0.1501,
+        0.0548
+      ],
+      "mass": 0.2,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_light_bulb",
+      "idx": 28,
+      "family": "lighting",
+      "name": "light bulb",
+      "size": [
+        0.0565,
+        0.1202,
+        0.0562
+      ],
+      "mass": 0.1,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_light_bulb",
+      "idx": 37,
+      "family": "lighting",
+      "name": "light bulb",
+      "size": [
+        0.0371,
+        0.1,
+        0.0371
+      ],
+      "mass": 0.05,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_light_bulb",
+      "idx": 39,
+      "family": "lighting",
+      "name": "light bulb",
+      "size": [
+        0.0433,
+        0.12,
+        0.0433
+      ],
+      "mass": 0.1,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_light_bulb",
+      "idx": 42,
+      "family": "lighting",
+      "name": "light bulb",
+      "size": [
+        0.0368,
+        0.1,
+        0.0355
+      ],
+      "mass": 0.05,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_marker",
+      "idx": 1,
+      "family": "stationery",
+      "name": "marker pen",
+      "size": [
+        0.0508,
+        0.15,
+        0.0367
+      ],
+      "mass": 0.05,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_marker",
+      "idx": 7,
+      "family": "stationery",
+      "name": "marker pen",
+      "size": [
+        0.0262,
+        0.15,
+        0.0304
+      ],
+      "mass": 0.02,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_padlock",
+      "idx": 13,
+      "family": "hardware",
+      "name": "padlock",
+      "size": [
+        0.0629,
+        0.1,
+        0.0435
+      ],
+      "mass": 0.3,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_padlock",
+      "idx": 24,
+      "family": "hardware",
+      "name": "padlock",
+      "size": [
+        0.0545,
+        0.1,
+        0.026
+      ],
+      "mass": 0.2,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_pencil",
+      "idx": 2,
+      "family": "stationery",
+      "name": "wooden pencil",
+      "size": [
+        0.0299,
+        0.15,
+        0.0279
+      ],
+      "mass": 0.02,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_pencil",
+      "idx": 38,
+      "family": "stationery",
+      "name": "wooden pencil",
+      "size": [
+        0.05,
+        0.05,
+        0.1246
+      ],
+      "mass": 0.02,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_remote",
+      "idx": 24,
+      "family": "electronics",
+      "name": "remote control",
+      "size": [
+        0.0405,
+        0.15,
+        0.0257
+      ],
+      "mass": 0.2,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_remote",
+      "idx": 29,
+      "family": "electronics",
+      "name": "remote control",
+      "size": [
+        0.1273,
+        0.05,
+        0.0299
+      ],
+      "mass": 0.15,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_remote",
+      "idx": 42,
+      "family": "electronics",
+      "name": "remote control",
+      "size": [
+        0.0352,
+        0.15,
+        0.0478
+      ],
+      "mass": 0.2,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_remote",
+      "idx": 43,
+      "family": "electronics",
+      "name": "remote control",
+      "size": [
+        0.0518,
+        0.15,
+        0.0257
+      ],
+      "mass": 0.2,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_screwdriver",
+      "idx": 15,
+      "family": "tool",
+      "name": "screwdriver",
+      "size": [
+        0.1878,
+        0.03,
+        0.028
+      ],
+      "mass": 0.1,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_screwdriver",
+      "idx": 50,
+      "family": "tool",
+      "name": "screwdriver",
+      "size": [
+        0.053,
+        0.15,
+        0.053
+      ],
+      "mass": 0.1,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_smartphone",
+      "idx": 38,
+      "family": "electronics",
+      "name": "smartphone",
+      "size": [
+        0.0498,
+        0.15,
+        0.0301
+      ],
+      "mass": 0.15,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_soap",
+      "idx": 3,
+      "family": "toiletries",
+      "name": "bar soap",
+      "size": [
+        0.0838,
+        0.05,
+        0.0277
+      ],
+      "mass": 0.15,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "obja_sponge",
+      "idx": 3,
+      "family": "cleaning",
+      "name": "cleaning sponge",
+      "size": [
+        0.0961,
+        0.05,
+        0.0686
+      ],
+      "mass": 0.05,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_sunglasses",
+      "idx": 23,
+      "family": "eyewear",
+      "name": "sunglasses",
+      "size": [
+        0.1221,
+        0.05,
+        0.0994
+      ],
+      "mass": 0.03,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_sunglasses",
+      "idx": 30,
+      "family": "eyewear",
+      "name": "sunglasses",
+      "size": [
+        0.1225,
+        0.05,
+        0.0851
+      ],
+      "mass": 0.05,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_tape_measure",
+      "idx": 11,
+      "family": "tool",
+      "name": "tape measure",
+      "size": [
+        0.0738,
+        0.03,
+        0.0731
+      ],
+      "mass": 0.2,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "obja_watch",
+      "idx": 1,
+      "family": "timepiece",
+      "name": "wristwatch",
+      "size": [
+        0.0325,
+        0.05,
+        0.0479
+      ],
+      "mass": 0.1,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_watch",
+      "idx": 2,
+      "family": "timepiece",
+      "name": "wristwatch",
+      "size": [
+        0.075,
+        0.05,
+        0.0524
+      ],
+      "mass": 0.05,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_watch",
+      "idx": 8,
+      "family": "timepiece",
+      "name": "wristwatch",
+      "size": [
+        0.0305,
+        0.0499,
+        0.0513
+      ],
+      "mass": 0.15,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_watch",
+      "idx": 10,
+      "family": "timepiece",
+      "name": "wristwatch",
+      "size": [
+        0.0321,
+        0.05,
+        0.0504
+      ],
+      "mass": 0.2,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_watch",
+      "idx": 19,
+      "family": "timepiece",
+      "name": "wristwatch",
+      "size": [
+        0.0268,
+        0.05,
+        0.0478
+      ],
+      "mass": 0.15,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_watch",
+      "idx": 21,
+      "family": "timepiece",
+      "name": "wristwatch",
+      "size": [
+        0.033,
+        0.0499,
+        0.0501
+      ],
+      "mass": 0.1,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "obja_watch",
+      "idx": 22,
+      "family": "timepiece",
+      "name": "wristwatch",
+      "size": [
+        0.127,
+        0.05,
+        0.0799
+      ],
+      "mass": 0.05,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_bottle",
+      "idx": 10,
+      "family": "bottle",
+      "name": "honey",
+      "size": [
+        0.064,
+        0.0626,
+        0.1351
+      ],
+      "mass": 0.35,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_bottle",
+      "idx": 22,
+      "family": "bottle",
+      "name": "spice bottle",
+      "size": [
+        0.0509,
+        0.0511,
+        0.1105
+      ],
+      "mass": 0.13,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_bottle",
+      "idx": 25,
+      "family": "bottle",
+      "name": "mustard bottle",
+      "size": [
+        0.0835,
+        0.0556,
+        0.191
+      ],
+      "mass": 0.37,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_bottle",
+      "idx": 34,
+      "family": "bottle",
+      "name": "brown mustard",
+      "size": [
+        0.0724,
+        0.0495,
+        0.1664
+      ],
+      "mass": 0.375,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_bottle",
+      "idx": 36,
+      "family": "bottle",
+      "name": "dijon mustard",
+      "size": [
+        0.0665,
+        0.0465,
+        0.167
+      ],
+      "mass": 0.376,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_bottle",
+      "idx": 37,
+      "family": "bottle",
+      "name": "deli mustard",
+      "size": [
+        0.0665,
+        0.0465,
+        0.167
+      ],
+      "mass": 0.376,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_bottle",
+      "idx": 38,
+      "family": "bottle",
+      "name": "classic mayonnaise",
+      "size": [
+        0.083,
+        0.051,
+        0.1897
+      ],
+      "mass": 0.39,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_bottle",
+      "idx": 39,
+      "family": "bottle",
+      "name": "chipotle mayonnaise",
+      "size": [
+        0.083,
+        0.051,
+        0.1897
+      ],
+      "mass": 0.39,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_bottle",
+      "idx": 40,
+      "family": "bottle",
+      "name": "special sauce",
+      "size": [
+        0.083,
+        0.051,
+        0.1897
+      ],
+      "mass": 0.39,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_clock",
+      "idx": 0,
+      "family": "clock",
+      "name": "alarm clock",
+      "size": [
+        0.1196,
+        0.0679,
+        0.1624
+      ],
+      "mass": 0.35,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_container",
+      "idx": 4,
+      "family": "container",
+      "name": "jar bottle",
+      "size": [
+        0.0554,
+        0.0553,
+        0.1818
+      ],
+      "mass": 0.36,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_container",
+      "idx": 5,
+      "family": "container",
+      "name": "jar spice",
+      "size": [
+        0.0446,
+        0.0449,
+        0.1016
+      ],
+      "mass": 0.08,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_container",
+      "idx": 27,
+      "family": "container",
+      "name": "can container",
+      "size": [
+        0.0681,
+        0.068,
+        0.0943
+      ],
+      "mass": 0.145,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_container",
+      "idx": 33,
+      "family": "container",
+      "name": "cola",
+      "size": [
+        0.057,
+        0.0574,
+        0.1037
+      ],
+      "mass": 0.378,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_container",
+      "idx": 40,
+      "family": "container",
+      "name": "pitcher pot",
+      "size": [
+        0.0813,
+        0.0645,
+        0.1062
+      ],
+      "mass": 0.1,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_container",
+      "idx": 55,
+      "family": "container",
+      "name": "bottle spice",
+      "size": [
+        0.0572,
+        0.0572,
+        0.1261
+      ],
+      "mass": 0.15,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_container",
+      "idx": 87,
+      "family": "container",
+      "name": "mug glass",
+      "size": [
+        0.0937,
+        0.0679,
+        0.0779
+      ],
+      "mass": 0.35,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_container",
+      "idx": 88,
+      "family": "container",
+      "name": "mug jar",
+      "size": [
+        0.0922,
+        0.0677,
+        0.1148
+      ],
+      "mass": 0.4,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_container",
+      "idx": 134,
+      "family": "container",
+      "name": "powder tin",
+      "size": [
+        0.0649,
+        0.0651,
+        0.0902
+      ],
+      "mass": 0.07,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_container",
+      "idx": 135,
+      "family": "container",
+      "name": "pasta box",
+      "size": [
+        0.123,
+        0.0608,
+        0.1614
+      ],
+      "mass": 0.28,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_cup",
+      "idx": 4,
+      "family": "cup",
+      "name": "coffee mug",
+      "size": [
+        0.0967,
+        0.0678,
+        0.0798
+      ],
+      "mass": 0.34,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_cup",
+      "idx": 7,
+      "family": "cup",
+      "name": "drinking cup",
+      "size": [
+        0.0922,
+        0.0642,
+        0.0716
+      ],
+      "mass": 0.35,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "palatial_cup",
+      "idx": 12,
+      "family": "cup",
+      "name": "salt shaker",
+      "size": [
+        0.0581,
+        0.0528,
+        0.0697
+      ],
+      "mass": 0.05,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "palatial_cup",
+      "idx": 14,
+      "family": "cup",
+      "name": "espresso cup",
+      "size": [
+        0.0586,
+        0.0423,
+        0.0435
+      ],
+      "mass": 0.08,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "palatial_cup",
+      "idx": 18,
+      "family": "cup",
+      "name": "mug",
+      "size": [
+        0.0942,
+        0.067,
+        0.0762
+      ],
+      "mass": 0.35,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_cutlery",
+      "idx": 11,
+      "family": "cutlery",
+      "name": "spoon knife",
+      "size": [
+        0.1745,
+        0.0317,
+        0.0319
+      ],
+      "mass": 0.05,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "palatial_drinking_glass",
+      "idx": 0,
+      "family": "glass",
+      "name": "highball glass",
+      "size": [
+        0.0668,
+        0.0666,
+        0.1325
+      ],
+      "mass": 0.142,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_drinking_glass",
+      "idx": 4,
+      "family": "glass",
+      "name": "coffee glass",
+      "size": [
+        0.0831,
+        0.0596,
+        0.1493
+      ],
+      "mass": 0.11,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_food",
+      "idx": 5,
+      "family": "food",
+      "name": "butter",
+      "size": [
+        0.1141,
+        0.0351,
+        0.035
+      ],
+      "mass": 0.113,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "palatial_food",
+      "idx": 6,
+      "family": "food",
+      "name": "butter",
+      "size": [
+        0.1141,
+        0.0351,
+        0.035
+      ],
+      "mass": 0.113,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "palatial_food",
+      "idx": 7,
+      "family": "food",
+      "name": "cake",
+      "size": [
+        0.1175,
+        0.0552,
+        0.1082
+      ],
+      "mass": 0.12,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_food",
+      "idx": 18,
+      "family": "food",
+      "name": "egg",
+      "size": [
+        0.0339,
+        0.0337,
+        0.0425
+      ],
+      "mass": 0.055,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "palatial_food",
+      "idx": 33,
+      "family": "food",
+      "name": "muffin cookie",
+      "size": [
+        0.0581,
+        0.0581,
+        0.0429
+      ],
+      "mass": 0.15,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "palatial_food",
+      "idx": 50,
+      "family": "food",
+      "name": "onigiri",
+      "size": [
+        0.0733,
+        0.0423,
+        0.0617
+      ],
+      "mass": 0.1,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "palatial_food",
+      "idx": 58,
+      "family": "food",
+      "name": "shortbread biscuit",
+      "size": [
+        0.1172,
+        0.0432,
+        0.0284
+      ],
+      "mass": 0.015,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "palatial_food",
+      "idx": 62,
+      "family": "food",
+      "name": "sushi",
+      "size": [
+        0.0679,
+        0.0317,
+        0.0317
+      ],
+      "mass": 0.03,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "palatial_food",
+      "idx": 65,
+      "family": "food",
+      "name": "croquette",
+      "size": [
+        0.0802,
+        0.045,
+        0.0388
+      ],
+      "mass": 0.05,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "palatial_fruit",
+      "idx": 1,
+      "family": "fruit",
+      "name": "assorted fruit",
+      "size": [
+        0.0551,
+        0.0552,
+        0.0572
+      ],
+      "mass": 0.15,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "palatial_fruit",
+      "idx": 5,
+      "family": "fruit",
+      "name": "fresh fruit",
+      "size": [
+        0.056,
+        0.0552,
+        0.0559
+      ],
+      "mass": 0.22,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "palatial_fruit",
+      "idx": 8,
+      "family": "fruit",
+      "name": "apricot",
+      "size": [
+        0.0462,
+        0.0445,
+        0.0471
+      ],
+      "mass": 0.05,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "palatial_fruit",
+      "idx": 18,
+      "family": "fruit",
+      "name": "pear",
+      "size": [
+        0.0475,
+        0.0472,
+        0.0771
+      ],
+      "mass": 0.2,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_fruit",
+      "idx": 21,
+      "family": "fruit",
+      "name": "white peach",
+      "size": [
+        0.0569,
+        0.0566,
+        0.0569
+      ],
+      "mass": 0.15,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "palatial_jar",
+      "idx": 14,
+      "family": "jar",
+      "name": "pasta jar",
+      "size": [
+        0.066,
+        0.0666,
+        0.165
+      ],
+      "mass": 0.38,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_jar",
+      "idx": 15,
+      "family": "jar",
+      "name": "spice jar",
+      "size": [
+        0.0584,
+        0.0585,
+        0.1108
+      ],
+      "mass": 0.135,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_jar",
+      "idx": 19,
+      "family": "jar",
+      "name": "spice jar",
+      "size": [
+        0.0575,
+        0.0574,
+        0.1019
+      ],
+      "mass": 0.163,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_jar",
+      "idx": 26,
+      "family": "jar",
+      "name": "spice jar",
+      "size": [
+        0.0583,
+        0.0581,
+        0.1279
+      ],
+      "mass": 0.175,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_jar",
+      "idx": 28,
+      "family": "jar",
+      "name": "tartar sauce",
+      "size": [
+        0.0603,
+        0.0603,
+        0.145
+      ],
+      "mass": 0.36,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_jug",
+      "idx": 3,
+      "family": "pitcher",
+      "name": "cream pitcher",
+      "size": [
+        0.0937,
+        0.0655,
+        0.0826
+      ],
+      "mass": 0.15,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_kitchenware",
+      "idx": 13,
+      "family": "kitchenware",
+      "name": "pastry blender",
+      "size": [
+        0.0428,
+        0.1186,
+        0.11
+      ],
+      "mass": 0.15,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_kitchenware",
+      "idx": 49,
+      "family": "kitchenware",
+      "name": "jigger",
+      "size": [
+        0.0449,
+        0.045,
+        0.08
+      ],
+      "mass": 0.07,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_kitchenware",
+      "idx": 80,
+      "family": "kitchenware",
+      "name": "napkin holder",
+      "size": [
+        0.12,
+        0.0562,
+        0.1464
+      ],
+      "mass": 0.35,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_kitchenware",
+      "idx": 91,
+      "family": "kitchenware",
+      "name": "pepper mill",
+      "size": [
+        0.0661,
+        0.0659,
+        0.1533
+      ],
+      "mass": 0.3,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_kitchenware",
+      "idx": 92,
+      "family": "kitchenware",
+      "name": "pepper shaker",
+      "size": [
+        0.055,
+        0.0548,
+        0.0984
+      ],
+      "mass": 0.17,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_kitchenware",
+      "idx": 100,
+      "family": "kitchenware",
+      "name": "salt mill",
+      "size": [
+        0.064,
+        0.0638,
+        0.194
+      ],
+      "mass": 0.3,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_kitchenware",
+      "idx": 101,
+      "family": "kitchenware",
+      "name": "salt shaker",
+      "size": [
+        0.0465,
+        0.0463,
+        0.1034
+      ],
+      "mass": 0.14,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_kitchenware",
+      "idx": 109,
+      "family": "kitchenware",
+      "name": "spice grinder",
+      "size": [
+        0.0554,
+        0.0559,
+        0.1524
+      ],
+      "mass": 0.2,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_kitchenware",
+      "idx": 111,
+      "family": "kitchenware",
+      "name": "spice shaker",
+      "size": [
+        0.0638,
+        0.0638,
+        0.1007
+      ],
+      "mass": 0.143,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_kitchenware",
+      "idx": 112,
+      "family": "kitchenware",
+      "name": "sponge",
+      "size": [
+        0.0325,
+        0.1064,
+        0.075
+      ],
+      "mass": 0.018,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_kitchenware",
+      "idx": 154,
+      "family": "kitchenware",
+      "name": "coffee tamper",
+      "size": [
+        0.0611,
+        0.0608,
+        0.0903
+      ],
+      "mass": 0.4,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "palatial_spoon",
+      "idx": 0,
+      "family": "spoon",
+      "name": "measuring spoons",
+      "size": [
+        0.1331,
+        0.0463,
+        0.0343
+      ],
+      "mass": 0.088,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "palatial_vegetable",
+      "idx": 32,
+      "family": "vegetable",
+      "name": "tomato",
+      "size": [
+        0.0495,
+        0.0496,
+        0.0548
+      ],
+      "mass": 0.06,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "palatial_work_of_art",
+      "idx": 2,
+      "family": "decor",
+      "name": "s",
+      "size": [
+        0.1206,
+        0.0332,
+        0.1325
+      ],
+      "mass": 0.041,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "ph_decor",
+      "idx": 1,
+      "family": "ornament",
+      "name": "elephant figurine",
+      "size": [
+        0.1092,
+        0.0576,
+        0.0962
+      ],
+      "mass": 0.0742,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "ph_vase",
+      "idx": 3,
+      "family": "vase",
+      "name": "brass vase",
+      "size": [
+        0.082,
+        0.061,
+        0.1703
+      ],
+      "mass": 0.079,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "plastic_cup",
+      "idx": 7,
+      "family": "cup",
+      "name": "plastic cup",
+      "size": [
+        0.068,
+        0.068,
+        0.15
+      ],
+      "mass": 0.0234,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "plastic_cup",
+      "idx": 9,
+      "family": "cup",
+      "name": "plastic cup",
+      "size": [
+        0.066,
+        0.066,
+        0.089
+      ],
+      "mass": 0.06,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_chicken_drumstick",
+      "idx": 1,
+      "family": "food",
+      "name": "chicken drumstick",
+      "size": [
+        0.0567,
+        0.1028,
+        0.0252
+      ],
+      "mass": 0.0433,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "robocasa_chicken_drumstick",
+      "idx": 5,
+      "family": "food",
+      "name": "chicken drumstick",
+      "size": [
+        0.0418,
+        0.1013,
+        0.034
+      ],
+      "mass": 0.0501,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "robocasa_chicken_drumstick",
+      "idx": 8,
+      "family": "food",
+      "name": "chicken drumstick",
+      "size": [
+        0.0492,
+        0.114,
+        0.0528
+      ],
+      "mass": 0.1038,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_chicken_drumstick",
+      "idx": 11,
+      "family": "food",
+      "name": "chicken drumstick",
+      "size": [
+        0.0309,
+        0.0918,
+        0.0338
+      ],
+      "mass": 0.0295,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "robocasa_cinnamon",
+      "idx": 0,
+      "family": "condiment",
+      "name": "cinnamon jar",
+      "size": [
+        0.0464,
+        0.0462,
+        0.1315
+      ],
+      "mass": 0.2189,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_cinnamon",
+      "idx": 1,
+      "family": "condiment",
+      "name": "cinnamon jar",
+      "size": [
+        0.0383,
+        0.0383,
+        0.1225
+      ],
+      "mass": 0.1515,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_cinnamon",
+      "idx": 2,
+      "family": "condiment",
+      "name": "cinnamon jar",
+      "size": [
+        0.052,
+        0.0521,
+        0.1354
+      ],
+      "mass": 0.2607,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_cinnamon",
+      "idx": 3,
+      "family": "condiment",
+      "name": "cinnamon jar",
+      "size": [
+        0.05,
+        0.05,
+        0.1105
+      ],
+      "mass": 0.1855,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_cinnamon",
+      "idx": 4,
+      "family": "condiment",
+      "name": "cinnamon jar",
+      "size": [
+        0.0419,
+        0.0419,
+        0.1479
+      ],
+      "mass": 0.2202,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_cinnamon",
+      "idx": 5,
+      "family": "condiment",
+      "name": "cinnamon jar",
+      "size": [
+        0.0451,
+        0.0451,
+        0.1273
+      ],
+      "mass": 0.1956,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_cinnamon",
+      "idx": 6,
+      "family": "condiment",
+      "name": "cinnamon jar",
+      "size": [
+        0.0474,
+        0.0475,
+        0.1237
+      ],
+      "mass": 0.1889,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_cinnamon",
+      "idx": 7,
+      "family": "condiment",
+      "name": "cinnamon jar",
+      "size": [
+        0.0675,
+        0.068,
+        0.1321
+      ],
+      "mass": 0.338,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_cinnamon",
+      "idx": 8,
+      "family": "condiment",
+      "name": "cinnamon jar",
+      "size": [
+        0.0642,
+        0.0645,
+        0.1199
+      ],
+      "mass": 0.362,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_cinnamon",
+      "idx": 10,
+      "family": "condiment",
+      "name": "cinnamon jar",
+      "size": [
+        0.0394,
+        0.0395,
+        0.1038
+      ],
+      "mass": 0.1285,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_cinnamon",
+      "idx": 11,
+      "family": "condiment",
+      "name": "cinnamon jar",
+      "size": [
+        0.0471,
+        0.0473,
+        0.0859
+      ],
+      "mass": 0.1652,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_cookie_dough_ball",
+      "idx": 0,
+      "family": "dessert",
+      "name": "cookie dough ball",
+      "size": [
+        0.0657,
+        0.0629,
+        0.0628
+      ],
+      "mass": 0.1187,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_cookie_dough_ball",
+      "idx": 2,
+      "family": "dessert",
+      "name": "cookie dough ball",
+      "size": [
+        0.0637,
+        0.063,
+        0.0614
+      ],
+      "mass": 0.1232,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_cookie_dough_ball",
+      "idx": 3,
+      "family": "dessert",
+      "name": "cookie dough ball",
+      "size": [
+        0.0585,
+        0.063,
+        0.0465
+      ],
+      "mass": 0.0934,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_cookie_dough_ball",
+      "idx": 4,
+      "family": "dessert",
+      "name": "cookie dough ball",
+      "size": [
+        0.0664,
+        0.0626,
+        0.0648
+      ],
+      "mass": 0.1352,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_cookie_dough_ball",
+      "idx": 6,
+      "family": "dessert",
+      "name": "cookie dough ball",
+      "size": [
+        0.063,
+        0.0637,
+        0.055
+      ],
+      "mass": 0.1065,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_cookie_dough_ball",
+      "idx": 8,
+      "family": "dessert",
+      "name": "cookie dough ball",
+      "size": [
+        0.0669,
+        0.0699,
+        0.061
+      ],
+      "mass": 0.1325,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_glass_cup",
+      "idx": 21,
+      "family": "cup",
+      "name": "glass",
+      "size": [
+        0.0656,
+        0.0656,
+        0.1471
+      ],
+      "mass": 0.1891,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_glass_cup",
+      "idx": 23,
+      "family": "cup",
+      "name": "glass",
+      "size": [
+        0.0602,
+        0.0602,
+        0.1141
+      ],
+      "mass": 0.107,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_honey_bottle",
+      "idx": 0,
+      "family": "bottle",
+      "name": "honey bottle",
+      "size": [
+        0.086,
+        0.0535,
+        0.1304
+      ],
+      "mass": 0.3876,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_honey_bottle",
+      "idx": 2,
+      "family": "bottle",
+      "name": "honey bottle",
+      "size": [
+        0.0577,
+        0.0323,
+        0.1639
+      ],
+      "mass": 0.1474,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_hotdog_bun",
+      "idx": 3,
+      "family": "bread",
+      "name": "hot dog bun",
+      "size": [
+        0.0483,
+        0.1488,
+        0.056
+      ],
+      "mass": 0.175,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "robocasa_hotdog_bun",
+      "idx": 7,
+      "family": "bread",
+      "name": "hot dog bun",
+      "size": [
+        0.059,
+        0.1276,
+        0.0419
+      ],
+      "mass": 0.1689,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "robocasa_hotdog_bun",
+      "idx": 11,
+      "family": "bread",
+      "name": "hot dog bun",
+      "size": [
+        0.0533,
+        0.1454,
+        0.0564
+      ],
+      "mass": 0.1841,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "robocasa_ice_cube",
+      "idx": 0,
+      "family": "food",
+      "name": "ice cube",
+      "size": [
+        0.0399,
+        0.0399,
+        0.0399
+      ],
+      "mass": 0.0577,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_juice",
+      "idx": 5,
+      "family": "drink",
+      "name": "juice",
+      "size": [
+        0.0491,
+        0.0495,
+        0.113
+      ],
+      "mass": 0.1697,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_marshmallow",
+      "idx": 1,
+      "family": "snack",
+      "name": "marshmallow",
+      "size": [
+        0.0603,
+        0.045,
+        0.0339
+      ],
+      "mass": 0.0745,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "robocasa_marshmallow",
+      "idx": 2,
+      "family": "snack",
+      "name": "marshmallow",
+      "size": [
+        0.0623,
+        0.0317,
+        0.0333
+      ],
+      "mass": 0.0422,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "robocasa_marshmallow",
+      "idx": 3,
+      "family": "snack",
+      "name": "marshmallow",
+      "size": [
+        0.0617,
+        0.035,
+        0.0299
+      ],
+      "mass": 0.038,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "robocasa_marshmallow",
+      "idx": 4,
+      "family": "snack",
+      "name": "marshmallow",
+      "size": [
+        0.0649,
+        0.035,
+        0.033
+      ],
+      "mass": 0.0429,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "robocasa_marshmallow",
+      "idx": 5,
+      "family": "snack",
+      "name": "marshmallow",
+      "size": [
+        0.035,
+        0.0352,
+        0.0629
+      ],
+      "mass": 0.0467,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_mayonnaise",
+      "idx": 5,
+      "family": "condiment",
+      "name": "mayonnaise",
+      "size": [
+        0.0653,
+        0.0653,
+        0.1118
+      ],
+      "mass": 0.3137,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_mayonnaise",
+      "idx": 10,
+      "family": "condiment",
+      "name": "mayonnaise",
+      "size": [
+        0.0671,
+        0.0671,
+        0.1112
+      ],
+      "mass": 0.3294,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_mayonnaise",
+      "idx": 11,
+      "family": "condiment",
+      "name": "mayonnaise",
+      "size": [
+        0.0675,
+        0.0675,
+        0.0802
+      ],
+      "mass": 0.2655,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_measuring_cup",
+      "idx": 1,
+      "family": "cup",
+      "name": "measuring cup",
+      "size": [
+        0.06,
+        0.1308,
+        0.045
+      ],
+      "mass": 0.0371,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "robocasa_measuring_cup",
+      "idx": 5,
+      "family": "cup",
+      "name": "measuring cup",
+      "size": [
+        0.0517,
+        0.1193,
+        0.0405
+      ],
+      "mass": 0.0212,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_measuring_cup",
+      "idx": 9,
+      "family": "cup",
+      "name": "measuring cup",
+      "size": [
+        0.0471,
+        0.1138,
+        0.0376
+      ],
+      "mass": 0.028,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_measuring_cup",
+      "idx": 11,
+      "family": "cup",
+      "name": "measuring cup",
+      "size": [
+        0.0517,
+        0.1166,
+        0.0403
+      ],
+      "mass": 0.0224,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_mustard",
+      "idx": 0,
+      "family": "condiment",
+      "name": "mustard",
+      "size": [
+        0.057,
+        0.0403,
+        0.117
+      ],
+      "mass": 0.1728,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_mustard",
+      "idx": 1,
+      "family": "condiment",
+      "name": "mustard",
+      "size": [
+        0.0506,
+        0.0504,
+        0.148
+      ],
+      "mass": 0.2322,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_mustard",
+      "idx": 2,
+      "family": "condiment",
+      "name": "mustard",
+      "size": [
+        0.0411,
+        0.0411,
+        0.1492
+      ],
+      "mass": 0.0942,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_mustard",
+      "idx": 3,
+      "family": "condiment",
+      "name": "mustard",
+      "size": [
+        0.0597,
+        0.0407,
+        0.1118
+      ],
+      "mass": 0.206,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_mustard",
+      "idx": 4,
+      "family": "condiment",
+      "name": "mustard",
+      "size": [
+        0.0586,
+        0.0421,
+        0.1186
+      ],
+      "mass": 0.2029,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_mustard",
+      "idx": 5,
+      "family": "condiment",
+      "name": "mustard",
+      "size": [
+        0.0427,
+        0.0427,
+        0.1165
+      ],
+      "mass": 0.1146,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_mustard",
+      "idx": 6,
+      "family": "condiment",
+      "name": "mustard",
+      "size": [
+        0.0581,
+        0.041,
+        0.1193
+      ],
+      "mass": 0.1899,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_mustard",
+      "idx": 7,
+      "family": "condiment",
+      "name": "mustard",
+      "size": [
+        0.04,
+        0.0398,
+        0.1396
+      ],
+      "mass": 0.1289,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_mustard",
+      "idx": 8,
+      "family": "condiment",
+      "name": "mustard",
+      "size": [
+        0.0556,
+        0.0393,
+        0.1178
+      ],
+      "mass": 0.166,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_mustard",
+      "idx": 10,
+      "family": "condiment",
+      "name": "mustard",
+      "size": [
+        0.0405,
+        0.0405,
+        0.1166
+      ],
+      "mass": 0.113,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_mustard",
+      "idx": 11,
+      "family": "condiment",
+      "name": "mustard",
+      "size": [
+        0.0444,
+        0.0445,
+        0.1184
+      ],
+      "mass": 0.1291,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_paprika",
+      "idx": 1,
+      "family": "condiment",
+      "name": "paprika jar",
+      "size": [
+        0.038,
+        0.0381,
+        0.0829
+      ],
+      "mass": 0.1021,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_paprika",
+      "idx": 3,
+      "family": "condiment",
+      "name": "paprika jar",
+      "size": [
+        0.053,
+        0.0531,
+        0.1451
+      ],
+      "mass": 0.3944,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 0,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.043,
+        0.043,
+        0.0982
+      ],
+      "mass": 0.1017,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 1,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0505,
+        0.0505,
+        0.0941
+      ],
+      "mass": 0.122,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 2,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0505,
+        0.0505,
+        0.0941
+      ],
+      "mass": 0.122,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 3,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0506,
+        0.0961,
+        0.0462
+      ],
+      "mass": 0.0989,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 4,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0412,
+        0.0412,
+        0.0997
+      ],
+      "mass": 0.095,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 5,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.04,
+        0.04,
+        0.0999
+      ],
+      "mass": 0.0904,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 6,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0474,
+        0.0474,
+        0.1004
+      ],
+      "mass": 0.1061,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 7,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0433,
+        0.0433,
+        0.0995
+      ],
+      "mass": 0.0962,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 8,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0408,
+        0.0408,
+        0.0995
+      ],
+      "mass": 0.0848,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 9,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.05,
+        0.05,
+        0.1
+      ],
+      "mass": 0.1243,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 10,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.04,
+        0.04,
+        0.1
+      ],
+      "mass": 0.0905,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 11,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.041,
+        0.041,
+        0.0955
+      ],
+      "mass": 0.09,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 12,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.043,
+        0.043,
+        0.0982
+      ],
+      "mass": 0.1017,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 13,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0505,
+        0.0505,
+        0.0941
+      ],
+      "mass": 0.1224,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 14,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0505,
+        0.0505,
+        0.0941
+      ],
+      "mass": 0.1226,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 15,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0506,
+        0.0961,
+        0.0462
+      ],
+      "mass": 0.0989,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 16,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0412,
+        0.0412,
+        0.0997
+      ],
+      "mass": 0.0952,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 17,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.04,
+        0.04,
+        0.0999
+      ],
+      "mass": 0.0904,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 18,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0474,
+        0.0474,
+        0.1004
+      ],
+      "mass": 0.1061,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 19,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0433,
+        0.0433,
+        0.0995
+      ],
+      "mass": 0.0962,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 20,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.0408,
+        0.0408,
+        0.0995
+      ],
+      "mass": 0.0848,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 21,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.05,
+        0.05,
+        0.1
+      ],
+      "mass": 0.1243,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 22,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.04,
+        0.04,
+        0.1
+      ],
+      "mass": 0.0905,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "robocasa_salt_and_pepper_shaker",
+      "idx": 23,
+      "family": "condiment",
+      "name": "shaker",
+      "size": [
+        0.041,
+        0.041,
+        0.0955
+      ],
+      "mass": 0.09,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "round_lid",
+      "idx": 2,
+      "family": "lid",
+      "name": "round cap",
+      "size": [
+        0.0551,
+        0.0551,
+        0.04
+      ],
+      "mass": 0.0258,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_container",
+      "idx": 0,
+      "family": "bottle",
+      "name": "lab bottle",
+      "size": [
+        0.06,
+        0.0663,
+        0.1428
+      ],
+      "mass": 0.0922,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_container",
+      "idx": 1,
+      "family": "bottle",
+      "name": "lab bottle",
+      "size": [
+        0.067,
+        0.0669,
+        0.1729
+      ],
+      "mass": 0.1283,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_container",
+      "idx": 33,
+      "family": "bottle",
+      "name": "spray bottle",
+      "size": [
+        0.0447,
+        0.0663,
+        0.1912
+      ],
+      "mass": 0.0685,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_container",
+      "idx": 35,
+      "family": "bottle",
+      "name": "disinfectant bottle",
+      "size": [
+        0.066,
+        0.07,
+        0.1702
+      ],
+      "mass": 0.1663,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_container",
+      "idx": 52,
+      "family": "box",
+      "name": "marker box",
+      "size": [
+        0.0367,
+        0.1009,
+        0.0697
+      ],
+      "mass": 0.0605,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_decor",
+      "idx": 7,
+      "family": "decor",
+      "name": "candlestick",
+      "size": [
+        0.0597,
+        0.0597,
+        0.1942
+      ],
+      "mass": 0.0687,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_decor",
+      "idx": 9,
+      "family": "decor",
+      "name": "candle",
+      "size": [
+        0.0601,
+        0.054,
+        0.1271
+      ],
+      "mass": 0.0582,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_fastener_or_hardware",
+      "idx": 2,
+      "family": "car part",
+      "name": "mega fuse",
+      "size": [
+        0.1028,
+        0.0394,
+        0.0394
+      ],
+      "mass": 0.0214,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_fidget_toy",
+      "idx": 0,
+      "family": "toy",
+      "name": "fidget cube",
+      "size": [
+        0.062,
+        0.062,
+        0.0635
+      ],
+      "mass": 0.0558,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 51,
+      "family": "dessert",
+      "name": "cake slice",
+      "size": [
+        0.0679,
+        0.106,
+        0.1007
+      ],
+      "mass": 0.0649,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 55,
+      "family": "dessert",
+      "name": "cake bar",
+      "size": [
+        0.0523,
+        0.1197,
+        0.0706
+      ],
+      "mass": 0.0795,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 62,
+      "family": "dessert",
+      "name": "cupcake",
+      "size": [
+        0.0681,
+        0.0664,
+        0.0812
+      ],
+      "mass": 0.038,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 63,
+      "family": "dessert",
+      "name": "cupcake",
+      "size": [
+        0.0663,
+        0.0697,
+        0.0791
+      ],
+      "mass": 0.042,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 64,
+      "family": "dessert",
+      "name": "cupcake",
+      "size": [
+        0.0665,
+        0.0646,
+        0.0623
+      ],
+      "mass": 0.0351,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 105,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0633,
+        0.0622,
+        0.0689
+      ],
+      "mass": 0.0304,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 107,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0695,
+        0.0672,
+        0.0674
+      ],
+      "mass": 0.0405,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 109,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0606,
+        0.0606,
+        0.0697
+      ],
+      "mass": 0.0276,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 111,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0698,
+        0.0628,
+        0.0672
+      ],
+      "mass": 0.0351,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 112,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0646,
+        0.0697,
+        0.0678
+      ],
+      "mass": 0.0373,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 114,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.061,
+        0.0621,
+        0.0687
+      ],
+      "mass": 0.0311,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 157,
+      "family": "vegetable",
+      "name": "cucumber",
+      "size": [
+        0.0521,
+        0.1697,
+        0.0516
+      ],
+      "mass": 0.0548,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 202,
+      "family": "fruit",
+      "name": "lime",
+      "size": [
+        0.0639,
+        0.0719,
+        0.0612
+      ],
+      "mass": 0.0333,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 266,
+      "family": "vegetable",
+      "name": "potato",
+      "size": [
+        0.1098,
+        0.06,
+        0.0492
+      ],
+      "mass": 0.0397,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 268,
+      "family": "vegetable",
+      "name": "potato",
+      "size": [
+        0.1035,
+        0.0463,
+        0.036
+      ],
+      "mass": 0.021,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 272,
+      "family": "vegetable",
+      "name": "potato",
+      "size": [
+        0.1096,
+        0.0679,
+        0.0579
+      ],
+      "mass": 0.0519,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 278,
+      "family": "vegetable",
+      "name": "squash",
+      "size": [
+        0.0585,
+        0.1361,
+        0.0588
+      ],
+      "mass": 0.0618,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 288,
+      "family": "fruit",
+      "name": "tangerine",
+      "size": [
+        0.0653,
+        0.0639,
+        0.0521
+      ],
+      "mass": 0.0285,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 290,
+      "family": "fruit",
+      "name": "tangerine",
+      "size": [
+        0.0605,
+        0.0619,
+        0.042
+      ],
+      "mass": 0.0201,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 292,
+      "family": "fruit",
+      "name": "tangerine",
+      "size": [
+        0.06,
+        0.0599,
+        0.0518
+      ],
+      "mass": 0.0239,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 293,
+      "family": "fruit",
+      "name": "tangerine",
+      "size": [
+        0.0528,
+        0.0487,
+        0.0522
+      ],
+      "mass": 0.0157,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_food_and_drink",
+      "idx": 298,
+      "family": "vegetable",
+      "name": "tomato",
+      "size": [
+        0.0566,
+        0.0572,
+        0.0523
+      ],
+      "mass": 0.0213,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_hand_tool",
+      "idx": 30,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.044,
+        0.0441,
+        0.0458
+      ],
+      "mass": 0.0173,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_hand_tool",
+      "idx": 33,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0417,
+        0.0416,
+        0.0449
+      ],
+      "mass": 0.0152,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_hand_tool",
+      "idx": 34,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0458,
+        0.0458,
+        0.0489
+      ],
+      "mass": 0.02,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_hand_tool",
+      "idx": 35,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0478,
+        0.0478,
+        0.0504
+      ],
+      "mass": 0.0225,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_machine_or_industrial",
+      "idx": 13,
+      "family": "car part",
+      "name": "car relay",
+      "size": [
+        0.081,
+        0.056,
+        0.03
+      ],
+      "mass": 0.0236,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "sand3d_machine_or_industrial",
+      "idx": 15,
+      "family": "car part",
+      "name": "shaped hose",
+      "size": [
+        0.1698,
+        0.0523,
+        0.0271
+      ],
+      "mass": 0.0358,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "sand3d_machine_or_industrial",
+      "idx": 27,
+      "family": "car part",
+      "name": "idler pulley",
+      "size": [
+        0.06,
+        0.06,
+        0.0451
+      ],
+      "mass": 0.0207,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_machine_or_industrial",
+      "idx": 35,
+      "family": "car part",
+      "name": "chain tensioner",
+      "size": [
+        0.1131,
+        0.0598,
+        0.0402
+      ],
+      "mass": 0.0232,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_medical_or_personal_care",
+      "idx": 2,
+      "family": "medical supply",
+      "name": "bandage roll",
+      "size": [
+        0.0444,
+        0.0444,
+        0.075
+      ],
+      "mass": 0.0285,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_medical_or_personal_care",
+      "idx": 6,
+      "family": "cleaning supply",
+      "name": "bar soap",
+      "size": [
+        0.06,
+        0.0938,
+        0.0325
+      ],
+      "mass": 0.0356,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "sand3d_medical_or_personal_care",
+      "idx": 8,
+      "family": "cleaning supply",
+      "name": "bar soap",
+      "size": [
+        0.0537,
+        0.0939,
+        0.0331
+      ],
+      "mass": 0.0255,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "sand3d_medical_or_personal_care",
+      "idx": 54,
+      "family": "cleaning",
+      "name": "soap bar",
+      "size": [
+        0.0537,
+        0.094,
+        0.0345
+      ],
+      "mass": 0.0271,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 0,
+      "family": "medical supply",
+      "name": "bandage box",
+      "size": [
+        0.0494,
+        0.0519,
+        0.0424
+      ],
+      "mass": 0.0271,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 87,
+      "family": "cleaning supply",
+      "name": "powder canister",
+      "size": [
+        0.0664,
+        0.0663,
+        0.1783
+      ],
+      "mass": 0.1522,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 90,
+      "family": "bottle",
+      "name": "additive bottle",
+      "size": [
+        0.05,
+        0.0499,
+        0.1738
+      ],
+      "mass": 0.071,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 91,
+      "family": "bottle",
+      "name": "oil additive bottle",
+      "size": [
+        0.056,
+        0.056,
+        0.1796
+      ],
+      "mass": 0.0952,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 99,
+      "family": "can",
+      "name": "sealant can",
+      "size": [
+        0.0477,
+        0.0741,
+        0.1384
+      ],
+      "mass": 0.0999,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 135,
+      "family": "bottle",
+      "name": "water bottle",
+      "size": [
+        0.0591,
+        0.0592,
+        0.1647
+      ],
+      "mass": 0.0861,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 138,
+      "family": "bottle",
+      "name": "water bottle",
+      "size": [
+        0.0623,
+        0.0623,
+        0.1652
+      ],
+      "mass": 0.0968,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 142,
+      "family": "bottle",
+      "name": "water bottle",
+      "size": [
+        0.0491,
+        0.049,
+        0.1781
+      ],
+      "mass": 0.065,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 144,
+      "family": "bottle",
+      "name": "water bottle",
+      "size": [
+        0.056,
+        0.056,
+        0.1773
+      ],
+      "mass": 0.0879,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 147,
+      "family": "bottle",
+      "name": "water bottle",
+      "size": [
+        0.058,
+        0.0579,
+        0.1652
+      ],
+      "mass": 0.08,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 148,
+      "family": "drink",
+      "name": "drink carton",
+      "size": [
+        0.0408,
+        0.065,
+        0.105
+      ],
+      "mass": 0.0599,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 149,
+      "family": "drink",
+      "name": "juice box",
+      "size": [
+        0.0413,
+        0.0463,
+        0.1027
+      ],
+      "mass": 0.0389,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 150,
+      "family": "drink",
+      "name": "juice box",
+      "size": [
+        0.0436,
+        0.0495,
+        0.1011
+      ],
+      "mass": 0.0397,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 152,
+      "family": "drink",
+      "name": "juice box",
+      "size": [
+        0.0427,
+        0.0475,
+        0.1054
+      ],
+      "mass": 0.0398,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 154,
+      "family": "drink",
+      "name": "juice carton",
+      "size": [
+        0.0516,
+        0.0395,
+        0.1689
+      ],
+      "mass": 0.0726,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 155,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.0672,
+        0.0671,
+        0.0912
+      ],
+      "mass": 0.0767,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 156,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.0599,
+        0.0599,
+        0.1216
+      ],
+      "mass": 0.0775,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 157,
+      "family": "can",
+      "name": "beer can",
+      "size": [
+        0.0659,
+        0.0658,
+        0.1218
+      ],
+      "mass": 0.0958,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 158,
+      "family": "can",
+      "name": "energy drink can",
+      "size": [
+        0.0597,
+        0.0597,
+        0.1206
+      ],
+      "mass": 0.0795,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 160,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.064,
+        0.064,
+        0.1201
+      ],
+      "mass": 0.0889,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 161,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.0623,
+        0.0623,
+        0.121
+      ],
+      "mass": 0.0838,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 162,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.066,
+        0.0659,
+        0.1227
+      ],
+      "mass": 0.0897,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 163,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.0668,
+        0.0667,
+        0.1138
+      ],
+      "mass": 0.0916,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 164,
+      "family": "can",
+      "name": "coffee can",
+      "size": [
+        0.0578,
+        0.0577,
+        0.1044
+      ],
+      "mass": 0.0625,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 165,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.0541,
+        0.0541,
+        0.121
+      ],
+      "mass": 0.064,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 166,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.0628,
+        0.0628,
+        0.121
+      ],
+      "mass": 0.0858,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 167,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.067,
+        0.0669,
+        0.1175
+      ],
+      "mass": 0.0974,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 170,
+      "family": "bottle",
+      "name": "gin bottle",
+      "size": [
+        0.0403,
+        0.0593,
+        0.1765
+      ],
+      "mass": 0.0633,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 171,
+      "family": "bottle",
+      "name": "liquor bottle",
+      "size": [
+        0.063,
+        0.063,
+        0.1639
+      ],
+      "mass": 0.0756,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 173,
+      "family": "bottle",
+      "name": "tequila bottle",
+      "size": [
+        0.06,
+        0.079,
+        0.1789
+      ],
+      "mass": 0.1391,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 174,
+      "family": "bottle",
+      "name": "vodka bottle",
+      "size": [
+        0.0419,
+        0.0649,
+        0.1398
+      ],
+      "mass": 0.0644,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 175,
+      "family": "bottle",
+      "name": "vodka bottle",
+      "size": [
+        0.0409,
+        0.0409,
+        0.155
+      ],
+      "mass": 0.0385,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 192,
+      "family": "condiment",
+      "name": "ketchup bottle",
+      "size": [
+        0.0531,
+        0.0857,
+        0.1653
+      ],
+      "mass": 0.131,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 193,
+      "family": "condiment",
+      "name": "mustard bottle",
+      "size": [
+        0.0452,
+        0.0736,
+        0.144
+      ],
+      "mass": 0.0821,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 194,
+      "family": "condiment",
+      "name": "mayonnaise bottle",
+      "size": [
+        0.0455,
+        0.0736,
+        0.1452
+      ],
+      "mass": 0.0835,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 208,
+      "family": "box",
+      "name": "pasta box",
+      "size": [
+        0.0372,
+        0.1294,
+        0.1298
+      ],
+      "mass": 0.1562,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 209,
+      "family": "box",
+      "name": "pasta box",
+      "size": [
+        0.035,
+        0.135,
+        0.19
+      ],
+      "mass": 0.2244,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 211,
+      "family": "box",
+      "name": "pasta box",
+      "size": [
+        0.0372,
+        0.1294,
+        0.1298
+      ],
+      "mass": 0.1562,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 213,
+      "family": "box",
+      "name": "pasta box",
+      "size": [
+        0.0367,
+        0.1299,
+        0.1279
+      ],
+      "mass": 0.1524,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 215,
+      "family": "box",
+      "name": "pasta box",
+      "size": [
+        0.0372,
+        0.1294,
+        0.13
+      ],
+      "mass": 0.1564,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 223,
+      "family": "can",
+      "name": "meat can",
+      "size": [
+        0.0538,
+        0.0943,
+        0.0499
+      ],
+      "mass": 0.057,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 251,
+      "family": "condiment",
+      "name": "mayonnaise bottle",
+      "size": [
+        0.0611,
+        0.1012,
+        0.1778
+      ],
+      "mass": 0.1611,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 256,
+      "family": "condiment",
+      "name": "jam jar",
+      "size": [
+        0.0656,
+        0.0656,
+        0.0795
+      ],
+      "mass": 0.0634,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 257,
+      "family": "condiment",
+      "name": "jam jar",
+      "size": [
+        0.0657,
+        0.0657,
+        0.0794
+      ],
+      "mass": 0.0643,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 258,
+      "family": "condiment",
+      "name": "ketchup bottle",
+      "size": [
+        0.058,
+        0.093,
+        0.1806
+      ],
+      "mass": 0.1451,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 261,
+      "family": "condiment",
+      "name": "ketchup bottle",
+      "size": [
+        0.055,
+        0.0791,
+        0.1535
+      ],
+      "mass": 0.0963,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 266,
+      "family": "condiment",
+      "name": "squeeze bottle",
+      "size": [
+        0.0552,
+        0.0552,
+        0.1901
+      ],
+      "mass": 0.0985,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 269,
+      "family": "drink",
+      "name": "milk carton",
+      "size": [
+        0.0663,
+        0.0685,
+        0.1498
+      ],
+      "mass": 0.1216,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 270,
+      "family": "drink",
+      "name": "milk carton",
+      "size": [
+        0.0605,
+        0.0605,
+        0.115
+      ],
+      "mass": 0.0915,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 276,
+      "family": "food",
+      "name": "yogurt cup",
+      "size": [
+        0.063,
+        0.063,
+        0.051
+      ],
+      "mass": 0.0321,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 277,
+      "family": "box",
+      "name": "medicine box",
+      "size": [
+        0.0349,
+        0.085,
+        0.1505
+      ],
+      "mass": 0.1116,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 282,
+      "family": "bottle",
+      "name": "glass bottle",
+      "size": [
+        0.0416,
+        0.0415,
+        0.101
+      ],
+      "mass": 0.0236,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 289,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.05,
+        0.0499,
+        0.0865
+      ],
+      "mass": 0.0271,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 290,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.05,
+        0.0503,
+        0.0867
+      ],
+      "mass": 0.0274,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 291,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.05,
+        0.0499,
+        0.0923
+      ],
+      "mass": 0.0287,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 293,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.05,
+        0.0499,
+        0.0865
+      ],
+      "mass": 0.0273,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 295,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.05,
+        0.0499,
+        0.0923
+      ],
+      "mass": 0.0285,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 298,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.0496,
+        0.0495,
+        0.0867
+      ],
+      "mass": 0.0268,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 302,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.0505,
+        0.0504,
+        0.0867
+      ],
+      "mass": 0.0268,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 303,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.0513,
+        0.0513,
+        0.0918
+      ],
+      "mass": 0.0289,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 305,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.05,
+        0.0499,
+        0.0865
+      ],
+      "mass": 0.0271,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 306,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.0499,
+        0.0503,
+        0.0867
+      ],
+      "mass": 0.0275,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 307,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.05,
+        0.0499,
+        0.0923
+      ],
+      "mass": 0.0287,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 309,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.05,
+        0.0499,
+        0.0865
+      ],
+      "mass": 0.0271,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 310,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.051,
+        0.051,
+        0.0867
+      ],
+      "mass": 0.0269,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 315,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.05,
+        0.0499,
+        0.092
+      ],
+      "mass": 0.0286,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 317,
+      "family": "bottle",
+      "name": "dropper bottle",
+      "size": [
+        0.05,
+        0.0499,
+        0.0867
+      ],
+      "mass": 0.0273,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 326,
+      "family": "bottle",
+      "name": "spray can",
+      "size": [
+        0.0421,
+        0.042,
+        0.1148
+      ],
+      "mass": 0.0362,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 327,
+      "family": "bottle",
+      "name": "spray can",
+      "size": [
+        0.0421,
+        0.042,
+        0.1146
+      ],
+      "mass": 0.0363,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_packaging",
+      "idx": 337,
+      "family": "bottle",
+      "name": "thinner can",
+      "size": [
+        0.042,
+        0.079,
+        0.1433
+      ],
+      "mass": 0.1071,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_remote",
+      "idx": 0,
+      "family": "electronics",
+      "name": "remote control",
+      "size": [
+        0.048,
+        0.188,
+        0.0256
+      ],
+      "mass": 0.0384,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "sand3d_tableware",
+      "idx": 19,
+      "family": "cup",
+      "name": "plastic cup",
+      "size": [
+        0.0643,
+        0.0643,
+        0.0998
+      ],
+      "mass": 0.068,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_tableware",
+      "idx": 27,
+      "family": "cup",
+      "name": "coffee cup",
+      "size": [
+        0.067,
+        0.0669,
+        0.1092
+      ],
+      "mass": 0.0646,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_tableware",
+      "idx": 29,
+      "family": "cup",
+      "name": "coffee cup",
+      "size": [
+        0.0647,
+        0.0647,
+        0.1092
+      ],
+      "mass": 0.0608,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_tableware",
+      "idx": 103,
+      "family": "container",
+      "name": "salt shaker",
+      "size": [
+        0.0618,
+        0.0618,
+        0.1097
+      ],
+      "mass": 0.0534,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_tableware",
+      "idx": 104,
+      "family": "container",
+      "name": "salt shaker",
+      "size": [
+        0.0619,
+        0.0619,
+        0.1095
+      ],
+      "mass": 0.0533,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_tableware",
+      "idx": 105,
+      "family": "container",
+      "name": "salt shaker",
+      "size": [
+        0.0572,
+        0.0571,
+        0.1093
+      ],
+      "mass": 0.0485,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "sand3d_tableware",
+      "idx": 106,
+      "family": "container",
+      "name": "salt shaker",
+      "size": [
+        0.0451,
+        0.0451,
+        0.0957
+      ],
+      "mass": 0.0426,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_bandage_medical_a01",
+      "idx": 0,
+      "family": "medical",
+      "name": "medical bandage",
+      "size": [
+        0.0494,
+        0.0519,
+        0.0424
+      ],
+      "mass": 0.02,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_bandage_medical_a04",
+      "idx": 0,
+      "family": "medical",
+      "name": "medical bandage",
+      "size": [
+        0.0446,
+        0.0446,
+        0.075
+      ],
+      "mass": 0.1044,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_bottle_laboratory_a01",
+      "idx": 0,
+      "family": "bottle",
+      "name": "lab bottle",
+      "size": [
+        0.0604,
+        0.0661,
+        0.1428
+      ],
+      "mass": 0.2355,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_bottle_laboratory_c01",
+      "idx": 0,
+      "family": "bottle",
+      "name": "medicine vial",
+      "size": [
+        0.0288,
+        0.0288,
+        0.0502
+      ],
+      "mass": 0.025,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_cleaning_abrasivePowder_a01",
+      "idx": 0,
+      "family": "cleaning",
+      "name": "abrasive powder",
+      "size": [
+        0.0665,
+        0.0665,
+        0.1784
+      ],
+      "mass": 0.2157,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_cleaning_barSoap_a01",
+      "idx": 0,
+      "family": "cleaning supply",
+      "name": "bar soap",
+      "size": [
+        0.06,
+        0.0938,
+        0.0325
+      ],
+      "mass": 0.25,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "simready_cleaning_barSoap_c01",
+      "idx": 0,
+      "family": "cleaning supply",
+      "name": "bar soap",
+      "size": [
+        0.0537,
+        0.094,
+        0.0336
+      ],
+      "mass": 0.1749,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "simready_cleaning_bathproduct_a02",
+      "idx": 0,
+      "family": "cleaning",
+      "name": "cleaning bathproduct",
+      "size": [
+        0.0404,
+        0.0404,
+        0.0975
+      ],
+      "mass": 0.3682,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_consumable_additive_dpf_cleaner_a01",
+      "idx": 0,
+      "family": "consumable",
+      "name": "additive dpf",
+      "size": [
+        0.0508,
+        0.0504,
+        0.1738
+      ],
+      "mass": 0.2113,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_consumable_additive_egr_cleaner_a01",
+      "idx": 0,
+      "family": "consumable",
+      "name": "additive egr",
+      "size": [
+        0.0438,
+        0.0438,
+        0.1468
+      ],
+      "mass": 0.328,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_consumable_additive_oil_smoke_stop_a01",
+      "idx": 0,
+      "family": "consumable",
+      "name": "additive oil",
+      "size": [
+        0.0563,
+        0.0562,
+        0.1796
+      ],
+      "mass": 0.2696,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_consumable_hose_shaped_a02",
+      "idx": 0,
+      "family": "consumable",
+      "name": "hose shaped",
+      "size": [
+        0.1704,
+        0.0531,
+        0.0272
+      ],
+      "mass": 0.0257,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "simready_consumable_threadlocker_blue_stick_a01",
+      "idx": 0,
+      "family": "consumable",
+      "name": "threadlocker blue",
+      "size": [
+        0.0261,
+        0.0261,
+        0.0936
+      ],
+      "mass": 0.0302,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_container_vial_glass_a01",
+      "idx": 0,
+      "family": "bottle",
+      "name": "glass vial",
+      "size": [
+        0.0326,
+        0.0326,
+        0.0829
+      ],
+      "mass": 0.0347,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_decor_candle_i01",
+      "idx": 0,
+      "family": "decor",
+      "name": "decor candle",
+      "size": [
+        0.0598,
+        0.0598,
+        0.1942
+      ],
+      "mass": 0.2952,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_decor_candle_k01",
+      "idx": 0,
+      "family": "decor",
+      "name": "decor candle",
+      "size": [
+        0.0599,
+        0.0618,
+        0.1269
+      ],
+      "mass": 0.25,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_dishware_cutlery_spoon_a01",
+      "idx": 0,
+      "family": "tableware",
+      "name": "cutlery spoon",
+      "size": [
+        0.1638,
+        0.0364,
+        0.0248
+      ],
+      "mass": 0.0417,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "simready_dishware_glass_8oz_a01",
+      "idx": 0,
+      "family": "cup",
+      "name": "drinking glass",
+      "size": [
+        0.0662,
+        0.0662,
+        0.1004
+      ],
+      "mass": 0.1467,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_dishware_plastic_cup_a01",
+      "idx": 0,
+      "family": "cup",
+      "name": "plastic cup",
+      "size": [
+        0.0643,
+        0.0643,
+        0.0999
+      ],
+      "mass": 0.0305,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_disinfectant_a01",
+      "idx": 0,
+      "family": "cleaning",
+      "name": "utility disinfectant",
+      "size": [
+        0.0447,
+        0.0675,
+        0.191
+      ],
+      "mass": 0.2737,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_disinfectant_b01",
+      "idx": 0,
+      "family": "cleaning",
+      "name": "utility disinfectant",
+      "size": [
+        0.0301,
+        0.0302,
+        0.1106
+      ],
+      "mass": 0.0478,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_disinfectant_c01",
+      "idx": 0,
+      "family": "cleaning",
+      "name": "utility disinfectant",
+      "size": [
+        0.0702,
+        0.0665,
+        0.1702
+      ],
+      "mass": 0.025,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_factory_bolt_m20_tight",
+      "idx": 0,
+      "family": "hardware",
+      "name": "metal bolt",
+      "size": [
+        0.03,
+        0.03,
+        0.065
+      ],
+      "mass": 0.0703,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_beverage_bottledDrink_a01",
+      "idx": 0,
+      "family": "bottle",
+      "name": "soda bottle",
+      "size": [
+        0.0528,
+        0.0528,
+        0.1749
+      ],
+      "mass": 0.2314,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_beverage_bottledWater_f01",
+      "idx": 0,
+      "family": "bottle",
+      "name": "water bottle",
+      "size": [
+        0.0622,
+        0.0619,
+        0.1652
+      ],
+      "mass": 0.3021,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_beverage_bottledWater_j01",
+      "idx": 0,
+      "family": "bottle",
+      "name": "water bottle",
+      "size": [
+        0.05,
+        0.0506,
+        0.1781
+      ],
+      "mass": 0.2139,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_beverage_boxedDrink_a01",
+      "idx": 0,
+      "family": "drink",
+      "name": "drink carton",
+      "size": [
+        0.0408,
+        0.0644,
+        0.105
+      ],
+      "mass": 0.1525,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_beverage_boxedDrink_b01",
+      "idx": 0,
+      "family": "drink",
+      "name": "juice box",
+      "size": [
+        0.0408,
+        0.0459,
+        0.1027
+      ],
+      "mass": 0.1137,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_beverage_boxedDrink_c01",
+      "idx": 0,
+      "family": "drink",
+      "name": "juice box",
+      "size": [
+        0.0419,
+        0.0471,
+        0.1011
+      ],
+      "mass": 0.1182,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_beverage_boxedDrink_e01",
+      "idx": 0,
+      "family": "drink",
+      "name": "juice box",
+      "size": [
+        0.0419,
+        0.0471,
+        0.1054
+      ],
+      "mass": 0.1232,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_beverage_boxedDrink_g01",
+      "idx": 0,
+      "family": "drink",
+      "name": "juice carton",
+      "size": [
+        0.039,
+        0.0514,
+        0.1688
+      ],
+      "mass": 0.1387,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_beverage_coffeeCup_b01",
+      "idx": 0,
+      "family": "cup",
+      "name": "coffee cup",
+      "size": [
+        0.067,
+        0.067,
+        0.1092
+      ],
+      "mass": 0.025,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_beverage_coffeeCup_d01",
+      "idx": 0,
+      "family": "cup",
+      "name": "coffee cup",
+      "size": [
+        0.0649,
+        0.0649,
+        0.1092
+      ],
+      "mass": 0.025,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_beverage_ginBottle_b01",
+      "idx": 0,
+      "family": "bottle",
+      "name": "gin bottle",
+      "size": [
+        0.0387,
+        0.0579,
+        0.1767
+      ],
+      "mass": 0.3421,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_beverage_tequilaBottle_a01",
+      "idx": 0,
+      "family": "bottle",
+      "name": "tequila bottle",
+      "size": [
+        0.0599,
+        0.0788,
+        0.1789
+      ],
+      "mass": 0.3252,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_beverage_vodkaBottle_b01",
+      "idx": 0,
+      "family": "bottle",
+      "name": "vodka bottle",
+      "size": [
+        0.0407,
+        0.0407,
+        0.155
+      ],
+      "mass": 0.0461,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_box_gelatin_a01",
+      "idx": 0,
+      "family": "box",
+      "name": "gelatin box",
+      "size": [
+        0.0892,
+        0.03,
+        0.0731
+      ],
+      "mass": 0.088,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_box_pudding_a01",
+      "idx": 0,
+      "family": "box",
+      "name": "pudding box",
+      "size": [
+        0.1137,
+        0.0385,
+        0.0898
+      ],
+      "mass": 0.1767,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_box_sugar_a01",
+      "idx": 0,
+      "family": "box",
+      "name": "sugar box",
+      "size": [
+        0.0927,
+        0.0451,
+        0.1763
+      ],
+      "mass": 0.254,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_condiment_ketchup_a01",
+      "idx": 0,
+      "family": "condiment",
+      "name": "ketchup bottle",
+      "size": [
+        0.0528,
+        0.0858,
+        0.1653
+      ],
+      "mass": 0.3554,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_condiment_ketchup_a02",
+      "idx": 0,
+      "family": "condiment",
+      "name": "mustard bottle",
+      "size": [
+        0.0453,
+        0.0736,
+        0.1452
+      ],
+      "mass": 0.2303,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_condiment_ketchup_a03",
+      "idx": 0,
+      "family": "condiment",
+      "name": "mayonnaise bottle",
+      "size": [
+        0.0453,
+        0.0736,
+        0.1452
+      ],
+      "mass": 0.2303,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_prepared_cupcake_a01",
+      "idx": 0,
+      "family": "dessert",
+      "name": "cupcake",
+      "size": [
+        0.067,
+        0.0651,
+        0.0843
+      ],
+      "mass": 0.2207,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_prepared_cupcake_b01",
+      "idx": 0,
+      "family": "dessert",
+      "name": "cupcake",
+      "size": [
+        0.067,
+        0.0658,
+        0.0542
+      ],
+      "mass": 0.025,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_prepared_cupcake_d01",
+      "idx": 0,
+      "family": "dessert",
+      "name": "cupcake",
+      "size": [
+        0.0646,
+        0.0664,
+        0.0655
+      ],
+      "mass": 0.025,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_prepared_cupcake_e01",
+      "idx": 0,
+      "family": "dessert",
+      "name": "cupcake",
+      "size": [
+        0.062,
+        0.0623,
+        0.0561
+      ],
+      "mass": 0.13,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_prepared_hotDog_a01",
+      "idx": 0,
+      "family": "food",
+      "name": "hot dog",
+      "size": [
+        0.05,
+        0.13,
+        0.04
+      ],
+      "mass": 0.0487,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "simready_food_prepared_hotDog_d01",
+      "idx": 0,
+      "family": "food",
+      "name": "hot dog",
+      "size": [
+        0.0484,
+        0.1494,
+        0.0324
+      ],
+      "mass": 0.1332,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "simready_food_prepared_hotDog_e01",
+      "idx": 0,
+      "family": "food",
+      "name": "hot dog",
+      "size": [
+        0.0594,
+        0.1516,
+        0.0528
+      ],
+      "mass": 0.0996,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "simready_food_processed_cannedFood_h01",
+      "idx": 0,
+      "family": "can",
+      "name": "meat can",
+      "size": [
+        0.0538,
+        0.0943,
+        0.0499
+      ],
+      "mass": 0.0504,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_processed_ketchup_d01",
+      "idx": 0,
+      "family": "condiment",
+      "name": "ketchup bottle",
+      "size": [
+        0.0547,
+        0.0787,
+        0.1536
+      ],
+      "mass": 0.314,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_processed_ketchup_i01",
+      "idx": 0,
+      "family": "condiment",
+      "name": "squeeze bottle",
+      "size": [
+        0.0553,
+        0.0553,
+        0.1901
+      ],
+      "mass": 0.2761,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_processed_milk_b01",
+      "idx": 0,
+      "family": "drink",
+      "name": "milk carton",
+      "size": [
+        0.068,
+        0.0659,
+        0.1499
+      ],
+      "mass": 0.2753,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_processed_milk_c01",
+      "idx": 0,
+      "family": "drink",
+      "name": "milk carton",
+      "size": [
+        0.06,
+        0.06,
+        0.1149
+      ],
+      "mass": 0.025,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_processed_yogurt_a01",
+      "idx": 0,
+      "family": "food",
+      "name": "yogurt cup",
+      "size": [
+        0.063,
+        0.063,
+        0.051
+      ],
+      "mass": 0.0961,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_apple_b01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.07,
+        0.0668,
+        0.0683
+      ],
+      "mass": 0.0798,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_apple_d01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0596,
+        0.0613,
+        0.0694
+      ],
+      "mass": 0.0634,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_apple_e01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0645,
+        0.0696,
+        0.0675
+      ],
+      "mass": 0.0785,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_apple_g01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0647,
+        0.0698,
+        0.0676
+      ],
+      "mass": 0.0787,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_apple_i01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.067,
+        0.0701,
+        0.0793
+      ],
+      "mass": 0.0965,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_produce_apple_j01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0675,
+        0.0692,
+        0.0678
+      ],
+      "mass": 0.0792,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_apple_k01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0633,
+        0.0623,
+        0.0686
+      ],
+      "mass": 0.064,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_apple_o01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0606,
+        0.0602,
+        0.0695
+      ],
+      "mass": 0.0574,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_apple_p01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0639,
+        0.0633,
+        0.0603
+      ],
+      "mass": 0.061,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_apple_r01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0645,
+        0.0696,
+        0.0675
+      ],
+      "mass": 0.0785,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_apple_s01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0609,
+        0.0605,
+        0.0695
+      ],
+      "mass": 0.0622,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_apple_u01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "apple",
+      "size": [
+        0.0677,
+        0.0651,
+        0.0699
+      ],
+      "mass": 0.0765,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_cucumber_e01",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "cucumber",
+      "size": [
+        0.0515,
+        0.1697,
+        0.0522
+      ],
+      "mass": 0.1199,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "simready_food_produce_freshCarrot_a02",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "carrot",
+      "size": [
+        0.042,
+        0.145,
+        0.0418
+      ],
+      "mass": 0.0637,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "simready_food_produce_garlic_a01",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "garlic",
+      "size": [
+        0.0601,
+        0.0551,
+        0.0706
+      ],
+      "mass": 0.0467,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_garlic_b01",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "garlic",
+      "size": [
+        0.0631,
+        0.0704,
+        0.0558
+      ],
+      "mass": 0.0806,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_garlic_bulb_a01",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "garlic",
+      "size": [
+        0.0501,
+        0.0523,
+        0.0514
+      ],
+      "mass": 0.0287,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_garlic_bulb_a02",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "garlic",
+      "size": [
+        0.0559,
+        0.0637,
+        0.0761
+      ],
+      "mass": 0.0678,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_food_produce_garlic_c01",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "garlic",
+      "size": [
+        0.0595,
+        0.0578,
+        0.0695
+      ],
+      "mass": 0.0628,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_lemon_a04",
+      "idx": 0,
+      "family": "fruit",
+      "name": "lemon",
+      "size": [
+        0.0776,
+        0.0536,
+        0.0537
+      ],
+      "mass": 0.0535,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_lemon_a05",
+      "idx": 0,
+      "family": "fruit",
+      "name": "lemon",
+      "size": [
+        0.0801,
+        0.048,
+        0.048
+      ],
+      "mass": 0.0404,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_mushroom_c01",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "mushroom",
+      "size": [
+        0.0361,
+        0.0679,
+        0.0351
+      ],
+      "mass": 0.0172,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "simready_food_produce_orange_e01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "orange",
+      "size": [
+        0.053,
+        0.0542,
+        0.0378
+      ],
+      "mass": 0.0404,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_potato_g01",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "potato",
+      "size": [
+        0.0614,
+        0.1091,
+        0.0489
+      ],
+      "mass": 0.0866,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_squash_c01",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "squash",
+      "size": [
+        0.0649,
+        0.0819,
+        0.064
+      ],
+      "mass": 0.0751,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_squash_g01",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "squash",
+      "size": [
+        0.0447,
+        0.1768,
+        0.0402
+      ],
+      "mass": 0.062,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "simready_food_produce_tangerine_a01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "tangerine",
+      "size": [
+        0.0649,
+        0.0636,
+        0.0522
+      ],
+      "mass": 0.0796,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_tangerine_c01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "tangerine",
+      "size": [
+        0.0597,
+        0.0596,
+        0.042
+      ],
+      "mass": 0.0547,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_tangerine_d01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "tangerine",
+      "size": [
+        0.0581,
+        0.0598,
+        0.053
+      ],
+      "mass": 0.064,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_tangerine_e01",
+      "idx": 0,
+      "family": "fruit",
+      "name": "tangerine",
+      "size": [
+        0.06,
+        0.0598,
+        0.0518
+      ],
+      "mass": 0.0675,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_tomato_c01",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "tomato",
+      "size": [
+        0.0587,
+        0.0567,
+        0.0509
+      ],
+      "mass": 0.0424,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_tomato_e01",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "tomato",
+      "size": [
+        0.0566,
+        0.0626,
+        0.0583
+      ],
+      "mass": 0.0517,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_food_produce_tomato_h01",
+      "idx": 0,
+      "family": "vegetable",
+      "name": "tomato",
+      "size": [
+        0.0591,
+        0.0582,
+        0.0519
+      ],
+      "mass": 0.0447,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_grocery_condiment_pepperShaker_a01",
+      "idx": 0,
+      "family": "food",
+      "name": "condiment pepper",
+      "size": [
+        0.0399,
+        0.0399,
+        0.0925
+      ],
+      "mass": 0.226,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_grocery_condiment_saltShaker_a01",
+      "idx": 0,
+      "family": "food",
+      "name": "condiment salt",
+      "size": [
+        0.0399,
+        0.0399,
+        0.0926
+      ],
+      "mass": 0.2381,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_handTool_socket_13_16in_a01",
+      "idx": 0,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0318,
+        0.0318,
+        0.0413
+      ],
+      "mass": 0.1531,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_handTool_socket_15_16in_a01",
+      "idx": 0,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0359,
+        0.0359,
+        0.0445
+      ],
+      "mass": 0.2151,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_handTool_socket_1_1_4in_a01",
+      "idx": 0,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0441,
+        0.0441,
+        0.0458
+      ],
+      "mass": 0.3231,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_handTool_socket_1_1_8in_a01",
+      "idx": 0,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0399,
+        0.0399,
+        0.0478
+      ],
+      "mass": 0.2947,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_handTool_socket_1_2in_a01",
+      "idx": 0,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0303,
+        0.0303,
+        0.0448
+      ],
+      "mass": 0.1394,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_handTool_socket_1_3_16in_a01",
+      "idx": 0,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0417,
+        0.0417,
+        0.0449
+      ],
+      "mass": 0.2842,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_handTool_socket_1_5_16in_a01",
+      "idx": 0,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0458,
+        0.0458,
+        0.0489
+      ],
+      "mass": 0.38,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_handTool_socket_3_4in_a01",
+      "idx": 0,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0299,
+        0.0299,
+        0.0471
+      ],
+      "mass": 0.166,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_handTool_socket_3_8in_a01",
+      "idx": 0,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0303,
+        0.0303,
+        0.0438
+      ],
+      "mass": 0.1283,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_handTool_socket_5_16in_a01",
+      "idx": 0,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0303,
+        0.0303,
+        0.0429
+      ],
+      "mass": 0.1189,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_handTool_socket_5_8in_a01",
+      "idx": 0,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0304,
+        0.0304,
+        0.0466
+      ],
+      "mass": 0.1658,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_handTool_socket_7_8in_a01",
+      "idx": 0,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.034,
+        0.034,
+        0.0415
+      ],
+      "mass": 0.176,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_handTool_socket_9_16in_a01",
+      "idx": 0,
+      "family": "tool",
+      "name": "socket",
+      "size": [
+        0.0303,
+        0.0303,
+        0.0455
+      ],
+      "mass": 0.1493,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_hardware_gear_base_physics_a01",
+      "idx": 0,
+      "family": "hardware",
+      "name": "gear base",
+      "size": [
+        0.0327,
+        0.0327,
+        0.0375
+      ],
+      "mass": 0.1037,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_hardware_gear_small_base_a01",
+      "idx": 0,
+      "family": "hardware",
+      "name": "gear small",
+      "size": [
+        0.0327,
+        0.0327,
+        0.0375
+      ],
+      "mass": 0.1037,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_kitchenware_shaker_a01",
+      "idx": 0,
+      "family": "container",
+      "name": "salt shaker",
+      "size": [
+        0.0619,
+        0.0618,
+        0.1097
+      ],
+      "mass": 0.1994,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_medicine_a03",
+      "idx": 0,
+      "family": "medicine",
+      "name": "utility medicine",
+      "size": [
+        0.0349,
+        0.085,
+        0.1505
+      ],
+      "mass": 0.02,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_misc_bottle_corked_a01",
+      "idx": 0,
+      "family": "bottle",
+      "name": "glass bottle",
+      "size": [
+        0.0402,
+        0.0402,
+        0.101
+      ],
+      "mass": 0.03,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_misc_golfBall_a01",
+      "idx": 0,
+      "family": "ball",
+      "name": "golf ball",
+      "size": [
+        0.0426,
+        0.0426,
+        0.0427
+      ],
+      "mass": 0.1054,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_misc_golfBall_a02",
+      "idx": 0,
+      "family": "ball",
+      "name": "golf ball",
+      "size": [
+        0.0426,
+        0.0426,
+        0.0427
+      ],
+      "mass": 0.1095,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_misc_golfBall_a03",
+      "idx": 0,
+      "family": "ball",
+      "name": "golf ball",
+      "size": [
+        0.0426,
+        0.0426,
+        0.0427
+      ],
+      "mass": 0.1095,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_misc_golfBall_a04",
+      "idx": 0,
+      "family": "ball",
+      "name": "golf ball",
+      "size": [
+        0.0426,
+        0.0426,
+        0.0427
+      ],
+      "mass": 0.1095,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_misc_tape_dispenser_disposable_a01",
+      "idx": 0,
+      "family": "stationery",
+      "name": "tape dispenser",
+      "size": [
+        0.099,
+        0.0255,
+        0.0765
+      ],
+      "mass": 0.3122,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_paint_container_bottle_blue_a01",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0865
+      ],
+      "mass": 0.2742,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_blue_a02",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0867
+      ],
+      "mass": 0.2747,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_blue_a03",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0512,
+        0.0502,
+        0.0923
+      ],
+      "mass": 0.2965,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_green_a01",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0865
+      ],
+      "mass": 0.2742,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_green_a02",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0867
+      ],
+      "mass": 0.2747,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_green_a03",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0512,
+        0.0502,
+        0.0923
+      ],
+      "mass": 0.2965,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_mint_a01",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0865
+      ],
+      "mass": 0.2742,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_mint_a02",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0867
+      ],
+      "mass": 0.2747,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_mint_a03",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0512,
+        0.0502,
+        0.0923
+      ],
+      "mass": 0.2965,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_orange_a01",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0865
+      ],
+      "mass": 0.2742,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_orange_a02",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0867
+      ],
+      "mass": 0.2747,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_orange_a03",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0512,
+        0.0502,
+        0.0923
+      ],
+      "mass": 0.2965,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_pink_a01",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0865
+      ],
+      "mass": 0.2742,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_pink_a02",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0867
+      ],
+      "mass": 0.2747,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_pink_a03",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0512,
+        0.0502,
+        0.0923
+      ],
+      "mass": 0.2965,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_red_a01",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0865
+      ],
+      "mass": 0.2742,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_red_a02",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0867
+      ],
+      "mass": 0.2747,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_red_a03",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0512,
+        0.0502,
+        0.0923
+      ],
+      "mass": 0.2965,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_yellowLight_a01",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0865
+      ],
+      "mass": 0.2742,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_yellowLight_a02",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0867
+      ],
+      "mass": 0.2747,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_yellowLight_a03",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0512,
+        0.0502,
+        0.0923
+      ],
+      "mass": 0.2965,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_yellow_a01",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0865
+      ],
+      "mass": 0.2742,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_yellow_a02",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0505,
+        0.0503,
+        0.0867
+      ],
+      "mass": 0.2747,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_bottle_yellow_a03",
+      "idx": 0,
+      "family": "paint",
+      "name": "container bottle",
+      "size": [
+        0.0512,
+        0.0502,
+        0.0923
+      ],
+      "mass": 0.2965,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_paint_container_jar_blue_c01",
+      "idx": 0,
+      "family": "paint",
+      "name": "container jar",
+      "size": [
+        0.0448,
+        0.045,
+        0.0421
+      ],
+      "mass": 0.0402,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_primitives_brick_foam_a01",
+      "idx": 0,
+      "family": "object",
+      "name": "brick foam",
+      "size": [
+        0.0779,
+        0.0512,
+        0.0526
+      ],
+      "mass": 0.0995,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_stationery_tacks_cork_a02",
+      "idx": 0,
+      "family": "lid",
+      "name": "champagne cork",
+      "size": [
+        0.0242,
+        0.0244,
+        0.04
+      ],
+      "mass": 0.03,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_stationery_tacks_cork_a03",
+      "idx": 0,
+      "family": "lid",
+      "name": "champagne cork",
+      "size": [
+        0.0246,
+        0.0247,
+        0.0418
+      ],
+      "mass": 0.03,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "simready_syringe_a01",
+      "idx": 0,
+      "family": "medical",
+      "name": "utility syringe",
+      "size": [
+        0.1751,
+        0.0353,
+        0.0252
+      ],
+      "mass": 0.2595,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "simready_thermometer_fever_a01",
+      "idx": 0,
+      "family": "instrument",
+      "name": "thermometer fever",
+      "size": [
+        0.1496,
+        0.0375,
+        0.0487
+      ],
+      "mass": 0.2355,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "simready_utensil_condiment_dispenser_salt_a01",
+      "idx": 0,
+      "family": "utensil",
+      "name": "condiment dispenser",
+      "size": [
+        0.0511,
+        0.0511,
+        0.094
+      ],
+      "mass": 0.15,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "simready_utensil_kitchenTimer_a01",
+      "idx": 0,
+      "family": "utensil",
+      "name": "kitchen timer",
+      "size": [
+        0.05,
+        0.069,
+        0.069
+      ],
+      "mass": 0.113,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "soda_can",
+      "idx": 0,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.0582,
+        0.0582,
+        0.139
+      ],
+      "mass": 0.27,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "soda_can",
+      "idx": 2,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.0569,
+        0.0569,
+        0.1737
+      ],
+      "mass": 0.2923,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "soda_can",
+      "idx": 3,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.0466,
+        0.0466,
+        0.139
+      ],
+      "mass": 0.0784,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "soda_can",
+      "idx": 4,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.0477,
+        0.0477,
+        0.1112
+      ],
+      "mass": 0.1792,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "soda_can",
+      "idx": 9,
+      "family": "can",
+      "name": "soda can",
+      "size": [
+        0.0667,
+        0.0667,
+        0.1803
+      ],
+      "mass": 0.0173,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "tapered_cup",
+      "idx": 2,
+      "family": "cup",
+      "name": "tapered cup",
+      "size": [
+        0.0672,
+        0.0672,
+        0.0952
+      ],
+      "mass": 0.054,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "tapered_cup",
+      "idx": 4,
+      "family": "cup",
+      "name": "tapered cup",
+      "size": [
+        0.0566,
+        0.0566,
+        0.119
+      ],
+      "mass": 0.1779,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "thor_bathtub_faucet",
+      "idx": 7,
+      "family": "fixture",
+      "name": "bathtub faucet",
+      "size": [
+        0.0568,
+        0.1075,
+        0.1161
+      ],
+      "mass": 0.3542,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "thor_candle",
+      "idx": 0,
+      "family": "decor",
+      "name": "pillar candle",
+      "size": [
+        0.05,
+        0.0821,
+        0.05
+      ],
+      "mass": 0.1027,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "thor_candle",
+      "idx": 2,
+      "family": "decor",
+      "name": "pillar candle",
+      "size": [
+        0.0425,
+        0.1256,
+        0.0425
+      ],
+      "mass": 0.1132,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "thor_dish_sponge",
+      "idx": 0,
+      "family": "cleaning",
+      "name": "dish sponge",
+      "size": [
+        0.0712,
+        0.0243,
+        0.1384
+      ],
+      "mass": 0.1198,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "thor_egg",
+      "idx": 8,
+      "family": "food",
+      "name": "whole egg",
+      "size": [
+        0.0536,
+        0.0766,
+        0.0535
+      ],
+      "mass": 0.1099,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "thor_egg",
+      "idx": 13,
+      "family": "food",
+      "name": "whole egg",
+      "size": [
+        0.0576,
+        0.0835,
+        0.0576
+      ],
+      "mass": 0.1386,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "thor_egg",
+      "idx": 14,
+      "family": "food",
+      "name": "whole egg",
+      "size": [
+        0.0532,
+        0.0736,
+        0.0531
+      ],
+      "mass": 0.1039,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "thor_egg",
+      "idx": 25,
+      "family": "food",
+      "name": "whole egg",
+      "size": [
+        0.0607,
+        0.0761,
+        0.0607
+      ],
+      "mass": 0.1401,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "thor_kitchen_faucet",
+      "idx": 3,
+      "family": "fixture",
+      "name": "kitchen faucet",
+      "size": [
+        0.0403,
+        0.0987,
+        0.1764
+      ],
+      "mass": 0.3505,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "thor_robothor_salt_pepper_shaker_bnyd_pepper_v",
+      "idx": 0,
+      "family": "kitchenware",
+      "name": "seasoning shaker",
+      "size": [
+        0.04,
+        0.0951,
+        0.04
+      ],
+      "mass": 0.076,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "thor_robothor_salt_pepper_shaker_bnyd_salt_v",
+      "idx": 0,
+      "family": "kitchenware",
+      "name": "seasoning shaker",
+      "size": [
+        0.04,
+        0.0951,
+        0.04
+      ],
+      "mass": 0.076,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "thor_soap_bar",
+      "idx": 0,
+      "family": "cleaning",
+      "name": "soap bar",
+      "size": [
+        0.0538,
+        0.0244,
+        0.0909
+      ],
+      "mass": 0.0596,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "thor_toilet_paper_used_up",
+      "idx": 0,
+      "family": "paper",
+      "name": "empty paper roll",
+      "size": [
+        0.0343,
+        0.1209,
+        0.0349
+      ],
+      "mass": 0.0724,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "tumbler",
+      "idx": 1,
+      "family": "cup",
+      "name": "tumbler",
+      "size": [
+        0.0614,
+        0.0614,
+        0.174
+      ],
+      "mass": 0.0511,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "usdcraft_check_valve",
+      "idx": 1,
+      "family": "equipment",
+      "name": "check valve",
+      "size": [
+        0.0346,
+        0.1,
+        0.0303
+      ],
+      "mass": 0.2734,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "usdcraft_drinking_glass",
+      "idx": 0,
+      "family": "kitchenware",
+      "name": "drinking glass",
+      "size": [
+        0.0608,
+        0.0608,
+        0.09
+      ],
+      "mass": 0.1523,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "usdcraft_erlenmeyer_flask",
+      "idx": 0,
+      "family": "gear",
+      "name": "erlenmeyer flask",
+      "size": [
+        0.0492,
+        0.0492,
+        0.08
+      ],
+      "mass": 0.0319,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "usdcraft_fire_sprinkler_head",
+      "idx": 0,
+      "family": "equipment",
+      "name": "fire sprinkler head",
+      "size": [
+        0.036,
+        0.036,
+        0.11
+      ],
+      "mass": 0.1348,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "usdcraft_food_tin_can",
+      "idx": 1,
+      "family": "kitchenware",
+      "name": "food tin can",
+      "size": [
+        0.055,
+        0.055,
+        0.065
+      ],
+      "mass": 0.0253,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "usdcraft_glass_beaker",
+      "idx": 1,
+      "family": "gear",
+      "name": "glass beaker",
+      "size": [
+        0.045,
+        0.0455,
+        0.09
+      ],
+      "mass": 0.0504,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "usdcraft_measuring_cup",
+      "idx": 1,
+      "family": "kitchenware",
+      "name": "measuring cup",
+      "size": [
+        0.0493,
+        0.0474,
+        0.09
+      ],
+      "mass": 0.053,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "usdcraft_pencil_sharpener",
+      "idx": 0,
+      "family": "supply",
+      "name": "pencil sharpener",
+      "size": [
+        0.08,
+        0.0505,
+        0.0512
+      ],
+      "mass": 0.2132,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "usdcraft_picture_frame",
+      "idx": 1,
+      "family": "object",
+      "name": "picture frame",
+      "size": [
+        0.1,
+        0.0631,
+        0.15
+      ],
+      "mass": 0.2076,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "usdcraft_pressure_gauge",
+      "idx": 0,
+      "family": "equipment",
+      "name": "pressure gauge",
+      "size": [
+        0.07,
+        0.05,
+        0.088
+      ],
+      "mass": 0.3876,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "usdcraft_pressure_gauge",
+      "idx": 1,
+      "family": "equipment",
+      "name": "pressure gauge",
+      "size": [
+        0.1,
+        0.061,
+        0.1
+      ],
+      "mass": 0.3751,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "usdcraft_pressure_gauge",
+      "idx": 2,
+      "family": "equipment",
+      "name": "pressure gauge",
+      "size": [
+        0.04,
+        0.04,
+        0.053
+      ],
+      "mass": 0.1628,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "usdcraft_pressure_gauge",
+      "idx": 3,
+      "family": "equipment",
+      "name": "pressure gauge",
+      "size": [
+        0.08,
+        0.06,
+        0.11
+      ],
+      "mass": 0.2404,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "usdcraft_pressure_relief_valve",
+      "idx": 2,
+      "family": "equipment",
+      "name": "pressure relief valve",
+      "size": [
+        0.07,
+        0.0319,
+        0.024
+      ],
+      "mass": 0.1189,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "usdcraft_proximity_sensor",
+      "idx": 2,
+      "family": "equipment",
+      "name": "proximity sensor",
+      "size": [
+        0.04,
+        0.0805,
+        0.04
+      ],
+      "mass": 0.0622,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "usdcraft_safety_razor",
+      "idx": 0,
+      "family": "hardware",
+      "name": "safety razor",
+      "size": [
+        0.06,
+        0.06,
+        0.14
+      ],
+      "mass": 0.2505,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "usdcraft_sharps_container",
+      "idx": 2,
+      "family": "gear",
+      "name": "sharps container",
+      "size": [
+        0.15,
+        0.0305,
+        0.03
+      ],
+      "mass": 0.0287,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "usdcraft_single_pole_circuit_breaker",
+      "idx": 0,
+      "family": "appliance",
+      "name": "single pole circuit breaker",
+      "size": [
+        0.054,
+        0.0759,
+        0.09
+      ],
+      "mass": 0.3088,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "usdcraft_solenoid_valve",
+      "idx": 3,
+      "family": "equipment",
+      "name": "solenoid valve",
+      "size": [
+        0.047,
+        0.0265,
+        0.06
+      ],
+      "mass": 0.107,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "usdcraft_tomato",
+      "idx": 0,
+      "family": "food",
+      "name": "tomato",
+      "size": [
+        0.06,
+        0.06,
+        0.0597
+      ],
+      "mass": 0.0967,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "usdcraft_water_meter",
+      "idx": 8,
+      "family": "equipment",
+      "name": "water meter",
+      "size": [
+        0.09,
+        0.0488,
+        0.0457
+      ],
+      "mass": 0.2178,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "video2data_hand_soap",
+      "idx": 0,
+      "family": "cleaning",
+      "name": "hand soap",
+      "size": [
+        0.0844,
+        0.0432,
+        0.168
+      ],
+      "mass": 0.3,
+      "primitive": "power_wrap"
+    },
+    {
+      "cat": "wood_block_arch",
+      "idx": 0,
+      "family": "block",
+      "name": "arch block",
+      "size": [
+        0.0601,
+        0.0297,
+        0.03
+      ],
+      "mass": 0.0246,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "wood_block_arch",
+      "idx": 2,
+      "family": "block",
+      "name": "arch block",
+      "size": [
+        0.0601,
+        0.0297,
+        0.03
+      ],
+      "mass": 0.0246,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "wood_block_arch",
+      "idx": 4,
+      "family": "block",
+      "name": "arch block",
+      "size": [
+        0.0601,
+        0.0297,
+        0.03
+      ],
+      "mass": 0.0246,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "wood_block_arch",
+      "idx": 6,
+      "family": "block",
+      "name": "arch block",
+      "size": [
+        0.0601,
+        0.0297,
+        0.03
+      ],
+      "mass": 0.0246,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "wood_block_cuboid",
+      "idx": 0,
+      "family": "block",
+      "name": "cuboid block",
+      "size": [
+        0.06,
+        0.03,
+        0.03
+      ],
+      "mass": 0.0403,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "wood_block_cuboid",
+      "idx": 2,
+      "family": "block",
+      "name": "cuboid block",
+      "size": [
+        0.06,
+        0.03,
+        0.03
+      ],
+      "mass": 0.0403,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "wood_block_cuboid",
+      "idx": 4,
+      "family": "block",
+      "name": "cuboid block",
+      "size": [
+        0.06,
+        0.03,
+        0.03
+      ],
+      "mass": 0.0403,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "wood_block_cuboid",
+      "idx": 6,
+      "family": "block",
+      "name": "cuboid block",
+      "size": [
+        0.06,
+        0.03,
+        0.03
+      ],
+      "mass": 0.0403,
+      "primitive": "lateral"
+    },
+    {
+      "cat": "wood_block_cylinder",
+      "idx": 0,
+      "family": "block",
+      "name": "tall cylinder block",
+      "size": [
+        0.03,
+        0.03,
+        0.06
+      ],
+      "mass": 0.0317,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "wood_block_cylinder",
+      "idx": 2,
+      "family": "block",
+      "name": "tall cylinder block",
+      "size": [
+        0.03,
+        0.03,
+        0.06
+      ],
+      "mass": 0.0317,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "wood_block_cylinder",
+      "idx": 4,
+      "family": "block",
+      "name": "tall cylinder block",
+      "size": [
+        0.03,
+        0.03,
+        0.06
+      ],
+      "mass": 0.0317,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "wood_block_cylinder",
+      "idx": 6,
+      "family": "block",
+      "name": "tall cylinder block",
+      "size": [
+        0.03,
+        0.03,
+        0.06
+      ],
+      "mass": 0.0317,
+      "primitive": "tripod_pinch"
+    },
+    {
+      "cat": "wooden_arch_block",
+      "idx": 0,
+      "family": "block",
+      "name": "arch block",
+      "size": [
+        0.0601,
+        0.0297,
+        0.03
+      ],
+      "mass": 0.0246,
+      "primitive": "lateral"
+    }
+  ]
+}

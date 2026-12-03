@@ -1,0 +1,576 @@
+#usda 1.0
+(
+    defaultPrim = "Background"
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Background"
+{
+    def Scope "Looks"
+    {
+        def Material "floor"
+        {
+            token outputs:surface.connect = </Background/Looks/floor/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.24, 0.26, 0.29)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.65
+                token outputs:surface
+            }
+        }
+        def Material "wall"
+        {
+            token outputs:surface.connect = </Background/Looks/wall/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.44, 0.49, 0.54)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.85
+                token outputs:surface
+            }
+        }
+        def Material "ceiling"
+        {
+            token outputs:surface.connect = </Background/Looks/ceiling/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.76, 0.78, 0.8)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.88
+                token outputs:surface
+            }
+        }
+        def Material "trim"
+        {
+            token outputs:surface.connect = </Background/Looks/trim/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.28, 0.31, 0.35)
+                float inputs:metallic = 0.25
+                float inputs:roughness = 0.5
+                token outputs:surface
+            }
+        }
+    }
+    def Scope "PhysicsMaterials"
+    {
+        def Material "floor" (
+            prepend apiSchemas = ["PhysicsMaterialAPI", "PhysxMaterialAPI"]
+        )
+        {
+            float physics:dynamicFriction = 0.6
+            float physics:restitution = 0
+            float physics:staticFriction = 0.7
+            token physxMaterial:frictionCombineMode = "average"
+            token physxMaterial:restitutionCombineMode = "average"
+        }
+    }
+    def Mesh "Floor" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        float3[] extent = [(-3.6, -3.4, -0.05), (3.6, 1.2, 0)]
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+            interpolation = "faceVarying"
+        )
+        point3f[] points = [(-3.6, -3.4, -0.05), (3.6, -3.4, -0.05), (3.6, 1.2, -0.05), (-3.6, 1.2, -0.05), (-3.6, -3.4, 0), (3.6, -3.4, 0), (3.6, 1.2, 0), (-3.6, 1.2, 0)]
+        texCoord2f[] primvars:st = [(0, 0), (7.2, 0), (7.2, 4.6), (0, 4.6), (0, 0), (0, 4.6), (7.2, 4.6), (7.2, 0), (0, 0), (7.2, 0), (7.2, 0.05), (0, 0.05), (0, 0), (7.2, 0), (7.2, 0.05), (0, 0.05), (0, 0), (4.6, 0), (4.6, 0.05), (0, 0.05), (0, 0), (4.6, 0), (4.6, 0.05), (0, 0.05)] (
+            interpolation = "faceVarying"
+        )
+        rel material:binding = </Background/Looks/floor>
+        uniform token subdivisionScheme = "none"
+    }
+    def Mesh "FloorCollider" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+    )
+    {
+        float3[] extent = [(-3.6, -3.4, -0.05), (3.6, 1.2, 0)]
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+            interpolation = "faceVarying"
+        )
+        point3f[] points = [(-3.6, -3.4, -0.05), (3.6, -3.4, -0.05), (3.6, 1.2, -0.05), (-3.6, 1.2, -0.05), (-3.6, -3.4, 0), (3.6, -3.4, 0), (3.6, 1.2, 0), (-3.6, 1.2, 0)]
+        uniform token physics:approximation = "boundingCube"
+        uniform token purpose = "guide"
+        token visibility = "invisible"
+        rel material:binding:physics = </Background/PhysicsMaterials/floor> (
+            bindMaterialAs = "weakerThanDescendants"
+        )
+        uniform token subdivisionScheme = "none"
+    }
+    def Mesh "Ceiling" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        float3[] extent = [(-3.6, -3.4, 3), (3.6, 1.2, 3.06)]
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+            interpolation = "faceVarying"
+        )
+        point3f[] points = [(-3.6, -3.4, 3), (3.6, -3.4, 3), (3.6, 1.2, 3), (-3.6, 1.2, 3), (-3.6, -3.4, 3.06), (3.6, -3.4, 3.06), (3.6, 1.2, 3.06), (-3.6, 1.2, 3.06)]
+        texCoord2f[] primvars:st = [(0, 0), (7.2, 0), (7.2, 4.6), (0, 4.6), (0, 0), (0, 4.6), (7.2, 4.6), (7.2, 0), (0, 0), (7.2, 0), (7.2, 0.06), (0, 0.06), (0, 0), (7.2, 0), (7.2, 0.06), (0, 0.06), (0, 0), (4.6, 0), (4.6, 0.06), (0, 0.06), (0, 0), (4.6, 0), (4.6, 0.06), (0, 0.06)] (
+            interpolation = "faceVarying"
+        )
+        rel material:binding = </Background/Looks/ceiling>
+        uniform token subdivisionScheme = "none"
+    }
+    def Xform "Walls"
+    {
+        def Mesh "back" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-3.6, 1.2, 0), (3.6, 1.28, 3)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-3.6, 1.2, 0), (3.6, 1.2, 0), (3.6, 1.28, 0), (-3.6, 1.28, 0), (-3.6, 1.2, 3), (3.6, 1.2, 3), (3.6, 1.28, 3), (-3.6, 1.28, 3)]
+            texCoord2f[] primvars:st = [(0, 0), (7.2, 0), (7.2, 0.08), (0, 0.08), (0, 0), (0, 0.08), (7.2, 0.08), (7.2, 0), (0, 0), (7.2, 0), (7.2, 3), (0, 3), (0, 0), (7.2, 0), (7.2, 3), (0, 3), (0, 0), (0.08, 0), (0.08, 3), (0, 3), (0, 0), (0.08, 0), (0.08, 3), (0, 3)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/wall>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "front" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-3.6, -3.48, 0), (3.6, -3.4, 3)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-3.6, -3.48, 0), (3.6, -3.48, 0), (3.6, -3.4, 0), (-3.6, -3.4, 0), (-3.6, -3.48, 3), (3.6, -3.48, 3), (3.6, -3.4, 3), (-3.6, -3.4, 3)]
+            texCoord2f[] primvars:st = [(0, 0), (7.2, 0), (7.2, 0.08), (0, 0.08), (0, 0), (0, 0.08), (7.2, 0.08), (7.2, 0), (0, 0), (7.2, 0), (7.2, 3), (0, 3), (0, 0), (7.2, 0), (7.2, 3), (0, 3), (0, 0), (0.08, 0), (0.08, 3), (0, 3), (0, 0), (0.08, 0), (0.08, 3), (0, 3)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/wall>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "west" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-3.68, -3.4, 0), (-3.6, 1.2, 3)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-3.68, -3.4, 0), (-3.6, -3.4, 0), (-3.6, 1.2, 0), (-3.68, 1.2, 0), (-3.68, -3.4, 3), (-3.6, -3.4, 3), (-3.6, 1.2, 3), (-3.68, 1.2, 3)]
+            texCoord2f[] primvars:st = [(0, 0), (0.08, 0), (0.08, 4.6), (0, 4.6), (0, 0), (0, 4.6), (0.08, 4.6), (0.08, 0), (0, 0), (0.08, 0), (0.08, 3), (0, 3), (0, 0), (0.08, 0), (0.08, 3), (0, 3), (0, 0), (4.6, 0), (4.6, 3), (0, 3), (0, 0), (4.6, 0), (4.6, 3), (0, 3)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/wall>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "east" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(3.6, -3.4, 0), (3.68, 1.2, 3)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(3.6, -3.4, 0), (3.68, -3.4, 0), (3.68, 1.2, 0), (3.6, 1.2, 0), (3.6, -3.4, 3), (3.68, -3.4, 3), (3.68, 1.2, 3), (3.6, 1.2, 3)]
+            texCoord2f[] primvars:st = [(0, 0), (0.08, 0), (0.08, 4.6), (0, 4.6), (0, 0), (0, 4.6), (0.08, 4.6), (0.08, 0), (0, 0), (0.08, 0), (0.08, 3), (0, 3), (0, 0), (0.08, 0), (0.08, 3), (0, 3), (0, 0), (4.6, 0), (4.6, 3), (0, 3), (0, 0), (4.6, 0), (4.6, 3), (0, 3)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/wall>
+            uniform token subdivisionScheme = "none"
+        }
+    }
+    def Xform "Trim"
+    {
+        def Mesh "skirting_back" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-3.6, 1.185, 0), (3.6, 1.2, 0.08)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-3.6, 1.185, 0), (3.6, 1.185, 0), (3.6, 1.2, 0), (-3.6, 1.2, 0), (-3.6, 1.185, 0.08), (3.6, 1.185, 0.08), (3.6, 1.2, 0.08), (-3.6, 1.2, 0.08)]
+            texCoord2f[] primvars:st = [(0, 0), (7.2, 0), (7.2, 0.015), (0, 0.015), (0, 0), (0, 0.015), (7.2, 0.015), (7.2, 0), (0, 0), (7.2, 0), (7.2, 0.08), (0, 0.08), (0, 0), (7.2, 0), (7.2, 0.08), (0, 0.08), (0, 0), (0.015, 0), (0.015, 0.08), (0, 0.08), (0, 0), (0.015, 0), (0.015, 0.08), (0, 0.08)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_00" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-2.42, 1.17, 0.08), (-2.38, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-2.42, 1.17, 0.08), (-2.38, 1.17, 0.08), (-2.38, 1.2, 0.08), (-2.42, 1.2, 0.08), (-2.42, 1.17, 2.85), (-2.38, 1.17, 2.85), (-2.38, 1.2, 2.85), (-2.42, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_01" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-2.18, 1.17, 0.08), (-2.14, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-2.18, 1.17, 0.08), (-2.14, 1.17, 0.08), (-2.14, 1.2, 0.08), (-2.18, 1.2, 0.08), (-2.18, 1.17, 2.85), (-2.14, 1.17, 2.85), (-2.14, 1.2, 2.85), (-2.18, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_02" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-1.94, 1.17, 0.08), (-1.9, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-1.94, 1.17, 0.08), (-1.9, 1.17, 0.08), (-1.9, 1.2, 0.08), (-1.94, 1.2, 0.08), (-1.94, 1.17, 2.85), (-1.9, 1.17, 2.85), (-1.9, 1.2, 2.85), (-1.94, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_03" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-1.7, 1.17, 0.08), (-1.66, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-1.7, 1.17, 0.08), (-1.66, 1.17, 0.08), (-1.66, 1.2, 0.08), (-1.7, 1.2, 0.08), (-1.7, 1.17, 2.85), (-1.66, 1.17, 2.85), (-1.66, 1.2, 2.85), (-1.7, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_04" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-1.46, 1.17, 0.08), (-1.42, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-1.46, 1.17, 0.08), (-1.42, 1.17, 0.08), (-1.42, 1.2, 0.08), (-1.46, 1.2, 0.08), (-1.46, 1.17, 2.85), (-1.42, 1.17, 2.85), (-1.42, 1.2, 2.85), (-1.46, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_05" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-1.22, 1.17, 0.08), (-1.18, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-1.22, 1.17, 0.08), (-1.18, 1.17, 0.08), (-1.18, 1.2, 0.08), (-1.22, 1.2, 0.08), (-1.22, 1.17, 2.85), (-1.18, 1.17, 2.85), (-1.18, 1.2, 2.85), (-1.22, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_06" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.98, 1.17, 0.08), (-0.94, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.98, 1.17, 0.08), (-0.94, 1.17, 0.08), (-0.94, 1.2, 0.08), (-0.98, 1.2, 0.08), (-0.98, 1.17, 2.85), (-0.94, 1.17, 2.85), (-0.94, 1.2, 2.85), (-0.98, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_07" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.74, 1.17, 0.08), (-0.7, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.74, 1.17, 0.08), (-0.7, 1.17, 0.08), (-0.7, 1.2, 0.08), (-0.74, 1.2, 0.08), (-0.74, 1.17, 2.85), (-0.7, 1.17, 2.85), (-0.7, 1.2, 2.85), (-0.74, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_08" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.5, 1.17, 0.08), (-0.46, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.5, 1.17, 0.08), (-0.46, 1.17, 0.08), (-0.46, 1.2, 0.08), (-0.5, 1.2, 0.08), (-0.5, 1.17, 2.85), (-0.46, 1.17, 2.85), (-0.46, 1.2, 2.85), (-0.5, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_09" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.26, 1.17, 0.08), (-0.22, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.26, 1.17, 0.08), (-0.22, 1.17, 0.08), (-0.22, 1.2, 0.08), (-0.26, 1.2, 0.08), (-0.26, 1.17, 2.85), (-0.22, 1.17, 2.85), (-0.22, 1.2, 2.85), (-0.26, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_10" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.02, 1.17, 0.08), (0.02, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.02, 1.17, 0.08), (0.02, 1.17, 0.08), (0.02, 1.2, 0.08), (-0.02, 1.2, 0.08), (-0.02, 1.17, 2.85), (0.02, 1.17, 2.85), (0.02, 1.2, 2.85), (-0.02, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_11" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(0.22, 1.17, 0.08), (0.26, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(0.22, 1.17, 0.08), (0.26, 1.17, 0.08), (0.26, 1.2, 0.08), (0.22, 1.2, 0.08), (0.22, 1.17, 2.85), (0.26, 1.17, 2.85), (0.26, 1.2, 2.85), (0.22, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_12" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(0.46, 1.17, 0.08), (0.5, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(0.46, 1.17, 0.08), (0.5, 1.17, 0.08), (0.5, 1.2, 0.08), (0.46, 1.2, 0.08), (0.46, 1.17, 2.85), (0.5, 1.17, 2.85), (0.5, 1.2, 2.85), (0.46, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_13" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(0.7, 1.17, 0.08), (0.74, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(0.7, 1.17, 0.08), (0.74, 1.17, 0.08), (0.74, 1.2, 0.08), (0.7, 1.2, 0.08), (0.7, 1.17, 2.85), (0.74, 1.17, 2.85), (0.74, 1.2, 2.85), (0.7, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_14" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(0.94, 1.17, 0.08), (0.98, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(0.94, 1.17, 0.08), (0.98, 1.17, 0.08), (0.98, 1.2, 0.08), (0.94, 1.2, 0.08), (0.94, 1.17, 2.85), (0.98, 1.17, 2.85), (0.98, 1.2, 2.85), (0.94, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_15" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(1.18, 1.17, 0.08), (1.22, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(1.18, 1.17, 0.08), (1.22, 1.17, 0.08), (1.22, 1.2, 0.08), (1.18, 1.2, 0.08), (1.18, 1.17, 2.85), (1.22, 1.17, 2.85), (1.22, 1.2, 2.85), (1.18, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_16" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(1.42, 1.17, 0.08), (1.46, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(1.42, 1.17, 0.08), (1.46, 1.17, 0.08), (1.46, 1.2, 0.08), (1.42, 1.2, 0.08), (1.42, 1.17, 2.85), (1.46, 1.17, 2.85), (1.46, 1.2, 2.85), (1.42, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_17" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(1.66, 1.17, 0.08), (1.7, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(1.66, 1.17, 0.08), (1.7, 1.17, 0.08), (1.7, 1.2, 0.08), (1.66, 1.2, 0.08), (1.66, 1.17, 2.85), (1.7, 1.17, 2.85), (1.7, 1.2, 2.85), (1.66, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_18" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(1.9, 1.17, 0.08), (1.94, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(1.9, 1.17, 0.08), (1.94, 1.17, 0.08), (1.94, 1.2, 0.08), (1.9, 1.2, 0.08), (1.9, 1.17, 2.85), (1.94, 1.17, 2.85), (1.94, 1.2, 2.85), (1.9, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_19" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(2.14, 1.17, 0.08), (2.18, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(2.14, 1.17, 0.08), (2.18, 1.17, 0.08), (2.18, 1.2, 0.08), (2.14, 1.2, 0.08), (2.14, 1.17, 2.85), (2.18, 1.17, 2.85), (2.18, 1.2, 2.85), (2.14, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "slat_20" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(2.38, 1.17, 0.08), (2.42, 1.2, 2.85)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(2.38, 1.17, 0.08), (2.42, 1.17, 0.08), (2.42, 1.2, 0.08), (2.38, 1.2, 0.08), (2.38, 1.17, 2.85), (2.42, 1.17, 2.85), (2.42, 1.2, 2.85), (2.38, 1.2, 2.85)]
+            texCoord2f[] primvars:st = [(0, 0), (0.04, 0), (0.04, 0.03), (0, 0.03), (0, 0), (0, 0.03), (0.04, 0.03), (0.04, 0), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.04, 0), (0.04, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77), (0, 0), (0.03, 0), (0.03, 2.77), (0, 2.77)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Background/Looks/trim>
+            uniform token subdivisionScheme = "none"
+        }
+    }
+}

@@ -22,5 +22,5 @@ camera:
     name: "cam_wrist"
     type: dex1_rgb
     mesh: pinhole
-    pos: [0.0627, 0, 0.0555]  # Unitree camera contract (service console 031354), as the left arm
+    pos: [0.0715, 0, 0.0448]  # ChArUco-calibrated real G1-D mean (sq382j L/R), as the left arm
     ori: [0.6124, 0.3536, -0.3536, -0.6124]

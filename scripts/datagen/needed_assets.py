@@ -1,5 +1,5 @@
 """The asset paths a simulation job needs, one a line, for `asset_client.py pull --paths-from` (pull only those from the
-long-term library on <asset-server> instead of copying the whole shared library):
+long-term library on dsw-1 instead of copying the whole shared library):
 
     the layouts' objects, rooms, materials (rsi_assets.layout_assets, plus the Dynamic and Fluid sections), every
     $RoboDojo_ASSETS/... a layout or config names (bean packs), the scene config's defaults, and what every job loads
@@ -12,7 +12,7 @@ An object is "<lib path>|<lib path>|..." in OBJECT_LIBRARIES order, the order th
 
     python scripts/datagen/needed_assets.py --env-cfg g1d_lab --task g1d_pour_beans_plus --layouts <seed folder> \
         > needs.txt
-    python3 OpenFlywheel/asset_client.py pull --ssh <asset-server> --cache /scratch/tmp/$USER/asset-cache \
+    python3 BanzhiFlywheelWeb/asset_client.py pull --ssh dsw-assets --cache /scratch/tmp/$USER/asset-cache \
         --root <run>/robodojo-assets --paths-from needs.txt
     ln -s robodojo-assets/Assets <run>/Assets
 
@@ -32,8 +32,23 @@ sys.path.insert(0, str(ROOT))
 from env.global_configs import OBJECT_LIBRARIES  # noqa: E402
 
 SECTIONS = ("Rigid", "Dynamic", "Geometry", "Articulation", "Garment", "Fluid")  # LayoutManager.load_saved_layout
+VALID_SECTIONS = (*SECTIONS, "Clutter")
 ALWAYS = ("Assets/Robots", "Assets/Sensor", "Assets/Background", "?Assets/Material/Fluid")
 ASSET_VAR = re.compile(r"\$Robo[dD]ojo_ASSETS/([^\s\"'@]+)")
+# env_cfg config_name -> room folder (mirrors scripts/g1d/build_asset.py SCENES; used by --scene-materials)
+CONFIG_ROOMS = {
+    "g1d": "real_scene1",
+    "g1d_aurora_lite_ws": "real_scene1",
+    "g1d_mobile": "real_scene1",
+    "g1d_counter": "real_scene2",
+    "g1d_counter_mobile": "real_scene2",
+    "g1d_lab": "real_scene3",
+    "g1d_school": "real_scene4",
+    "g1d_pick_bucket": "real_scene4",
+    "g1d_shenzhen_lab": "real_scene5",
+    "g1d_hima_store": "real_scene6",
+    "g1d_qijing_store": "real_scene7",
+}
 
 
 def object_paths(section, category, index):
@@ -161,22 +176,77 @@ def _task_env_overrides(cfg_dir, task):
     return out
 
 
-def needed(env_cfg=None, task=None, layouts=(), task_objects=False, all_materials=False, pools=(), clutter_pool=True):
+def _scene_material_dirs(paths):
+    """Assets/Material/<dir> for every surface-pool material allowed for the rooms named in `paths`."""
+    sp_path = ROOT / "real2sim" / "materials" / "surface_pools.json"
+    lib_path = ROOT / "real2sim" / "materials" / "library.json"
+    if not (sp_path.is_file() and lib_path.is_file()):
+        return set()
+    sp = json.loads(sp_path.read_text(encoding="utf-8"))
+    lib = {m["id"]: m for m in json.loads(lib_path.read_text(encoding="utf-8"))}
+    rooms = {p.split("/", 2)[2] for p in paths if p.startswith("Assets/Room/") and len(p.split("/")) == 3}
+    profiles = {
+        prof
+        for scene_key, prof in (sp.get("scenes") or {}).items()
+        if any(scene_key == r or scene_key.startswith(f"{r}_") for r in rooms)
+    }
+    out = set()
+    for prof in profiles:
+        for role, groups in (sp.get("profiles") or {}).get(prof, {}).items():
+            role_pools = (sp.get("pools") or {}).get(role, {})
+            for g in groups:
+                for mid in role_pools.get(g, ()):
+                    entry = lib.get(f"mdl/{mid}") or lib.get(mid)
+                    if entry and (mdir := _material_dir(entry.get("mdl"))):
+                        out.add(mdir)
+    return out
+
+
+def _receptacle_section(rec):
+    """Object section of a receptacle dict (handles '<lib>/<sec>/<cat>/<idx>' and '<sec>/<cat>/<idx>')."""
+    rid = rec.get("id")
+    if isinstance(rid, str):
+        parts = rid.split("/")
+        if len(parts) >= 4 and parts[1] in VALID_SECTIONS:
+            return parts[1]
+        if len(parts) == 3 and parts[0] in VALID_SECTIONS:
+            return parts[0]
+    return "Rigid"
+
+
+def needed(
+    env_cfg=None,
+    task=None,
+    layouts=(),
+    task_objects=False,
+    all_materials=False,
+    pools=(),
+    clutter_pool=True,
+    scene_materials=False,
+):
     import yaml
 
     out = set(ALWAYS) | ({"Assets/Material"} if all_materials else set())
     for pool in pools:  # layouts drawn on the node (g1d_pick_anything, g1d_open_anything): every object they can draw
         doc = json.loads(Path(pool).read_text())
         out |= {object_paths("Rigid", o["cat"], o["idx"]) for o in doc.get("objects", [])}
+        recs = doc.get("receptacles")
+        if isinstance(recs, list):
+            for r in recs:
+                if isinstance(r, dict) and "cat" in r and "idx" in r:
+                    out.add(object_paths(_receptacle_section(r), r["cat"], r["idx"]))
         for e in doc.get("entries", []):
             out |= {object_paths("Articulation", e["cat"], e["idx"]), *e.get("sources", [])}
     cfg_dir = ROOT / "env_cfg"
     if env_cfg:
         text = (cfg_dir / f"{env_cfg}.yml").read_text(encoding="utf-8")
-        parts = (yaml.safe_load(text) or {}).get("config") or {}
+        doc = yaml.safe_load(text) or {}
+        parts = doc.get("config") or {}
         out |= named(text)
         for kind, name in parts.items():
             out |= _env_part(cfg_dir, kind, name)
+        if scene_materials and (room := CONFIG_ROOMS.get(doc.get("config_name"))):
+            out.add(f"Assets/Room/{room}")
     if task:
         out.add(f"?Assets/Traj/RoboDojo/{task}")
         out |= _task_env_overrides(cfg_dir, task)
@@ -192,6 +262,8 @@ def needed(env_cfg=None, task=None, layouts=(), task_objects=False, all_material
             doc = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(doc, dict):
                 out |= from_layout(doc)
+    if scene_materials and not all_materials:
+        out |= _scene_material_dirs(out)
     return sorted(out)
 
 
@@ -202,9 +274,22 @@ def main():
     parser.add_argument("--layouts", nargs="*", default=[], help="seed folders or layout files")
     parser.add_argument("--task-objects", action="store_true", help="also every object the task config can draw")
     parser.add_argument("--all-materials", action="store_true", help="the whole Material/ (table/ground randomization)")
-    parser.add_argument("--pool", nargs="*", default=[], help="object pools (scripts/objects/*_pool.json) to draw from")
+    parser.add_argument(
+        "--scene-materials",
+        action="store_true",
+        help="surface_pools.json materials for the resolved Room(s) (X-Anything appearance randomization)",
+    )
+    parser.add_argument("--pool", nargs="*", default=[], help="object/receptacle pools (scripts/objects/*.json)")
     args = parser.parse_args()
-    paths = needed(args.env_cfg, args.task, args.layouts, args.task_objects, args.all_materials, args.pool)
+    paths = needed(
+        args.env_cfg,
+        args.task,
+        args.layouts,
+        args.task_objects,
+        args.all_materials,
+        args.pool,
+        scene_materials=args.scene_materials,
+    )
     print("\n".join(paths))
 
 

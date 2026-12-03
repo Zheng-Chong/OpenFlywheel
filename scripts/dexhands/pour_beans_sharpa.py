@@ -7,7 +7,7 @@ radius-adapted thumb-first wrap (from cup_grasp_demo.py), lift via coordinated l
 pour by rolling the source cup about its forearm (+y) axis with closed-loop bean-flow feedback, and place
 both cups back upright on the desk before releasing fingers-first and sliding outward.
 
-Usage (GPU Slurm via isaac-sim, or direct GPU):
+Usage (5090 Slurm via bzf-sim, or direct GPU):
     PYTHONPATH=.:XPolicyLab python scripts/datagen/collect.py \
         --task g1d_pour_beans_plus --plugin g1d_pour_beans_plus_sharpa \
         --env-cfg g1d_shenzhen_lab_sharpa_beans_wb --seed <seed> \
@@ -94,9 +94,9 @@ ARM_VMAX_LOADED = 0.78  # rad/s while holding cup (< 0.80 rad/s motion audit thr
 ARM_VMAX_EMPTY = 0.78  # rad/s while empty-handed (< 0.80 rad/s motion audit threshold)
 HAND_VMAX = 3.00  # rad/s finger curl/open
 WAIST_VMAX = 0.35  # rad/s
-LIFT_VMAX = 0.14  # m/s
+LIFT_VMAX = 0.075  # m/s (< REAL_LIFT_VMAX = 0.0765 m/s per CONTRACT.md / motion.py)
 WAIST_LIMITS = np.array([[-2.65, 2.65], [-0.04, 1.00]], dtype=float)
-LIFT_LIMITS = np.array([[0.0, 0.55]], dtype=float)
+LIFT_LIMITS = np.array([[0.002, 0.418]], dtype=float)  # strictly inside real [0.0, 0.42] m lift limits
 JOINT_MARGIN = 0.052  # rad margin from soft arm joint limits (> 0.05 rad motion audit threshold)
 
 
@@ -162,10 +162,11 @@ def adapted_closed_pose(radius, limits=None, extra_pip=0.0, extra_dip=0.0, extra
 
 
 def clip_hand(pose, limits=None):
-    arr = np.asarray(pose, dtype=float).reshape(HAND_DIM)
     if limits is None:
-        return arr
-    lo, hi = np.asarray(limits, dtype=float).T
+        return np.asarray(pose, dtype=float).reshape(HAND_DIM)
+    lim = np.asarray(limits, dtype=float)
+    arr = np.asarray(pose, dtype=float).reshape(lim.shape[0])
+    lo, hi = lim.T
     return np.clip(arr, lo + 1e-4, hi - 1e-4)
 
 

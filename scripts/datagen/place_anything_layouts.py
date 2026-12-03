@@ -88,13 +88,24 @@ WHOLEBODY_DEFAULT = dict(pal.WHOLEBODY_DEFAULT, target_y=(-0.50, -0.24), recepta
 
 
 class Generator(pal.Generator):
-    def __init__(self, task, assets, pool=None, receptacles=None, names=None, levels=None, round_=None, wholebody=None):
+    def __init__(
+        self,
+        task,
+        assets,
+        pool=None,
+        receptacles=None,
+        names=None,
+        levels=None,
+        round_=None,
+        wholebody=None,
+        scale_rules=None,
+    ):
         round_ = round_ or ROUNDS[task]
         pool = commercial(pool or pick_anything.load_pool())
         if round_ not in DRAWN_BEFORE_EXCLUDED:
             pool = pick_anything.usable(pool, task)
         wb = dict(WHOLEBODY_DEFAULT, **(wholebody if isinstance(wholebody, dict) else {})) if wholebody else None
-        super().__init__(assets, pool, names, levels, round_, wholebody=wb)
+        super().__init__(assets, pool, names, levels, round_, wholebody=wb, scale_rules=scale_rules)
         self.task, self.kind = task, KIND[task]
         self.receptacles = receptacles or pa.load_receptacles()
         lv = self.levels
@@ -138,6 +149,7 @@ def main(argv=None):
     parser.add_argument("--units", type=int, default=11, help="units of PER_UNIT layouts per folder")
     parser.add_argument("--levels", default="", help="diagnostics: axis=level,... (the rest at L2)")
     parser.add_argument("--round", default=None, help="collection round (default <task>-r1)")
+    parser.add_argument("--pool", type=Path, default=pick_anything.POOL, help="X object pool JSON (default v1)")
     parser.add_argument("--receptacles", type=Path, default=pa.RECEPTACLES, help="receptacle pool (default round 1's)")
     parser.add_argument(
         "--wholebody",
@@ -148,14 +160,17 @@ def main(argv=None):
     levels = {k: int(v) for k, v in (item.split("=") for item in args.levels.split(",") if item)}
     if set(levels) - set(pal.DIMS) or not all(0 <= v <= pal.LEVEL for v in levels.values()):
         parser.error(f"--levels: axes of {pal.DIMS} at 0-{pal.LEVEL}")
+    pool = pick_anything.load_pool(args.pool)
     receptacles = pa.load_receptacles(args.receptacles)
     gen = Generator(
         args.task,
         args.assets,
+        pool=pool,
         receptacles=receptacles,
         levels=levels,
         round_=args.round,
         wholebody=args.wholebody,
+        scale_rules=pal.load_scale_rules(args.pool),
     )
     print(f"{args.task}: {len(gen.order)} of {len(gen.pool)} pool objects fit a training receptacle")
     for folder in range(args.folders[0], args.folders[1] + 1):

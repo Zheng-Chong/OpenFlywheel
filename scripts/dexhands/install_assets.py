@@ -21,7 +21,13 @@ def main():
     p.add_argument("--assets", type=Path, required=True)
     a = p.parse_args()
     pending = []
-    for name in ["g1d_wuji_hand2_1", "g1d_wuji_hand2_2", "g1d_sharpa_wave"]:
+    for name in [
+        "g1d_wuji_hand2_1",
+        "g1d_wuji_hand2_1_with_glove",
+        "g1d_wuji_hand2_2",
+        "g1d_wuji_hand2_2_with_glove",
+        "g1d_sharpa_wave",
+    ]:
         src = a.repo / "real2sim/robot" / name
         expected = verify(src)
         dst = a.assets / "Robots" / name

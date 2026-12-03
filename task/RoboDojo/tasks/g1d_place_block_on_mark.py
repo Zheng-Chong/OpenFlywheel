@@ -38,7 +38,12 @@ class BlockAtomicG1dCommon:
         return {e["label"]: e for es in rigid.values() for e in es}
 
     def size(self, env_idx, label):
-        return block_patterns.SIZES[self.entries(env_idx)[label]["category"]]
+        entry = self.entries(env_idx)[label]
+        base = block_patterns.SIZES[entry["category"]]
+        scale = entry.get("scale")
+        if scale is None:
+            return base
+        return tuple(float(b) * float(s) for b, s in zip(base, scale))
 
     def table_z(self, env_idx):
         """The tabletop height: a block's layout pose stands it on the table (build_asset.table_entry, 1 mm up)."""
@@ -75,6 +80,10 @@ class BlockAtomicG1dCommon:
             self.reward_manager.check_single_env(env_idx, checks)
 
     def gen_instruction(self, env_idx):
+        saved = getattr(self.scene_manager.layout_manager, "saved_layouts", None) or []
+        layout = saved[env_idx] if env_idx < len(saved) and isinstance(saved[env_idx], dict) else {}
+        if layout.get("Instruction"):
+            return [layout["Instruction"]]
         return self.instructions(env_idx)
 
 

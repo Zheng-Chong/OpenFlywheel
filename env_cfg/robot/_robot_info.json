@@ -129,6 +129,16 @@
             20
         ]
     },
+    "g1d_shenzhen_lab_wuji_hand2_1_wb": {
+        "arm_dim": [
+            7,
+            7
+        ],
+        "ee_dim": [
+            20,
+            20
+        ]
+    },
     "g1d_shenzhen_lab_sharpa_wave": {
         "arm_dim": [
             7,
@@ -160,6 +170,16 @@
         ]
     },
     "g1d_office_wuji_hand2_1": {
+        "arm_dim": [
+            7,
+            7
+        ],
+        "ee_dim": [
+            20,
+            20
+        ]
+    },
+    "g1d_office_wuji_hand2_1_wb": {
         "arm_dim": [
             7,
             7
@@ -277,6 +297,96 @@
         "ee_dim": [
             6,
             6
+        ]
+    },
+    "g1_d_jiuhuashan": {
+        "arm_dim": [
+            7,
+            7
+        ],
+        "ee_dim": [
+            1,
+            1
+        ]
+    },
+    "g1d_wuji_hand2_1_with_glove": {
+        "arm_dim": [
+            7,
+            7
+        ],
+        "ee_dim": [
+            20,
+            20
+        ]
+    },
+    "g1d_wuji_hand2_2_with_glove": {
+        "arm_dim": [
+            7,
+            7
+        ],
+        "ee_dim": [
+            20,
+            20
+        ]
+    },
+    "g1d_office_wuji_hand2_1_with_glove": {
+        "arm_dim": [
+            7,
+            7
+        ],
+        "ee_dim": [
+            20,
+            20
+        ]
+    },
+    "g1d_office_wuji_hand2_1_with_glove_wb": {
+        "arm_dim": [
+            7,
+            7
+        ],
+        "ee_dim": [
+            20,
+            20
+        ]
+    },
+    "g1d_office_wuji_hand2_2_with_glove": {
+        "arm_dim": [
+            7,
+            7
+        ],
+        "ee_dim": [
+            20,
+            20
+        ]
+    },
+    "g1d_shenzhen_lab_wuji_hand2_1_with_glove": {
+        "arm_dim": [
+            7,
+            7
+        ],
+        "ee_dim": [
+            20,
+            20
+        ]
+    },
+    "g1d_shenzhen_lab_wuji_hand2_1_with_glove_wb": {
+        "arm_dim": [
+            7,
+            7
+        ],
+        "ee_dim": [
+            20,
+            20
+        ]
+    },
+    "g1d_shenzhen_lab_wuji_hand2_2_with_glove": {
+        "arm_dim": [
+            7,
+            7
+        ],
+        "ee_dim": [
+            20,
+            20
         ]
     }
 }

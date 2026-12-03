@@ -54,7 +54,7 @@ def merge_camera_selections(*selections):
     return merged or None
 
 
-def requested_depth_cameras(requested_from_cfg=None, env_var: str = "OPENFLYWHEEL_COLLECT_DEPTH"):
+def requested_depth_cameras(requested_from_cfg=None, env_var: str = "BZF_COLLECT_DEPTH"):
     """Return depth camera selection from config + env var (None | True | set[str])."""
     return merge_camera_selections(
         parse_camera_selection(requested_from_cfg),
@@ -212,8 +212,15 @@ def detect_gripper_types(env, grasps_map: Mapping, fallback_model: str | None = 
     model = str(detect_robot_model(env) or fallback_model or "").lower()
     if "sharpa" in model and grasps_map.get("sharpa_wave"):
         return ("sharpa_wave",)
+    if "wuji_hand2_1" in model:
+        if grasps_map.get("wuji_hand2_1"):
+            return ("wuji_hand2_1",)
+        if grasps_map.get("sharpa_wave"):
+            return ("sharpa_wave",)
     if "wuji" in model and grasps_map.get("wuji_hand2_2"):
         return ("wuji_hand2_2",)
+    if "wuji" in model and grasps_map.get("wuji_hand2_1"):
+        return ("wuji_hand2_1",)
     if grasps_map.get("dex1_1"):
         return ("dex1_1",)
     return tuple(str(k) for k, v in grasps_map.items() if v) or None
@@ -230,7 +237,7 @@ def resolve_affordance_target(
     robot_model: str | None = None,
 ) -> dict | None:
     """Resolve target object label, affordance dict, scale, fallback pose, and gripper_types for an episode."""
-    aff_dir_env = os.environ.get("OPENFLYWHEEL_AFFORDANCE_DIR", "").strip()
+    aff_dir_env = os.environ.get("BZF_AFFORDANCE_DIR", "").strip()
     aff_dir = Path(aff_dir_env) if aff_dir_env else None
     entries = iter_layout_rigid_entries(env, layout_id=layout_id, env_idx=env_idx)
     by_label = {str(e["label"]): e for e in entries if e.get("label")}

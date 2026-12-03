@@ -315,16 +315,18 @@ def test_camera_selection_parsing_and_depth_helper():
     assert parse_camera_selection({"enabled": False, "cameras": ["cam_head"]}) is None
     assert parse_camera_selection({"enabled": True, "cameras": ["cam_head"]}) == {"cam_head"}
 
-    with patch.dict(os.environ, {"OPENFLYWHEEL_COLLECT_DEPTH": "cam_head"}, clear=False):
+    with patch.dict(os.environ, {"BZF_COLLECT_DEPTH": "cam_head"}, clear=False):
         assert requested_depth_cameras(None) == {"cam_head"}
         assert requested_depth_cameras(["cam_left_wrist"]) == {"cam_head", "cam_left_wrist"}
         assert requested_depth_cameras(True) is True
 
 
 def test_capture_managers_enable_depth_only_when_requested():
+    have_real_omegaconf = True
     try:
         from omegaconf import OmegaConf
     except ImportError:
+        have_real_omegaconf = False
 
         class _FakeDict(dict):
             def __getattr__(self, name):
@@ -383,14 +385,10 @@ def test_capture_managers_enable_depth_only_when_requested():
     fake_carb = ModuleType("carb")
     fake_carb.settings = SimpleNamespace(get_settings=lambda: SimpleNamespace(get=lambda k: 0))
 
-    fake_oc = ModuleType("omegaconf")
-    fake_oc.DictConfig = dict
-    fake_oc.OmegaConf = OmegaConf
     fake_cm = ModuleType("env.camera_manager.camera_manager")
     fake_cm.CameraManager = object
 
     stubs = {
-        "omegaconf": fake_oc,
         "env.camera_manager.camera_manager": fake_cm,
         "env.camera_manager.camera_pose": ModuleType("env.camera_manager.camera_pose"),
         "env.seeding": ModuleType("env.seeding"),
@@ -408,13 +406,18 @@ def test_capture_managers_enable_depth_only_when_requested():
         "carb": fake_carb,
         "torch": ModuleType("torch"),
     }
+    if not have_real_omegaconf:
+        fake_oc = ModuleType("omegaconf")
+        fake_oc.DictConfig = dict
+        fake_oc.OmegaConf = OmegaConf
+        stubs["omegaconf"] = fake_oc
     stubs["torch"].device = object
     with patch.dict(sys.modules, stubs):
         sys.modules.pop("env.camera_manager.capture.tiled_capture_manager", None)
         tcm_mod = importlib.import_module("env.camera_manager.capture.tiled_capture_manager")
 
         with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("OPENFLYWHEEL_COLLECT_DEPTH", None)
+            os.environ.pop("BZF_COLLECT_DEPTH", None)
             mgr_off = tcm_mod.TiledCaptureManager(1, cam_cfg, cam_mgr, "cpu")
             mgr_off.initialize(None)
             mgr_off.init_cameras()
@@ -426,7 +429,7 @@ def test_capture_managers_enable_depth_only_when_requested():
             mgr_cfg.init_cameras()
             assert mgr_cfg.annotator_type == [["rgb", "distance_to_image_plane"], ["rgb"]]
 
-        with patch.dict(os.environ, {"OPENFLYWHEEL_COLLECT_DEPTH": "1"}):
+        with patch.dict(os.environ, {"BZF_COLLECT_DEPTH": "1"}):
             mgr_env = tcm_mod.TiledCaptureManager(1, cam_cfg, cam_mgr, "cpu")
             mgr_env.initialize(None)
             mgr_env.init_cameras()
@@ -453,13 +456,13 @@ def test_capture_managers_enable_depth_only_when_requested():
             MujocoCaptureManager = importlib.import_module("env.backends.mujoco.cameras").MujocoCaptureManager
     if MujocoCaptureManager is not None:
         with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("OPENFLYWHEEL_COLLECT_DEPTH", None)
+            os.environ.pop("BZF_COLLECT_DEPTH", None)
             m_off = MujocoCaptureManager(1, cam_cfg, cam_mgr, "cpu")
             m_off.initialize(None)
             m_off.init_cameras()
             assert m_off.annotator_type == [["rgb"], ["rgb"]]
 
-        with patch.dict(os.environ, {"OPENFLYWHEEL_COLLECT_DEPTH": "cam_left_wrist"}):
+        with patch.dict(os.environ, {"BZF_COLLECT_DEPTH": "cam_left_wrist"}):
             m_env = MujocoCaptureManager(1, cam_cfg, cam_mgr, "cpu")
             m_env.initialize(None)
             m_env.init_cameras()
@@ -474,11 +477,7 @@ def test_obs_manager_vision_depth_and_affordance_with_env_origin_and_occlusion(t
 
     # 1. Default off: no depth, no affordance
     with patch.dict(os.environ, {}, clear=False):
-        for k in (
-            "OPENFLYWHEEL_COLLECT_DEPTH",
-            "OPENFLYWHEEL_COLLECT_AFFORDANCE",
-            "OPENFLYWHEEL_COLLECT_CAMERA_MATRICES",
-        ):
+        for k in ("BZF_COLLECT_DEPTH", "BZF_COLLECT_AFFORDANCE", "BZF_COLLECT_CAMERA_MATRICES"):
             os.environ.pop(k, None)
         env_off = _StubEnvWithObsManager(
             layout_file,
@@ -492,9 +491,9 @@ def test_obs_manager_vision_depth_and_affordance_with_env_origin_and_occlusion(t
     with patch.dict(
         os.environ,
         {
-            "OPENFLYWHEEL_COLLECT_DEPTH": "cam_head",
-            "OPENFLYWHEEL_COLLECT_AFFORDANCE": "cam_head",
-            "OPENFLYWHEEL_COLLECT_CAMERA_MATRICES": "1",
+            "BZF_COLLECT_DEPTH": "cam_head",
+            "BZF_COLLECT_AFFORDANCE": "cam_head",
+            "BZF_COLLECT_CAMERA_MATRICES": "1",
         },
         clear=False,
     ):
@@ -710,11 +709,11 @@ def test_collect_cli_sets_depth_and_affordance_env_vars(tmp_path: Path):
     def fake_run_path(path, run_name=None):
         recorded["policy_module"] = "scripts.datagen.collect"
         recorded["argv"] = list(sys.argv)
-        recorded["OPENFLYWHEEL_COLLECT_DEPTH"] = os.environ.get("OPENFLYWHEEL_COLLECT_DEPTH")
-        recorded["OPENFLYWHEEL_COLLECT_AFFORDANCE"] = os.environ.get("OPENFLYWHEEL_COLLECT_AFFORDANCE")
-        recorded["OPENFLYWHEEL_COLLECT_CAMERA_MATRICES"] = os.environ.get("OPENFLYWHEEL_COLLECT_CAMERA_MATRICES")
-        recorded["OPENFLYWHEEL_AFFORDANCE_HEATMAP_SIZE"] = os.environ.get("OPENFLYWHEEL_AFFORDANCE_HEATMAP_SIZE")
-        recorded["OPENFLYWHEEL_AFFORDANCE_TOP_K"] = os.environ.get("OPENFLYWHEEL_AFFORDANCE_TOP_K")
+        recorded["BZF_COLLECT_DEPTH"] = os.environ.get("BZF_COLLECT_DEPTH")
+        recorded["BZF_COLLECT_AFFORDANCE"] = os.environ.get("BZF_COLLECT_AFFORDANCE")
+        recorded["BZF_COLLECT_CAMERA_MATRICES"] = os.environ.get("BZF_COLLECT_CAMERA_MATRICES")
+        recorded["BZF_AFFORDANCE_HEATMAP_SIZE"] = os.environ.get("BZF_AFFORDANCE_HEATMAP_SIZE")
+        recorded["BZF_AFFORDANCE_TOP_K"] = os.environ.get("BZF_AFFORDANCE_TOP_K")
         recorded["cfg"] = json.loads(os.environ[collect.ENV_KEY])
 
     with (
@@ -753,11 +752,11 @@ def test_collect_cli_sets_depth_and_affordance_env_vars(tmp_path: Path):
         collect.main()
 
     assert recorded["policy_module"] == "scripts.datagen.collect"
-    assert recorded["OPENFLYWHEEL_COLLECT_DEPTH"] == "cam_head,cam_left_wrist"
-    assert recorded["OPENFLYWHEEL_COLLECT_AFFORDANCE"] == "cam_head"
-    assert recorded["OPENFLYWHEEL_COLLECT_CAMERA_MATRICES"] == "1"
-    assert recorded["OPENFLYWHEEL_AFFORDANCE_HEATMAP_SIZE"] == "32x24"
-    assert recorded["OPENFLYWHEEL_AFFORDANCE_TOP_K"] == "10"
+    assert recorded["BZF_COLLECT_DEPTH"] == "cam_head,cam_left_wrist"
+    assert recorded["BZF_COLLECT_AFFORDANCE"] == "cam_head"
+    assert recorded["BZF_COLLECT_CAMERA_MATRICES"] == "1"
+    assert recorded["BZF_AFFORDANCE_HEATMAP_SIZE"] == "32x24"
+    assert recorded["BZF_AFFORDANCE_TOP_K"] == "10"
     assert recorded["cfg"]["record_depth"] is True
     assert recorded["cfg"]["depth_cameras"] == ["cam_head", "cam_left_wrist"]
     assert recorded["cfg"]["record_affordance_2d"] is True
@@ -934,8 +933,8 @@ def test_collect_cli_all_cameras_env_all_and_no_trajectory(tmp_path: Path):
         recorded = {}
 
         def fake_run_path(path, run_name=None):
-            recorded["OPENFLYWHEEL_COLLECT_DEPTH"] = os.environ.get("OPENFLYWHEEL_COLLECT_DEPTH")
-            recorded["OPENFLYWHEEL_COLLECT_AFFORDANCE"] = os.environ.get("OPENFLYWHEEL_COLLECT_AFFORDANCE")
+            recorded["BZF_COLLECT_DEPTH"] = os.environ.get("BZF_COLLECT_DEPTH")
+            recorded["BZF_COLLECT_AFFORDANCE"] = os.environ.get("BZF_COLLECT_AFFORDANCE")
             recorded["cfg"] = json.loads(os.environ[collect.ENV_KEY])
 
         env_patch = dict(extra_env or {})
@@ -948,11 +947,7 @@ def test_collect_cli_all_cameras_env_all_and_no_trajectory(tmp_path: Path):
             patch.dict(os.environ, env_patch, clear=False),
             patch.object(sys, "argv", argv),
         ):
-            for k in (
-                "OPENFLYWHEEL_COLLECT_DEPTH",
-                "OPENFLYWHEEL_COLLECT_AFFORDANCE",
-                "OPENFLYWHEEL_COLLECT_CAMERA_MATRICES",
-            ):
+            for k in ("BZF_COLLECT_DEPTH", "BZF_COLLECT_AFFORDANCE", "BZF_COLLECT_CAMERA_MATRICES"):
                 if k not in env_patch:
                     os.environ.pop(k, None)
             collect.main()
@@ -978,20 +973,20 @@ def test_collect_cli_all_cameras_env_all_and_no_trajectory(tmp_path: Path):
             "*",
         ]
     )
-    assert r_all["OPENFLYWHEEL_COLLECT_DEPTH"] == "1"
-    assert r_all["OPENFLYWHEEL_COLLECT_AFFORDANCE"] == "1"
+    assert r_all["BZF_COLLECT_DEPTH"] == "1"
+    assert r_all["BZF_COLLECT_AFFORDANCE"] == "1"
     assert r_all["cfg"]["depth_cameras"] is None
     assert r_all["cfg"]["affordance_2d_cameras"] is None
 
-    # 2. OPENFLYWHEEL_COLLECT_AFFORDANCE=1 without CLI flag keeps affordance_2d_cameras=None (all cameras)
+    # 2. BZF_COLLECT_AFFORDANCE=1 without CLI flag keeps affordance_2d_cameras=None (all cameras)
     r_env = _run_cli(
         ["collect.py", "--task", "t", "--env-cfg", "g1d", "--seed", "0", "--output", str(out_dir / "env1")],
-        extra_env={"OPENFLYWHEEL_COLLECT_AFFORDANCE": "1"},
+        extra_env={"BZF_COLLECT_AFFORDANCE": "1"},
     )
     assert r_env["cfg"]["record_affordance_2d"] is True
     assert r_env["cfg"]["affordance_2d_cameras"] is None
 
-    # 3. --no-trajectory does not turn on OPENFLYWHEEL_COLLECT_DEPTH / OPENFLYWHEEL_COLLECT_AFFORDANCE
+    # 3. --no-trajectory does not turn on BZF_COLLECT_DEPTH / BZF_COLLECT_AFFORDANCE
     r_notraj = _run_cli(
         [
             "collect.py",
@@ -1008,8 +1003,8 @@ def test_collect_cli_all_cameras_env_all_and_no_trajectory(tmp_path: Path):
             "--record-affordance-2d",
         ]
     )
-    assert r_notraj["OPENFLYWHEEL_COLLECT_DEPTH"] is None
-    assert r_notraj["OPENFLYWHEEL_COLLECT_AFFORDANCE"] is None
+    assert r_notraj["BZF_COLLECT_DEPTH"] is None
+    assert r_notraj["BZF_COLLECT_AFFORDANCE"] is None
 
 
 def test_run_batch_forwards_and_resumes_depth_and_affordance_flags(tmp_path: Path):

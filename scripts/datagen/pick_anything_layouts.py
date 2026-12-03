@@ -1,5 +1,5 @@
 """Layouts of g1d_pick_anything round 3 (按名称拿起任意物体): every axis of the platform's five (spatial, scene,
-object, camera, language; OpenFlywheel index.html AXES) at L2, the top of the training range (L3 is for held-out
+object, camera, language; BanzhiFlywheelWeb index.html AXES) at L2, the top of the training range (L3 is for held-out
 benchmarks), on round 2's pool (scripts/objects/pick_anything_pool.json, 551 objects; no benchmark holds any out):
 
     spatial   target |x| 0.02-0.25 m, y -0.53 - -0.30 m (round 2's distractor area; round 2: |x| 0.04-0.19,
@@ -21,7 +21,7 @@ rigidly about the robot root the other way (pour_beans_plus_layouts.transform). 
 
 Unit <folder>-<k> of a config: layouts 50k .. 50k+49 of candidate folder <folder> (layout i targets the pool's fixed
 shuffle at i mod 551, as round 2), written to <assets>/Eval_Layout/RoboDojo/<config>/<folder*100+50+k>/
-g1d_pick_anything_<j>.json, the candidates filler-job collects into seed folder*100+k.
+g1d_pick_anything_<j>.json, the candidates bzf-filler-job collects into seed folder*100+k.
 
     python scripts/datagen/pick_anything_layouts.py --assets <run>/Assets --config g1d --folders 760 768 --units 11
 
@@ -81,27 +81,50 @@ def sized(names=None):
     }
 
 
-def scale_range(obj):
-    """(low, high) of SCALE at which the pool rules still hold for `obj`."""
-    w, d, h = obj["size"]
-    r = pick_anything.POOL_RULES
-    narrow = min(w, d)
-    low = max(SCALE[0], r["width"][0] / narrow, r["height"][0] / h)
-    high = min(
-        SCALE[1],
-        r["width"][1] / narrow,
-        r["height"][1] / h,
-        r["long"] / max(w, d),
-        (r["mass"] / obj["mass"]) ** (1 / 3),
-    )
+def load_scale_rules(path):
+    """Return explicit 'scale_rules' dict from a pool JSON if declared, else None (defaults to POOL_RULES)."""
+    if path is None:
+        return None
+    doc = json.loads(Path(path).read_text())
+    rules = doc.get("scale_rules") if isinstance(doc, dict) else None
+    return rules if isinstance(rules, dict) else None
+
+
+def _apply_scale_bound(low, high, value, bound, power=1.0):
+    """Clamp `(low, high)` so `value * s**(1/power)` stays inside `bound` (scalar upper bound or `(lo, hi)` pair)."""
+    if bound is None or value is None or value <= 0:
+        return low, high
+    if isinstance(bound, (tuple, list)):
+        b_lo, b_hi = bound
+        if b_lo is not None and b_lo > 0:
+            low = max(low, (b_lo / value) ** power)
+        if b_hi is not None and b_hi > 0:
+            high = min(high, (b_hi / value) ** power)
+    elif bound > 0:
+        high = min(high, (bound / value) ** power)
     return low, high
 
 
-def scaler(fixed):
+def scale_range(obj, rules=None):
+    """(low, high) of SCALE at which `rules` (default pick_anything.POOL_RULES) still hold for `obj`."""
+    w, d, h = obj["size"]
+    r = pick_anything.POOL_RULES if rules is None else rules
+    narrow, long_s = min(w, d), max(w, d)
+    low, high = SCALE
+    width_rule = r["width"] if r.get("width") is not None else r.get("narrow")
+    low, high = _apply_scale_bound(low, high, narrow, width_rule)
+    low, high = _apply_scale_bound(low, high, h, r.get("height"))
+    long_rule = r["long"] if r.get("long") is not None else r.get("long_max")
+    low, high = _apply_scale_bound(low, high, long_s, long_rule)
+    low, high = _apply_scale_bound(low, high, obj.get("mass"), r.get("mass"), power=1 / 3)
+    return low, high
+
+
+def scaler(fixed, rules=None):
     def draw(rng, obj):
         if f"{obj['cat']}/{obj['idx']:05d}" in fixed:
             return 1.0
-        low, high = scale_range(obj)
+        low, high = scale_range(obj, rules=rules)
         return round(rng.uniform(low, high), 3) if low < high else 1.0
 
     return draw
@@ -128,7 +151,7 @@ class Generator:
 
     task = TASK
 
-    def __init__(self, assets, pool=None, names=None, levels=None, round_=ROUND, wholebody=None):
+    def __init__(self, assets, pool=None, names=None, levels=None, round_=ROUND, wholebody=None, scale_rules=None):
         self.assets, self.pool, self.round = Path(assets), pool or pick_anything.load_pool(), round_
         self.levels = dict(dict.fromkeys(DIMS, LEVEL), **(levels or {}))
         self.wholebody = (
@@ -139,7 +162,7 @@ class Generator:
         if self.wholebody and "target_y" in self.wholebody:
             self.spec["target_y"] = tuple(self.wholebody["target_y"])
         self.spec["same_family"] = SPEC["same_family"] if lv["language"] >= 2 else pick_anything.SAME_FAMILY
-        self.spec["scale"] = scaler(sized(names)) if lv["object"] >= 2 else None
+        self.spec["scale"] = scaler(sized(names), rules=scale_rules) if lv["object"] >= 2 else None
         self.family = {(o["cat"], o["idx"]): o["family"] for o in self.pool}
         self.scenes = {c: appearance.load(build_asset.SCENES_DIR / plus.SCENES[c]) for c in CONFIGS}
 
@@ -256,6 +279,12 @@ def main(argv=None):
     parser.add_argument("--units", type=int, default=11, help="units of PER_UNIT layouts per folder")
     parser.add_argument("--levels", default="", help="diagnostics: axis=level,... (the rest at L2)")
     parser.add_argument("--round", default=ROUND, help=f"collection round (default {ROUND})")
+    parser.add_argument(
+        "--pool",
+        type=Path,
+        default=pick_anything.POOL,
+        help="object pool JSON (default pick_anything_pool.json)",
+    )
     parser.add_argument("--commercial", action="store_true", help="only the pool's commercially usable objects")
     parser.add_argument(
         "--wholebody",
@@ -268,10 +297,11 @@ def main(argv=None):
         parser.error(f"--levels: axes of {DIMS} at 0-{LEVEL}")
     gen = Generator(
         args.assets,
-        round_pool(args.round, args.commercial),
+        round_pool(args.round, args.commercial, pool=pick_anything.load_pool(args.pool)),
         levels=levels,
         round_=args.round,
         wholebody=args.wholebody,
+        scale_rules=load_scale_rules(args.pool),
     )
     for folder in range(args.folders[0], args.folders[1] + 1):
         for k in range(args.units):

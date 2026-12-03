@@ -91,7 +91,16 @@ def test_corrupt_or_ambiguous_metadata_is_rejected(fault):
         decode(fmt, data)
 
 
-@pytest.mark.parametrize("model,dim", [("g1d_wuji_hand2_1", 20), ("g1d_wuji_hand2_2", 20), ("g1d_sharpa_wave", 22)])
+@pytest.mark.parametrize(
+    "model,dim",
+    [
+        ("g1d_wuji_hand2_1", 20),
+        ("g1d_wuji_hand2_1_with_glove", 20),
+        ("g1d_wuji_hand2_2", 20),
+        ("g1d_wuji_hand2_2_with_glove", 20),
+        ("g1d_sharpa_wave", 22),
+    ],
+)
 def test_asset_controller_contract_preserves_each_hand_axis(model, dim):
     directory = ROOT / "Assets/Robots" / model
     contract = json.loads((directory / "model_contract.json").read_text())
@@ -121,13 +130,47 @@ def test_revisions_keep_distinct_tactile_capabilities():
         assert a["hands"][side]["limits"] == b["hands"][side]["limits"]
 
 
-@pytest.mark.parametrize("model", ["g1d_wuji_hand2_1", "g1d_wuji_hand2_2", "g1d_sharpa_wave"])
+@pytest.mark.parametrize(
+    "model",
+    [
+        "g1d_wuji_hand2_1",
+        "g1d_wuji_hand2_1_with_glove",
+        "g1d_wuji_hand2_2",
+        "g1d_wuji_hand2_2_with_glove",
+        "g1d_sharpa_wave",
+    ],
+)
 def test_complete_robot_thumb_side_is_up_and_flexion_is_inward(model):
     from audit_hand_placement import orientation
 
     root = ET.parse(ROOT / "Assets/Robots" / model / "robot.urdf").getroot()
     for side in ("left", "right"):
         assert orientation(root, model, side)["passed"]
+
+
+@pytest.mark.parametrize(
+    "bare,glove,tactile_frames",
+    [
+        ("g1d_wuji_hand2_1", "g1d_wuji_hand2_1_with_glove", 0),
+        ("g1d_wuji_hand2_2", "g1d_wuji_hand2_2_with_glove", 5),
+    ],
+)
+def test_wuji_glove_variants_preserve_joints_and_add_cover_geometry(bare, glove, tactile_frames):
+    c_bare = json.loads((ROOT / "Assets/Robots" / bare / "model_contract.json").read_text())
+    c_glove = json.loads((ROOT / "Assets/Robots" / glove / "model_contract.json").read_text())
+    assert c_glove["action_dimension"] == c_bare["action_dimension"] == 54
+    assert all(len(h["frames"]) == tactile_frames for h in c_glove["tactile"].values())
+    for side in ("left", "right"):
+        assert c_glove["hands"][side]["joints"] == c_bare["hands"][side]["joints"]
+        assert c_glove["hands"][side]["limits"] == c_bare["hands"][side]["limits"]
+        assert c_glove["hands"][side]["vendor_urdf"].endswith(f"{side}_with_glove.urdf")
+        assert c_glove["hands"][side]["configured_mass_kg"] > c_bare["hands"][side]["configured_mass_kg"]
+    u_bare = ET.parse(ROOT / "Assets/Robots" / bare / "robot.urdf").getroot()
+    u_glove = ET.parse(ROOT / "Assets/Robots" / glove / "robot.urdf").getroot()
+    cover_links = [link.get("name") for link in u_glove.findall("link") if link.get("name").endswith("_cover")]
+    assert len(cover_links) == 42
+    assert len(u_glove.findall("link")) == len(u_bare.findall("link")) + 42
+    assert len(c_glove["collision_exclusions"]) > len(c_bare["collision_exclusions"])
 
 
 def test_orientation_check_rejects_inverted_wuji_mount():

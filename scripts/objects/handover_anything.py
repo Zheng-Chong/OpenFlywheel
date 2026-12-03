@@ -23,6 +23,7 @@ import random
 from scripts.objects import pick_anything, place_anything as pa
 
 POOL = Path(__file__).with_name("handover_anything_pool.json")
+POOL_R80 = Path(__file__).with_name("handover_anything_pool_r80.json")
 TASK = "g1d_handover_anything"
 KIND = "support"
 HANDS = ("left", "right")  # env -x, +x: the robot faces +y
@@ -79,10 +80,13 @@ def shift(size):
     return min(max(long_side(size) / 4, SHIFT_MIN), long_side(size) / 2 - END)
 
 
-def suits(obj):
-    """Can two hands hold `obj` (a pick_anything pool entry) at once, a grip near each end?"""
+def suits(obj, max_width=None):
+    """Can two hands hold `obj` (a pick_anything or expanded affordance pool entry) at once, a grip near each end?"""
+    narrow = min(obj["size"][0], obj["size"][1])
+    max_narrow = pick_anything.POOL_RULES["width"][1] if max_width is None else float(max_width)
     return (
-        long_side(obj["size"]) >= RULES["long"]
+        narrow <= max_narrow
+        and long_side(obj["size"]) >= RULES["long"]
         and obj["mass"] <= RULES["mass"]
         and 2 * shift(obj["size"]) >= GRIP_GAP
         and not obj["cat"].startswith(pa.NONCOMMERCIAL)
@@ -117,10 +121,15 @@ def place_yaw(obj, y_xy):
     return pick_anything.grip_yaw(*y_xy) + (90.0 if long_local_x else 0.0)
 
 
-def order(pool, receptacles):
-    """The X order of layout i (mod its length): a fixed shuffle of the pool objects some training support takes."""
+def order(pool, receptacles, max_width=None):
+    """The X order of layout i (mod its length): a fixed shuffle of the pool objects that suit dual-end handover and
+    some training support takes."""
     train = [r["geometry"][KIND] for r in pa.of_kind(receptacles, KIND)]
-    keep = [i for i, o in enumerate(pool) if any(pa.fits_some_yaw(g, o["size"], KIND) for g in train)]
+    keep = [
+        i
+        for i, o in enumerate(pool)
+        if suits(o, max_width=max_width) and any(pa.fits_some_yaw(g, o["size"], KIND) for g in train)
+    ]
     random.Random(TASK).shuffle(keep)
     return keep
 
@@ -291,21 +300,36 @@ def screen_out(objects, stats, low, least, floor=0.0, label="screening"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("pool", help="rewrite POOL from pick_anything_pool.json (keeps the screened_out marks)")
+    p = sub.add_parser("pool", help="rewrite a handover pool JSON from a pick_anything pool (keeps screened_out marks)")
+    p.add_argument("--pick-pool", type=Path, default=pick_anything.POOL, help="source pick_anything pool JSON")
+    p.add_argument("--out", type=Path, default=POOL, help=f"output pool JSON (default {POOL.name})")
+    p.add_argument(
+        "--inherit-marks",
+        type=Path,
+        default=POOL,
+        help="existing handover pool JSON whose screened_out marks are inherited",
+    )
+    p.add_argument("--release", type=int, default=None, help="asset library release number to record in metadata")
     q = sub.add_parser("screen", help="outcomes of screening runs; --mark screens out the objects not lifted")
     src = q.add_mutually_exclusive_group(required=True)
     src.add_argument("--sidecars", nargs="+", help="raw/seed*/episode_*.json")
     src.add_argument("--stats", type=Path, help="screen_stats of them, as JSON (made where the sidecars are)")
-    q.add_argument("--mark", action="store_true", help="write the screened_out marks into POOL")
+    q.add_argument("--pool", type=Path, default=POOL, help=f"handover pool JSON to update (default {POOL.name})")
+    q.add_argument("--mark", action="store_true", help="write the screened_out marks into --pool")
     q.add_argument("--low", type=float, default=0.25, help="... accepted in less than this share")
     q.add_argument("--least", type=int, default=2, help="... of at least this many episodes")
     q.add_argument("--floor", type=float, default=0.0, help="also out: accepted in less than this share, any failure")
     q.add_argument("--label", default="screening", help="the episodes' name in the marks (e.g. 'round 1')")
     args = parser.parse_args()
     if args.cmd == "pool":
-        pick = pick_anything.load_pool()
+        pick = pick_anything.load_pool(args.pick_pool)
         found = scan(pick)
-        old = {(o["cat"], o["idx"]): o for o in json.loads(POOL.read_text())["objects"]} if POOL.exists() else {}
+        old = {}
+        for src_pool in (args.inherit_marks, args.out):
+            if src_pool and src_pool.exists():
+                for o in json.loads(src_pool.read_text())["objects"]:
+                    if o.get("screened_out"):
+                        old[(o["cat"], o["idx"])] = o
         for o in found:
             # two layers: every mark POOL has (this task's screening and round 1's: game controllers 0/95) is kept,
             # then the shared rule as it is now
@@ -313,9 +337,14 @@ def main():
                 o["screened_out"] = old[(o["cat"], o["idx"])]["screened_out"]
             elif excluded(o):
                 o["screened_out"] = "excluded: pick_anything.EXCLUDED for handover (auto parts)"
-        out = dict(rules=RULES, shift_min=SHIFT_MIN, end=END, grip_gap=GRIP_GAP, scanned=len(pick), objects=found)
-        POOL.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n")
-        print(f"{len(found)} of {len(pick)} pick anything objects suit a handover")
+        out = dict(rules=RULES, shift_min=SHIFT_MIN, end=END, grip_gap=GRIP_GAP, scanned=len(pick))
+        if args.release is not None:
+            out["release"] = int(args.release)
+        out["source_pool"] = args.pick_pool.name
+        out["objects"] = found
+        args.out.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n")
+        kept = sum(not o.get("screened_out") for o in found)
+        print(f"{len(found)} ({kept} usable) of {len(pick)} pick anything objects suit a handover -> {args.out}")
     if args.cmd == "screen":
         stats = json.loads(args.stats.read_text()) if args.stats else screen_stats(args.sidecars)
         for axis in ("env", "giver", "object"):
@@ -326,9 +355,9 @@ def main():
                 fails = ", ".join(f"{k} {v}" for k, v in sorted(cell.items(), key=lambda kv: -kv[1]) if k != "accepted")
                 print(f"  {key}: {cell.get('accepted', 0)}/{n}  {fails}")
         if args.mark:
-            pool = json.loads(POOL.read_text())
+            pool = json.loads(args.pool.read_text())
             marked = screen_out(pool["objects"], stats, args.low, args.least, args.floor, args.label)
-            POOL.write_text(json.dumps(pool, indent=1, ensure_ascii=False) + "\n")
+            args.pool.write_text(json.dumps(pool, indent=1, ensure_ascii=False) + "\n")
             print(f"screened out {len(marked)}: {', '.join(marked)}")
 
 

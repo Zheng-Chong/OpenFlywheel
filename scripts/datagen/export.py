@@ -47,6 +47,10 @@ BODY_MOTOR_NAMES = {
     "lift_joint_state": ("lift_height",),
 }
 NATIVE_WHOLEBODY_STATE_KEYS = (*STANDARD_STATE_KEYS, "waist_joint_state", "lift_joint_state")
+TACTILE_PHYSX_GROUP = "tactile/physx_elastomer_force"
+TACTILE_TACMAP_GROUP = "tactile/official_tacmap_depth"
+_PHYSX_FORBIDDEN_DEPTH_KEYS = frozenset({"depth", "depth_m", "depth_uint8"})
+_TACMAP_FORBIDDEN_FORCE_KEYS = frozenset({"force", "force_n", "force_world_n", "force_norm_n", "normal_force_world_N"})
 SAME = ("task", "plugin", "acceptance_version", "physics_dt", "fps", "cameras", "state_keys", "expert")
 DEFAULT_AV1_PRESET = 8  # LeRobot defaults to SVT-AV1 preset 12, which adds lone 16x16 dark squares on fast wrist cams
 BLOCK_SIZE = 16
@@ -114,9 +118,103 @@ def patch_converter(converter, cameras=None, state_keys=None):
 
     converter._extract_qpos = _extract("state")
     converter._extract_action = _extract("action")
-    if not native_body_dim:
-        converter._dims_from_robot_action_info = _dims_with_body
-        converter._build_motor_names_from_dims = _motors_with_body
+    converter._dims_from_robot_action_info = _dims_with_body
+    converter._build_motor_names_from_dims = _motors_with_body
+
+
+def _arm_ee_dims_from_quality(quality):
+    """Resolve (left_dim, right_dim) = (arm+ee, arm+ee) from sidecar metadata or _robot_info.json."""
+    state_dims = quality.get("state_dims") or {}
+    if all(k in state_dims for k in STANDARD_STATE_KEYS):
+        return (
+            int(state_dims["left_arm_joint_state"]) + int(state_dims["left_ee_joint_state"]),
+            int(state_dims["right_arm_joint_state"]) + int(state_dims["right_ee_joint_state"]),
+        )
+    joint_names = quality.get("joint_names") or {}
+    hand_names = quality.get("hand_joint_names") or {}
+    if hand_names:
+        l_arm = len(joint_names.get("left_arm_joint_state") or ()) or 7
+        r_arm = len(joint_names.get("right_arm_joint_state") or ()) or 7
+        l_ee = len(hand_names.get("left_ee_joint_state") or ()) or len(next(iter(hand_names.values())))
+        r_ee = len(hand_names.get("right_ee_joint_state") or ()) or l_ee
+        return l_arm + l_ee, r_arm + r_ee
+    robot_model = quality.get("robot_model")
+    if robot_model:
+        robot_info_path = ROOT / "env_cfg/robot/_robot_info.json"
+        if robot_info_path.is_file():
+            robot_info = json.loads(robot_info_path.read_text()).get(robot_model)
+            if robot_info:
+                arm_dims = robot_info.get("arm_dim", [7, 7])
+                ee_dims = robot_info.get("ee_dim", [1, 1])
+                return int(arm_dims[0]) + int(ee_dims[0]), int(arm_dims[1]) + int(ee_dims[1])
+    return 8, 8
+
+
+def state_motor_names(quality):
+    """Return ordered LeRobot v3 motor names for `observation.state` and `action` from a quality sidecar."""
+    keys = list(quality.get("state_keys") or STANDARD_STATE_KEYS)
+    extra_keys = [k for k in keys if k not in STANDARD_STATE_KEYS]
+    unknown = [k for k in extra_keys if k not in BODY_STATE_DIMS]
+    if unknown:
+        raise ValueError(f"Unsupported extra state_keys for LeRobot export: {unknown}")
+    left_dim, right_dim = _arm_ee_dims_from_quality(quality)
+    motors = [f"left_joint_{i}" for i in range(left_dim)] + [f"right_joint_{i}" for i in range(right_dim)]
+    for k in extra_keys:
+        motors.extend(BODY_MOTOR_NAMES[k])
+    return motors
+
+
+def lerobot_feature_schema(quality, image_hw=(480, 640), mode="video", include_tactile=False):
+    """Build the LeRobot v3 feature schema for 16/19-DoF Dex1-1 or 58/61-DoF Sharpa Wave (plus optional tactile).
+
+    PhysX elastomer forces (N) and official_tacmap_depth (m / vendor_uint8) are always declared as independent
+    features and never converted or conflated.
+    """
+    motors = state_motor_names(quality)
+    h, w = int(image_hw[0]), int(image_hw[1])
+    features = {
+        "observation.state": {"dtype": "float32", "shape": (len(motors),), "names": [motors]},
+        "action": {"dtype": "float32", "shape": (len(motors),), "names": [motors]},
+    }
+    for cam in camera_map(quality.get("cameras")):
+        features[f"observation.images.{cam}"] = {
+            "dtype": mode,
+            "shape": (3, h, w),
+            "names": ["channels", "height", "width"],
+        }
+    tactile = quality.get("tactile") if include_tactile else None
+    if tactile:
+        if "physx_elastomer_force" in tactile:
+            pf = tactile["physx_elastomer_force"]
+            links = list(pf["link_names"])
+            features["observation.tactile.physx_elastomer_force_n"] = {
+                "dtype": "float32",
+                "shape": (len(links), 3),
+                "names": [links, ["fx_N", "fy_N", "fz_N"]],
+            }
+            features["observation.tactile.physx_elastomer_force_norm_n"] = {
+                "dtype": "float32",
+                "shape": (len(links),),
+                "names": [links],
+            }
+        if "official_tacmap_depth" in tactile:
+            tm = tactile["official_tacmap_depth"]
+            links = list(tm["link_names"])
+            th, tw = int(tm["shape_hw"][0]), int(tm["shape_hw"][1])
+            units = tm.get("units") or {}
+            if "depth_m" in units:
+                features["observation.tactile.official_tacmap_depth_m"] = {
+                    "dtype": "float32",
+                    "shape": (len(links), th, tw),
+                    "names": [links, "height", "width"],
+                }
+            if "depth_uint8" in units:
+                features["observation.tactile.official_tacmap_depth_uint8"] = {
+                    "dtype": "uint8",
+                    "shape": (len(links), th, tw),
+                    "names": [links, "height", "width"],
+                }
+    return features
 
 
 def valid_jpeg(buf):
@@ -258,6 +356,76 @@ def export_affordance_2d_jsonl(
     )
 
 
+def _check_tactile_hdf5(h5file, path, quality):
+    """Validate optional independent tactile HDF5 streams without conflating PhysX forces (N) and tacmap depth."""
+    tactile = quality.get("tactile")
+    if not tactile:
+        return
+    n = quality["frames"]
+    if "physx_elastomer_force" in tactile:
+        pf = tactile["physx_elastomer_force"]
+        channels = int(pf["channels"])
+        expected_links = list(pf.get("link_names") or ())
+        if TACTILE_PHYSX_GROUP not in h5file:
+            raise ValueError(f"{path}: missing tactile group {TACTILE_PHYSX_GROUP}")
+        forbidden = _PHYSX_FORBIDDEN_DEPTH_KEYS & set(h5file[TACTILE_PHYSX_GROUP].keys())
+        if forbidden:
+            raise ValueError(f"{path} {TACTILE_PHYSX_GROUP}: contains forbidden depth datasets {sorted(forbidden)}")
+        for suffix, expected_shape in (("force_world_n", (channels, 3)), ("force_norm_n", (channels,))):
+            key = f"{TACTILE_PHYSX_GROUP}/{suffix}"
+            if key not in h5file:
+                raise ValueError(f"{path}: missing tactile dataset {key}")
+            ds = h5file[key]
+            if len(ds) < n or tuple(ds.shape[1:]) != expected_shape:
+                raise ValueError(f"{path} {key}: shape {ds.shape}, expected (>={n}, *{expected_shape})")
+            unit = ds.attrs.get("unit")
+            if unit != "N":
+                raise ValueError(f"{path} {key}: expected unit 'N', got {unit!r}")
+            if expected_links and json.loads(ds.attrs.get("link_names", "[]")) != expected_links:
+                raise ValueError(f"{path} {key}: link_names attr does not match sidecar metadata")
+            arr = ds[:n]
+            if not np.isfinite(arr).all():
+                raise ValueError(f"{path} {key}: non-finite PhysX elastomer force")
+            if suffix == "force_norm_n" and np.any(arr < 0.0):
+                raise ValueError(f"{path} {key}: force_norm_n must be >= 0 (N)")
+    if "official_tacmap_depth" in tactile:
+        tm = tactile["official_tacmap_depth"]
+        channels = int(tm["channels"])
+        th, tw = int(tm["shape_hw"][0]), int(tm["shape_hw"][1])
+        expected_links = list(tm.get("link_names") or ())
+        units = tm.get("units") or {}
+        if not units:
+            raise ValueError(f"{path}: official_tacmap_depth declares no depth datasets")
+        if TACTILE_TACMAP_GROUP not in h5file:
+            raise ValueError(f"{path}: missing tactile group {TACTILE_TACMAP_GROUP}")
+        forbidden = _TACMAP_FORBIDDEN_FORCE_KEYS & set(h5file[TACTILE_TACMAP_GROUP].keys())
+        if forbidden:
+            raise ValueError(f"{path} {TACTILE_TACMAP_GROUP}: contains forbidden force datasets {sorted(forbidden)}")
+        for sub, expected_unit in units.items():
+            key = f"{TACTILE_TACMAP_GROUP}/{sub}"
+            if key not in h5file:
+                raise ValueError(f"{path}: missing tactile dataset {key}")
+            ds = h5file[key]
+            if len(ds) < n or tuple(ds.shape[1:]) != (channels, th, tw):
+                raise ValueError(f"{path} {key}: shape {ds.shape}, expected (>={n}, {channels}, {th}, {tw})")
+            unit = ds.attrs.get("unit")
+            if unit != expected_unit or unit == "N":
+                raise ValueError(f"{path} {key}: invalid depth unit {unit!r} (expected {expected_unit!r}, never 'N')")
+            if ds.attrs.get("mode") != "official_tacmap_depth":
+                raise ValueError(f"{path} {key}: expected mode 'official_tacmap_depth'")
+            if not bool(ds.attrs.get("force_conversion_prohibited", False)):
+                raise ValueError(f"{path} {key}: force_conversion_prohibited attr must be True")
+            if expected_links and json.loads(ds.attrs.get("link_names", "[]")) != expected_links:
+                raise ValueError(f"{path} {key}: link_names attr does not match sidecar metadata")
+            arr = ds[:n]
+            if sub == "depth_m":
+                if not np.isfinite(arr).all() or np.any(arr < 0.0):
+                    raise ValueError(f"{path} {key}: depth_m must be finite and >= 0")
+            elif sub == "depth_uint8":
+                if arr.dtype != np.uint8:
+                    raise ValueError(f"{path} {key}: expected uint8 dtype, got {arr.dtype}")
+
+
 def check_raw_episodes(chosen):
     """Fail before multi-hour conversion if any chosen HDF5 is missing, has corrupt JPEGs, or invalid side streams."""
     import h5py
@@ -275,6 +443,7 @@ def check_raw_episodes(chosen):
                         raise ValueError(f"{path} {camera} frame {frame_idx}: truncated or corrupt JPEG")
             _check_depth_hdf5(f, path, quality)
             _check_affordance_2d_hdf5(f, path, quality)
+            _check_tactile_hdf5(f, path, quality)
 
 
 def patch_streaming_encoder(cls, av1_preset=DEFAULT_AV1_PRESET):
@@ -403,6 +572,16 @@ def _affordance_2d_schema_signature(quality):
     }
 
 
+def _effective_robot_model(quality):
+    """Canonical robot_model for cross-batch checks; legacy 16-DoF Dex1-1 sidecars without the key map to 'g1d'."""
+    model = quality.get("robot_model")
+    if model:
+        return str(model)
+    if not quality.get("hand_joint_names") and _arm_ee_dims_from_quality(quality) == (8, 8):
+        return "g1d"
+    return None
+
+
 def select(
     raws,
     count,
@@ -452,6 +631,12 @@ def select(
         mixed.append("depth")
     if len({json.dumps(_affordance_2d_schema_signature(q), sort_keys=True) for _, q in chosen}) > 1:
         mixed.append("affordance_2d")
+    if len({json.dumps(_effective_robot_model(q)) for _, q in chosen}) > 1:
+        mixed.append("robot_model")
+    if len({_arm_ee_dims_from_quality(q) for _, q in chosen}) > 1:
+        mixed.append("state_dims")
+    if len({json.dumps(q.get("tactile"), sort_keys=True) for _, q in chosen}) > 1:
+        mixed.append("tactile")
     if mixed:
         raise ValueError(f"Episodes disagree on {mixed}")
     return sorted(chosen, key=lambda c: c[1]["env_cfg"])
@@ -544,13 +729,37 @@ def verify(dataset_dir, name, chosen):
         with h5py.File(path, "r") as f:
             state = np.concatenate([f[f"state/{k}s"][()] for k in quality["state_keys"]], axis=1)
             action = np.concatenate([f[f"action/{k}s"][()] for k in quality["state_keys"]], axis=1)
+            if quality.get("state_dims"):
+                expected_dim = sum(int(quality["state_dims"][k]) for k in quality["state_keys"])
+                if state.shape[1] != expected_dim or action.shape[1] != expected_dim:
+                    msg = f"Episode {index} ({path}) state/action dim {state.shape[1]}/{action.shape[1]}"
+                    raise ValueError(f"{msg} != {expected_dim}")
             jpegs = {cam: [f[f"vision/{cam}/colors"][i] for i in picks] for cam in cam_map.values()}
+            tactile_ref = {}
+            for lr_key, h5_key in (
+                ("observation.tactile.physx_elastomer_force_n", f"{TACTILE_PHYSX_GROUP}/force_world_n"),
+                ("observation.tactile.physx_elastomer_force_norm_n", f"{TACTILE_PHYSX_GROUP}/force_norm_n"),
+                ("observation.tactile.official_tacmap_depth_m", f"{TACTILE_TACMAP_GROUP}/depth_m"),
+                ("observation.tactile.official_tacmap_depth_uint8", f"{TACTILE_TACMAP_GROUP}/depth_uint8"),
+            ):
+                if h5_key in f:
+                    tactile_ref[lr_key] = [f[h5_key][i] for i in picks]
         for which, relative in enumerate(picks):
             row = start + relative
             frame = dataset[row]
             assert int(frame["episode_index"]) == index and int(frame["frame_index"]) == relative
             np.testing.assert_allclose(frame["observation.state"].numpy(), state[relative], atol=1e-6)
             np.testing.assert_allclose(frame["action"].numpy(), action[relative], atol=1e-6)
+            for lr_key, expected_rows in tactile_ref.items():
+                if lr_key in frame:
+                    actual = frame[lr_key].numpy() if hasattr(frame[lr_key], "numpy") else np.asarray(frame[lr_key])
+                    expected = np.asarray(expected_rows[which])
+                    if actual.dtype != expected.dtype:
+                        raise ValueError(
+                            f"Episode {index} ({path}) {lr_key} frame {relative}: "
+                            f"dtype {actual.dtype} != {expected.dtype}"
+                        )
+                    np.testing.assert_allclose(actual, expected, atol=1e-6)
             for key, raw_cam in cam_map.items():
                 tensor = frame[f"observation.images.{key}"]
                 assert tensor.shape[0] == 3, key
@@ -594,7 +803,13 @@ def card(name, config, chosen, verification):
     cam_map = camera_map(q.get("cameras"))
     cam_desc = ", ".join(f"`observation.images.{k}` (`{raw}`)" for k, raw in cam_map.items())
     state_keys = q.get("state_keys") or list(STANDARD_STATE_KEYS)
-    if state_keys == list(STANDARD_STATE_KEYS) and not q.get("hand_joint_names"):
+    is_sharpa = q.get("robot_model") == "g1d_sharpa_wave" or any(
+        len(v) == 22 for v in (q.get("hand_joint_names") or {}).values()
+    )
+    is_wuji21 = str(q.get("robot_model") or "").startswith("g1d_wuji_hand2_") or (
+        q.get("robot_model") is None and any(len(v) == 20 for v in (q.get("hand_joint_names") or {}).values())
+    )
+    if state_keys == list(STANDARD_STATE_KEYS) and not q.get("hand_joint_names") and not is_sharpa and not is_wuji21:
         robot_label = "Unitree G1-D (Dex1-1 grippers)"
         state_desc = (
             "`observation.state`, `action` (16): left arm joints 1-7 (rad), left gripper, right arm joints 1-7, right"
@@ -603,7 +818,7 @@ def card(name, config, chosen, verification):
             " opening and the\n"
             "  gripper action the command, both 0 = closed .. 1 = open; arm actions are joint position targets."
         )
-    elif is_wb19_state_keys(state_keys) and not q.get("hand_joint_names"):
+    elif is_wb19_state_keys(state_keys) and not q.get("hand_joint_names") and not is_sharpa and not is_wuji21:
         robot_label = "Unitree G1-D (Dex1-1 grippers)"
         state_desc = (
             "`observation.state`, `action` (19, `g1d_wb19`): left arm joints 1-7 (rad), left gripper, right arm "
@@ -611,6 +826,26 @@ def card(name, config, chosen, verification):
             "`left_joint_0..7`, `right_joint_0..7`, `waist_yaw`, `waist_pitch`, `lift_height`). Gripper state is the "
             "measured finger opening and the gripper action the command, both 0 = closed .. 1 = open; arm and body "
             "actions are joint position targets (fixed base, no `base_velocity`)."
+        )
+    elif is_sharpa:
+        motors = state_motor_names(q)
+        extra_keys = [k for k in state_keys if k not in STANDARD_STATE_KEYS]
+        robot_label = "Unitree G1-D (Sharpa Wave 22-DoF hands)"
+        extra_desc = f" plus `{', '.join(extra_keys)}` ({', '.join(motors[58:])})" if extra_keys else ""
+        state_desc = (
+            f"`observation.state`, `action` ({len(motors)}): `[L7, L22, R7, R22]` (rad){extra_desc}; "
+            f"converter motor names `left_joint_0..28`, `right_joint_0..28`"
+            + (f", `{', '.join(motors[58:])}`." if extra_keys else ".")
+        )
+    elif is_wuji21:
+        motors = state_motor_names(q)
+        extra_keys = [k for k in state_keys if k not in STANDARD_STATE_KEYS]
+        robot_label = "Unitree G1-D (Wuji Hand 2.1 20-DoF hands)"
+        extra_desc = f" plus `{', '.join(extra_keys)}` ({', '.join(motors[54:])})" if extra_keys else ""
+        state_desc = (
+            f"`observation.state`, `action` ({len(motors)}): `[L7, L20, R7, R20]` (rad){extra_desc}; "
+            f"converter motor names `left_joint_0..26`, `right_joint_0..26`"
+            + (f", `{', '.join(motors[54:])}`." if extra_keys else ".")
         )
     else:
         robot_label = "Unitree G1-D"
@@ -630,9 +865,34 @@ def card(name, config, chosen, verification):
             f"normalized object/affordance BBoxes, top-{a2.get('top_k', 16)} 2D grasp keypoints, "
             f"and compact `uint8` heatmaps ({hw}).\n"
         )
+    grasp_counts = {}
+    for _, c in chosen:
+        if c.get("grasp_type"):
+            grasp_counts[c["grasp_type"]] = grasp_counts.get(c["grasp_type"], 0) + 1
+    grasp_line = (
+        f"- Grasp types: {', '.join(f'`{k}` ({v})' for k, v in sorted(grasp_counts.items()))}.\n"
+        if grasp_counts
+        else ""
+    )
+    tactile_line = ""
+    if q.get("tactile"):
+        parts = []
+        if "physx_elastomer_force" in q["tactile"]:
+            pf = q["tactile"]["physx_elastomer_force"]
+            parts.append(f"PhysX elastomer contact forces ({pf['channels']} ch, N)")
+        if "official_tacmap_depth" in q["tactile"]:
+            tm = q["tactile"]["official_tacmap_depth"]
+            units = "/".join(sorted((tm.get("units") or {}).values()))
+            hw = f"{tm['shape_hw'][0]}x{tm['shape_hw'][1]}"
+            parts.append(f"`official_tacmap_depth` ({tm['channels']} ch, {hw}, {units})")
+        if parts:
+            tactile_line = (
+                f"- Tactile (stored independently in raw HDF5 `tactile/`; depth is never converted to N): "
+                f"{'; '.join(parts)}.\n"
+            )
     return f"""# {name}
 
-{robot_label} `{q["task"]}` demonstrations generated in simulation by OpenFlywheel's scripted expert
+{robot_label} `{q["task"]}` demonstrations generated in simulation by BanzhiFlywheel's scripted expert
 (`scripts/datagen`), converted with XPolicyLab's official LeRobot v3.0 converter.
 
 - Episodes / frames / fps: {verification["episodes"]} / {verification["frames"]} / {verification["fps"]}
@@ -641,15 +901,15 @@ def card(name, config, chosen, verification):
   the same `--env-cfg`.
 - Acceptance: `{q["acceptance_version"]}` (`{q["plugin"]}`), held for {q["hold_frames"]} frames.
 - Expert: {expert_line(q.get("expert"))}.
-- Layouts: {layouts}, marked as training layouts; do not evaluate on them.
+{grasp_line}- Layouts: {layouts}, marked as training layouts; do not evaluate on them.
 - Code: {revision.get("commit", "unknown")} (uncommitted changes: {revision.get("dirty", "unknown")}).
 
 ## Features
 
 - {state_desc}
 - {cam_desc}: 640 x 480 RGB video.
-{depth_line}{aff2d_line}
-The full data contract, including the mapping to the real robot, is `scripts/datagen/CONTRACT.md` in OpenFlywheel.
+{depth_line}{aff2d_line}{tactile_line}
+The full data contract, including the mapping to the real robot, is `scripts/datagen/CONTRACT.md` in BanzhiFlywheel.
 """
 
 

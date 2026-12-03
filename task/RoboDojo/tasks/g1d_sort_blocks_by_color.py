@@ -61,6 +61,10 @@ class SortBlocksG1dCommon:
             )
 
     def gen_instruction(self, env_idx):
+        saved = getattr(self.scene_manager.layout_manager, "saved_layouts", None) or []
+        layout = saved[env_idx] if env_idx < len(saved) and isinstance(saved[env_idx], dict) else {}
+        if layout.get("Instruction"):
+            return [layout["Instruction"]]
         return [
             "按卡片把积木分拣到托盘里",
             "照托盘后面的卡片，把积木放进对应的托盘",

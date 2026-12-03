@@ -36,6 +36,9 @@ python -m pytest -q --import-mode=importlib \
     scripts/objects/test_affordance_2d.py \
     scripts/objects/test_affordance_dexhand.py \
     scripts/objects/test_affordance_vlm.py \
+    scripts/objects/test_affordance_wuji.py \
+    scripts/objects/test_release80_pools.py \
+    scripts/objects/test_wave6_phase_a.py \
     scripts/objects/test_verify_affordance_dexhand_sim.py \
     scripts/objects/test_polyhaven_models.py \
     scripts/objects/test_molmospaces_thor.py \
@@ -51,9 +54,11 @@ python -m pytest -q --import-mode=importlib \
     scripts/g1d/test_pick_bucket.py \
     scripts/g1d/test_affordance_grasp.py \
     scripts/g1d/test_affordance_dexhand.py \
+    scripts/g1d/test_x_anything_wb_affordance.py \
     tests/test_g1d_wholebody.py \
     env/backends/mujoco \
     scripts/g1d/xense_gripper \
     scripts/dexhands/test_pour_beans_sharpa.py \
-    scripts/dexhands/test_x_anything_sharpa.py
+    scripts/dexhands/test_x_anything_sharpa.py \
+    scripts/dexhands/test_x_anything_wuji.py
 echo "checks passed"

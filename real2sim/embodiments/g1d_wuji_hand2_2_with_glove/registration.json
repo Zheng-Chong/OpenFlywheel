@@ -1,0 +1,38 @@
+{
+  "embodiment": "g1d_wuji_hand2_2_with_glove",
+  "name": "G1-D · Wuji Hand2.2（手套版）",
+  "name_en": "G1-D Wuji Hand2.2 (With Glove)",
+  "model": "Unitree G1-D + Wuji Hand2.2 (_with_glove)",
+  "variant": "完整桌面 G1-D，双侧厂家手 _with_glove 刚体手套外形变体（含覆盖件与金属指尖甲盖）；与裸手版独立配置",
+  "dof": "双臂各7 + 双手各20；保留腰部2与升降柱1",
+  "end_effector": "双侧 Wuji Hand2.2（_with_glove 刚体手套变体）",
+  "cameras": "头部双目（继承参考外参）；未沿用 Dex1 腕相机",
+  "control_hz": 10,
+  "urdf": "real2sim/robot/g1d_wuji_hand2_2_with_glove/robot.urdf",
+  "calib_camera": "pending",
+  "calib_joint": "pending",
+  "calib_gripper": "pending",
+  "calib_dynamics": "pending",
+  "calib_notes": "仿真中关节顺序、FK、复位与接触坐标核查通过。腕端孔位、转接板、实测TCP、当前硬件零位/相机/惯量/摩擦/材料和SN标定未实测。",
+  "notes": "基于锁定上游 wuji-description 5c4dfa1 的 _with_glove 变体构建（单手新增 21 个刚体覆盖件及指尖金属甲盖视觉，质量 +21 g/手，保留全部 20 关节轴/限位/驱动参数与自碰撞排除表）；官方注明为刚体外形模型，不含软体变形物理。2026-12-03 5090 Isaac Sim 5.1 物理与三视角渲染冒烟通过（作业 30028，FK 最大误差 0.0303 mm，稳态误差 0.0721°，复位误差 0.0 rad）。",
+  "owner": {
+    "username": "liuzhonghan",
+    "name": "liuzhonghan"
+  },
+  "updated_by": "Joker-of-Gotham (simulation integration)",
+  "updated_at": "2026-12-03",
+  "model_origin": "pinned_official_urdf",
+  "model_version": "20261203.sim.glove.v1",
+  "wrist_mount_verified": false,
+  "tactile_response_validated": false,
+  "tactile_simulation_verified": false,
+  "full_task_simulation_verified": false,
+  "simulation_review_url": "http://127.0.0.1:8790/",
+  "hardware_connected": false,
+  "preview_pose": {
+    "run": "slurm_30028_smoke",
+    "frame": 0,
+    "phase": "zero",
+    "is_calibrated_natural_open": false
+  }
+}

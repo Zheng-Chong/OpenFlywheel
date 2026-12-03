@@ -55,7 +55,9 @@ WUJI = Hand(
 )
 HANDS = {
     "g1d_wuji_hand2_2": WUJI,
+    "g1d_wuji_hand2_2_with_glove": WUJI,
     "g1d_wuji_hand2_1": WUJI,  # same kinematics and joints, no tip sensor frames
+    "g1d_wuji_hand2_1_with_glove": WUJI,
     # Sharpa Wave (left_hand_flange): fingers along +z (knuckles 0.13, tips 0.23), palm surface x 0.025, thumb -y,
     # index-to-pinky across y -0.03 .. 0.03. Joints: thumb CMC_FE, CMC_AA, MCP_FE, MCP_AA, IP; index, middle, ring:
     # MCP_FE, MCP_AA, PIP, DIP; pinky CMC, MCP_FE, MCP_AA, PIP, DIP. Pre-shape: thumb curled with CMC_FE back, its tip

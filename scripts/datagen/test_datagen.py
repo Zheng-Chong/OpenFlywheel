@@ -183,6 +183,91 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual((quality["accepted"], quality["frames"], quality["stable_frames"]), (True, 7, 5))
         self.assertEqual(len(env.actions), 7)
 
+    @needs_xpolicylab
+    def test_record_episode_writes_annotations_aligned_with_the_frames(self):
+        import h5py
+
+        from scripts.datagen import annotate
+        from scripts.datagen.test_annotate import K, cube_triangles, down_camera
+
+        pose = (np.array([0.0, 0.5, 0.8]), np.array([1.0, 0.0, 0.0, 0.0]))
+        _, ext = down_camera()
+        # every recorded camera gets its matrices; depth maps only for --record-depth's cameras
+        for depth_cameras in ([], ["cam_head"]):
+            with self.subTest(depth_cameras=depth_cameras), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "layout.json").write_text("{}")
+                env = FakeEnv(root / "layout.json")
+                env.scene_manager.layout_manager = SimpleNamespace(get_instance_pose=lambda env_idx, label: pose)
+
+                def get_obs(plain=env.get_obs):
+                    obs = plain()
+                    for v in obs["vision"].values():
+                        v.update(depth=np.full((8, 8), 10.0), intrinsic_matrix=K, extrinsic_matrix=ext)
+                    return obs
+
+                env.get_obs = get_obs
+                cfg = dict(env_cfg="cfg", fps=30, revision=None, annotate=["cup"], record_depth=bool(depth_cameras))
+                cfg["depth_cameras"] = depth_cameras or None
+                with (
+                    patch.object(annotate, "stage_triangles", lambda env, label: cube_triangles(pose[0])),
+                    patch.object(annotate, "hands_from_env", lambda env: {}),
+                ):
+                    collect.record_episode(env, Plugin(), root, cfg)
+                quality = json.loads((root / "episode_000003.json").read_text())
+                with h5py.File(root / "episode_000003.hdf5") as f:
+                    self.assertEqual(f["annotations/schema"][()].decode(), annotate.SCHEMA)
+                    frames = len(f["state/left_arm_joint_states"])
+                    self.assertNotIn("camera", f["annotations"])
+                    for cam in collect.CAMERAS:
+                        self.assertEqual(f[f"annotations/cup/{cam}/bbox_visible"].shape, (frames, 4))
+                        self.assertEqual("depths" in f[f"vision/{cam}"], cam in depth_cameras)
+                        np.testing.assert_array_equal(f[f"vision/{cam}/intrinsic_matrix"][()], K)
+                        extrinsics = f[f"vision/{cam}/extrinsic_matrices"]
+                        self.assertEqual((extrinsics.shape, extrinsics.attrs["convention"]), ((frames, 4, 4), "usd"))
+                    self.assertFalse(f["annotations/cup/grasp/found"][()])
+                self.assertEqual(frames, 4)
+                self.assertEqual(quality.get("depth", {}).get("cameras", []), depth_cameras)
+                self.assertEqual(quality["annotation"]["labels"], ["cup"])
+                self.assertEqual(quality["annotation"]["grasp"]["cup"], {"found": False, "arm": "", "frame": -1})
+
+    def test_collect_annotate_turns_on_depth_and_needs_the_trajectory(self):
+        import os
+
+        base = ["collect.py", "--task", "t", "--env-cfg", "g1d", "--seed", "9"]
+
+        def run_main(*extra):
+            with (
+                patch.object(sys, "argv", [*base, "--output", tmp, "--annotate", "--layout-ids", "0", *extra]),
+                patch.object(collect.experts, "record", lambda *a: None),
+                patch.object(collect, "layout_files", lambda *a: [Path("t_0.json")]),
+                patch("scripts.g1d.scripted_demo.main") as run,
+                patch.dict(os.environ, {}, clear=False),
+                patch.object(collect.importlib, "import_module", lambda name: SimpleNamespace(__name__=name)),
+            ):
+                for key in ("BZF_COLLECT_DEPTH", "BZF_COLLECT_CAMERA_MATRICES"):
+                    os.environ.pop(key, None)
+                collect.main()
+                run.assert_called_once()
+                env = {k: os.environ.get(k) for k in ("BZF_COLLECT_DEPTH", "BZF_COLLECT_CAMERA_MATRICES")}
+                return json.loads(os.environ[collect.ENV_KEY]), env
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg, env = run_main()
+            self.assertEqual(cfg["annotate"], ["target"])
+            self.assertIs(cfg["record_depth"], False)  # depth for the boxes only, no depth maps in the HDF5
+            self.assertEqual(set(env["BZF_COLLECT_DEPTH"].split(",")), set(collect.CAMERAS))
+            self.assertEqual(env["BZF_COLLECT_CAMERA_MATRICES"], "1")
+            cfg, env = run_main("--record-depth", "--depth-cameras", "cam_head")
+            self.assertIs(cfg["record_depth"], True)
+            self.assertEqual(cfg["depth_cameras"], ["cam_head"])
+            self.assertEqual(set(env["BZF_COLLECT_DEPTH"].split(",")), set(collect.CAMERAS))
+            with (
+                patch.object(sys, "argv", [*base, "--output", tmp, "--annotate", "a,b", "--no-trajectory"]),
+                self.assertRaises(SystemExit),
+            ):
+                collect.main()
+
     def test_beans_plus_v2_audit_needs_open_grippers_at_the_end(self):
         from scripts.datagen.plugins import g1d_pour_beans_plus_v2 as v2
 
@@ -392,13 +477,13 @@ class RecorderTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 export.check_raw_episodes([(Path(tmp) / "missing.hdf5", {"frames": 1, "cameras": ["cam_head"]})])
 
-    def test_collect_env_key_supports_openflywheel_and_legacy_robodojo(self):
+    def test_collect_env_key_supports_bzf_and_legacy_robodojo(self):
         import os
 
         env_obj = SimpleNamespace(seed_manager=SimpleNamespace(idx=0, ed_idx=3))
         payload = json.dumps({"plugin": "json", "output": "/tmp/out"})
         with (
-            patch.dict(os.environ, {"OPENFLYWHEEL_DATAGEN": payload}, clear=False),
+            patch.dict(os.environ, {"BZF_DATAGEN": payload}, clear=False),
             patch.object(collect, "record_episode") as rec,
         ):
             os.environ.pop("ROBODOJO_DATAGEN", None)
@@ -408,7 +493,7 @@ class RecorderTests(unittest.TestCase):
             patch.dict(os.environ, {"ROBODOJO_DATAGEN": payload}, clear=False),
             patch.object(collect, "record_episode") as rec,
         ):
-            os.environ.pop("OPENFLYWHEEL_DATAGEN", None)
+            os.environ.pop("BZF_DATAGEN", None)
             collect.eval_one_episode(env_obj, None)
             self.assertEqual(rec.call_args[0][2], Path("/tmp/out"))
 
@@ -1092,7 +1177,7 @@ class ContractTests(unittest.TestCase):
 
     def test_pour_beans_plus_limited_waits_for_the_limited_arms(self):
         from scripts.datagen.plugins import g1d_pour_beans_plus_limited as limited
-        from scripts.g1d import scripted_demo as demo
+        from scripts.g1d import cup_to_cup_phases as phases, scripted_demo as demo
 
         with tempfile.TemporaryDirectory() as directory:
             env = FakeEnv(Path(directory) / "layout.json")
@@ -1100,8 +1185,8 @@ class ContractTests(unittest.TestCase):
         closed, opened = ({k: np.full(7 if "arm" in k else 1, 1.0 if "arm" in k else g) for k in KEYS} for g in (0, 1))
         opened["left_arm_joint_state"] = np.full(7, 1.99)
         ep = limited.Episode.__new__(limited.Episode)
-        ep.env, ep.grip, grips = env, None, []
-        with patch.object(demo, "plus_actions", return_value=iter([closed, opened])):
+        ep.env, ep.grip, ep.phase, grips = env, None, {}, []
+        with patch.object(phases, "plus_actions", return_value=iter([closed, opened])):
             sent = [grips.append(ep.grip.copy()) or a for a in ep.actions()]
         step, rate = demo.REAL_ARM_VMAX / 30, demo.REAL_GRIP_RATE
         reach = int(np.ceil(1.0 / step))  # sends until the arms are at 1 rad; the script waits that long
@@ -1115,6 +1200,48 @@ class ContractTests(unittest.TestCase):
         np.testing.assert_allclose(grips[-1], [1.0, 1.0])
         np.testing.assert_allclose(grips[reach], [rate, rate])  # grip_command holds what was sent
         self.assertEqual((limited.ACCEPTANCE, limited.audit), ("plus_v3", limited.v3.audit))
+
+    def test_pour_beans_plus_limited_records_the_expert_phase_of_each_frame(self):
+        from scripts.datagen.plugins import g1d_pour_beans_plus_limited as limited
+        from scripts.g1d import cup_to_cup_phases as phases, scripted_demo as demo
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = FakeEnv(Path(directory) / "layout.json")
+        far = {k: np.full(7 if "arm" in k else 1, 0.5) for k in KEYS}  # the limited arms take several sends
+
+        def script(env, phase):
+            phase.update(left_arm_joint_state="close", right_arm_joint_state="hover")
+            yield far
+            phase.update(left_arm_joint_state="open", right_arm_joint_state="parked")
+            yield far
+
+        ep = limited.Episode.__new__(limited.Episode)
+        ep.env, ep.grip, ep.phase, ep.history = env, None, {}, {"phase": []}
+        with patch.object(phases, "plus_actions", script), patch.object(limited.v3.Episode, "step", return_value=True):
+            for _ in ep.actions():
+                ep.step()
+            ep.step()  # collect.py's first TAIL frame, after the script
+        names = [[phases.C2C_PHASES[i] for i in row] for row in ep.history["phase"]]
+        sends = int(np.ceil(0.5 / (demo.REAL_ARM_VMAX / 30)))
+        self.assertEqual(names, [["close", "hover"]] * sends + [["open", "parked"], ["hold", "hold"]])
+
+    def test_cup_to_cup_marks_only_and_all_of_its_phases(self):
+        import ast
+        import inspect
+
+        from scripts.g1d import cup_to_cup_phases as phases
+
+        used = set()
+        for node in ast.walk(ast.parse(inspect.getsource(phases.cup_to_cup_actions))):
+            named = isinstance(node, ast.Call) and getattr(node.func, "id", None) in ("mark", "named")
+            steps = isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) in (
+                "pickup_steps",
+                "place_steps",
+            )
+            if named or steps:
+                used |= {c.value for c in ast.walk(node) if isinstance(c, ast.Constant) and isinstance(c.value, str)}
+        self.assertEqual(used | {"hold"}, set(phases.C2C_PHASES))  # hold: the plugin's, over the TAIL
+        self.assertEqual(len(set(phases.C2C_PHASES)), len(phases.C2C_PHASES))
 
     def test_pour_beans_plus_counts_how_beans_leave_a_cup(self):
         from scripts.datagen.plugins import g1d_pour_beans_plus as plugin

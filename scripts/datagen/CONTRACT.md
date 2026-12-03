@@ -14,9 +14,30 @@
 | `state/left_arm_joint_states` 等 | (T, D) float32，取自评估时的 `obs["state"]` |
 | `action/` | 与 `state/` 同名，取自发给 `take_action` 的动作 |
 | `vision/cam_head/colors` 等 | 用 `encode_image_bit` 编码的 JPEG，存成定长字节列 |
-| `vision/<cam>/depths` 等（可选） | 开启 `--record-depth`、`OPENFLYWHEEL_COLLECT_DEPTH` 或 `observation.vision.depth` 时写入：`(T, H, W)` float32（单位 m，`distance_to_image_plane`），可附 `vision/<cam>/intrinsic_matrix` `(3, 3)` 与 `vision/<cam>/extrinsic_matrices` `(T, 4, 4)`（USD 外参） |
-| `affordance_2d/<cam>/`（可选） | 开启 `--record-affordance-2d`、`OPENFLYWHEEL_COLLECT_AFFORDANCE` 或 `observation.vision.affordance` 时写入：`object_bbox_xyxy_norm` `(T, 4)`、`affordance_bbox_xyxy_norm` `(T, 4)`、`keypoints_xy_score` `(T, K, 3)`、`selected_grasp_xy_norm` `(T, 2)`、`heatmap_uint8` `(T, H_hm, W_hm)` |
-| `privileged/` | 我们自己加的扩展字段，只给审计用（例如豆子位置、杯子位姿），训练时不要读。录制器自己加的（2026-11-18 起）：`motion_manipulability_<臂键>`（每帧该臂末端 6×7 雅可比的可操作度 sqrt(det(J Jᵀ))，奇异位形时为 0）、`motion_grip_force_<夹爪>`（每帧两个指垫的接触合力，N，同 `obs["gripper_force"]`） |
+| `vision/<cam>/depths` 等（可选） | 开启 `--record-depth`、`BZF_COLLECT_DEPTH` 或 `observation.vision.depth` 时写入：`(T, H, W)` float32（单位 m，`distance_to_image_plane`），可附 `vision/<cam>/intrinsic_matrix` `(3, 3)`（首帧内参）与 `vision/<cam>/extrinsic_matrices` `(T, 4, 4)`（世界←相机，USD 相机轴向：-z 向前、+y 向上，属性 `convention=usd`）。开 `--annotate` 时每个录制的相机都写这两个矩阵，不开深度也写 |
+| `affordance_2d/<cam>/`（可选） | 开启 `--record-affordance-2d`、`BZF_COLLECT_AFFORDANCE` 或 `observation.vision.affordance` 时写入：`object_bbox_xyxy_norm` `(T, 4)`、`affordance_bbox_xyxy_norm` `(T, 4)`、`keypoints_xy_score` `(T, K, 3)`、`selected_grasp_xy_norm` `(T, 2)`、`heatmap_uint8` `(T, H_hm, W_hm)`。这里的物体框和抓取点与 `annotations/` 的不是同一种，见下文「两种框、两种抓取点」 |
+| `privileged/` | 我们自己加的扩展字段，只给审计用（例如豆子位置、杯子位姿），训练时不要读。录制器自己加的（2026-11-18 起）：`motion_manipulability_<臂键>`（每帧该臂末端 6×7 雅可比的可操作度 sqrt(det(J Jᵀ))，奇异位形时为 0）、`motion_grip_force_<夹爪>`（每帧两个指垫的接触合力，N，同 `obs["gripper_force"]`）。倒豆 Plus 专家 v7 起（插件 `g1d_pour_beans_plus_limited`；别的倒豆插件不记）加 `phase`（n×2 int8，[左, 右] 手当前所在专家步骤在 `scripts/g1d/cup_to_cup_phases.py` `C2C_PHASES` 里的序号，sidecar `phases` 是名称表），做子任务 / 技能标签的来源 |
+| `tactile/`（可选，`--record-tactile`） | 灵巧手独立触觉观测，严格分流、**严禁将深度换算为牛顿力**：`tactile/physx_elastomer_force/{force_world_n,force_norm_n}`（10 路 PhysX 原生法向接触合力，单位 `N`，float32）与 `tactile/official_tacmap_depth/{depth_m,depth_uint8}`（10 路几何穿透深度，单位 `m` float32 与厂家 `vendor_uint8`，非光学 RGB/FEM） |
+| `annotations/` | 只在 `collect.py --annotate [标签]` 时有（2026-11-26 起，`schema` = `bzf_annotations_v1`，见下文），可以给训练读；它借上面的深度开关拿深度判遮挡，但不写 `vision/<cam>/depths`（要深度图另加 `--record-depth`）；相机参数和深度共用 `vision/<cam>/intrinsic_matrix`、`extrinsic_matrices` |
+
+**逐帧标注 `annotations/`**（`scripts/datagen/annotate.py`）：帧与 `state/`、`vision/` 一一对应（动作前的观测），T 为帧数；像素 `(u, v)` 向右、向下，左上像素中心 (0.5, 0.5)；世界是环境系，`collect.py` 只开一个环境，环境原点为 0，和 `vision/<cam>/extrinsic_matrices` 的世界相同。相机用 `vision/<cam>/` 下那两个矩阵：OpenCV 轴向（+z 向前、+y 向下）的世界←相机位姿 = 外参 × diag(1, -1, -1, 1)。只在原始 HDF5 里，不进 LeRobot 发布格式。
+
+| 键 | 内容 |
+| :-- | :-- |
+| `hand/<left\|right>/grasp_point`、`quat_wxyz`、`jaw` | 每帧两指垫中点 (T,3)、手的朝向 (T,4)（x 轴沿手指、y 轴是夹爪闭合方向）、夹爪开度 (T,)（0 合 .. 1 开） |
+| `<标签>/pose`、`surface_points_local` | 物体每帧位姿 (T,7)（x y z qw qx qy qz）；物体系下 2048 个表面采样点 |
+| `<标签>/<相机>/bbox_visible`、`bbox_amodal` | (T,4) `u0 v0 u1 v1`：相机看得见的表面采样点的框（按深度图判遮挡，看不见为 NaN）；在相机前方的全部采样点的框（不论遮挡，可超出画面） |
+| `<标签>/<相机>/visible_ratio` | (T,) 朝向相机且在相机前方的采样点里看得见的比例 |
+| `<标签>/<相机>/point`、`point_visible` | (T,2) 抓取点在图像里的位置（在相机后方为 NaN）、(T,) 它周围 1.2 cm 内的表面采样点是否有看得见的 |
+| `<标签>/grasp/found`、`arm`、`frame` | 最终把物体拿住的那次抓取：物体比开局高 2 cm 以上、某只手的两指垫中点在物体包围盒（外扩 3 cm）内且夹爪没有空合的帧里，最后一段连续帧的第一帧（试抬后松开或掉落再抓时记后一次）；没有为 `False`、`""`、`-1` |
+| `<标签>/grasp/point_local`、`anchor_local`、`approach_local`、`closing_local`、`jaw` | 那一帧物体系下的两指垫中点、抓取点（手接近时最先碰到的表面点）、接近方向、闭合方向、夹爪开度；没有为 NaN |
+
+质检单另有 `annotation`：`schema`、`labels`、`cameras`，每个标签的 `grasp`（`found`、`arm`、`frame`）、首帧各相机可见比例 `first_visible_ratio`、各相机抓取点可见的帧占比 `point_visible_share`。
+
+**两种框、两种抓取点**：训练要物体框和抓取点时读 `annotations/`。
+
+- 框：`annotations/<标签>/<相机>/bbox_visible`、`bbox_amodal` 是标准物体框：按渲染网格的表面采样点和深度图判遮挡算出，支持多个标签和每个录制的相机，不需要 `affordance.json`。`affordance_2d/<cam>/object_bbox_xyxy_norm` 是 `affordance.json` 里物体系 3D 包围盒 8 个角点的投影（归一化到 [0, 1]、裁到画面内，只有完全被挡住时才置空），只有一个目标，比物体本身偏大，只作热力图的参照。
+- 抓取点：`annotations/<标签>/grasp/` 和 `<相机>/point` 是这个回合里手实际拿住物体的点，从手和物体的运动反推，任何专家采的回合都有。`affordance_2d/<cam>/selected_grasp_xy_norm` 是专家规划时选定的抓取点，只有 Sharpa Wave 插件（`g1d_{pick,place,handover}_anything_sharpa_wave`）提供，其余为 NaN（`has_selected_grasp` 为 false）。前者是结果、后者是计划，两者可以不同。
 
 物体的尺寸和颜色泛化写在布局里（`scripts/g1d/build_asset.py` 的 `RANDOMIZE`，按任务和标签打开，现有任务都没开）：刚体条目的 `scale` 是等比缩放（质量已按体积换算，`physics.mass`），`visual.color` 是线性 RGB 纯色（`visual.color_parts` 只给列出的网格换色）。它们随 `additional_info/layout` 进每个回合，按回合统计泛化范围时读这里。
 
@@ -28,13 +49,15 @@
 
 - **16 维向量的顺序**：左臂 7 个关节、左夹爪、右臂 7 个关节、右夹爪。左右臂各自的关节顺序以质检单里的 `joint_names` 为准；G1-D 是 shoulder_pitch、shoulder_roll、shoulder_yaw、elbow、wrist_roll、wrist_pitch、wrist_yaw。关节角单位是 rad。
 - **19 维固定底盘 Wholebody 向量（`g1d_wb19`，腰部升降 + 弯腰，不含底盘）**：使用开启 `observation.robot.body_states: true` 的固定底盘配置（`env_cfg/g1d_wb.yml`、`g1d_lab_wb.yml`、`g1d_shenzhen_lab_wb.yml`、`g1d_beans_rigid_wb.yml`、`g1d_lab_beans_rigid_wb.yml`、`g1d_shenzhen_lab_beans_rigid_wb.yml`）采集时，在 16 维之后依次追加 `waist_joint_state`（2 维 `[waist_yaw, waist_pitch]`，rad，对应官方 12 号电机 WaistYaw / `torso_Joint`、14 号电机 WaistPitch / `Yaw_Joint`；首期只采升降+弯腰时 `waist_yaw` 锁为 `0.0`）与 `lift_joint_state`（1 维 `lift_height`，m，范围 `[0.0, 0.42]`，两级 `LZ_mt_Joint`、`LZ_it_Joint` 等分行程），不含底盘 `base_velocity` / `base_pose`。录制器 `collect.py`、`motion.py`（腰部限速 `REAL_WAIST_VMAX = 0.5 rad/s`、升降限速 `REAL_LIFT_VMAX = 0.0765 m/s`）与 `export.py`（通过 `patch_converter_wb19` 在内存态扩展 `XPolicyLab` 转换器输出 19 维 `left_joint_0..7`、`right_joint_0..7`、`waist_yaw`、`waist_pitch`、`lift_height`）均自动识别 19 维并保持 16 维向后兼容。移动底盘任务 `g1d_deliver_cup_to_lounge`（`g1d_counter_mobile`）仍不在本契约采集范围内。
-- **夹爪 state**：两指关节实测位置的均值，换算到 0（闭合）到 1（张开）。被物体挡住时，读数停在物体宽度对应的开度上，不裁剪。由 env 配置里的 `observation.robot.ee_state: measured` 打开，G1-D 的八个配置（`g1d`、`g1d_counter`、`g1d_lab`、`g1d_school`、`g1d_shenzhen_lab`、`g1d_beans_collect`、`g1d_mobile`、`g1d_counter_mobile`）都已打开。不写这个键时仍是上一步的指令值，这是 RoboDojo 原来的行为，X5 等任务不受影响。
+- **58/61 维 Sharpa Wave 灵巧手向量（`g1d_sharpa_wave`）**：使用 `g1d_office_sharpa_wave` / `g1d_shenzhen_lab_sharpa_wave`（58 维 `[L7, L22, R7, R22]`，单位 rad，关节顺序同 `real2sim/robot/g1d_sharpa_wave/model_contract.json`）或开启 `body_states: true` 的 `*_sharpa_*_wb` 配置（61 维，追加 `waist_joint_state` 2 维 + `lift_joint_state` 1 维；亦支持单开腰或单开升降的 60/59 维）。质检单记录 `robot_model`（`"g1d_sharpa_wave"`）、`state_dims`、`hand_joint_names`、可选 `grasp_type` 与可选 `tactile` 元数据；`export.py` 通过 `patch_converter` 与 `lerobot_feature_schema` 导出 58/61 维 LeRobot v3 schema（`left_joint_0..28`、`right_joint_0..28` 及可选 `waist_yaw`/`waist_pitch`/`lift_height`，并按 `robot_model` 禁止与 16 维 Dex1-1 混排）。开启 `--record-tactile` 时，10 路 PhysX `elastomer` 接触力（N）与 10 路 `official_tacmap_depth`（m / vendor_uint8）独立写入 HDF5 `tactile/`，互不混写、严禁深度换算为力。
+- **54/57 维 Wuji Hand 2.1 灵巧手向量（`g1d_wuji_hand2_1`）**：使用 `g1d_office_wuji_hand2_1` / `g1d_shenzhen_lab_wuji_hand2_1`（54 维 `[L7, L20, R7, R20]`，单位 rad，关节顺序同 `real2sim/robot/g1d_wuji_hand2_1/model_contract.json`）或开启 `body_states: true` 的 `g1d_{office,shenzhen_lab}_wuji_hand2_1_x_anything_wb` 配置（57 维，追加 `waist_joint_state` 2 维 + `lift_joint_state` 1 维，仅头部双目 `[cam_head, cam_head_right]`）。质检单记录 `robot_model`（`"g1d_wuji_hand2_1"`）、`state_dims`、`hand_joint_names`、可选 `grasp_type` 与可选 `tactile` 元数据；`export.py` 自动导出 54/57 维 LeRobot v3 schema（`left_joint_0..26`、`right_joint_0..26` 及可选 `waist_yaw`/`waist_pitch`/`lift_height`，并按 `robot_model` 禁止与 Dex1-1 或 Sharpa Wave 混排）。开启 `--record-tactile` 时，10 路 PhysX 指尖远节（`l/r_{thumb,index_finger,middle_finger,ring_finger,pinky}_distal`）法向接触力（N）独立写入 HDF5 `tactile/physx_elastomer_force/`。
+- **夹爪 / 灵巧手 state**：两指夹爪为两指关节实测位置的均值，换算到 0（闭合）到 1（张开），被物体挡住时读数停在物体宽度对应的开度上、不裁剪；灵巧手（`ee_type: hand` / `dexhand`）为各主动手指关节实测弧度角（按 `gripper_joints_name` 顺序）。均由 env 配置里的 `observation.robot.ee_state: measured` 打开，G1-D 及灵巧手配置都已打开；不写这个键时仍是上一步的指令值，这是 RoboDojo 原来的行为，X5 等任务不受影响。
 - **夹爪 action**：指令值，刻度同上，执行前裁剪到 [0, 1]。
 - **夹持力**（不在数据里）：G1-D 的 obs 有 `obs["gripper_force"]["left_ee" / "right_ee"]`，是两个指垫（`*_dex1_finger_link_{1,2}_tip`）上 ContactSensor 读出的接触合力大小，单位 N，顺序同两个手指关节（挤压的法向力加上托住物体的摩擦力）。只有 `robot_config` 里写了 `FINGER_PADS` 的机器人才有这个键。录制器不写它，所以 16 维 state 不变；真机能否给出对应的量还没确认。
 - **机械臂 action**：关节位置目标，30 Hz。仿真在每个动作内部做插值，与真机控制器的跟踪方式不同（见 README「控制对齐」）。
 - **帧对齐**：第 t 帧的图像和 state 都是在执行 `action[t]` 之前采集的。
-- **相机**：`cam_head` 是头部双目的左眼（640×480，fx ≈ 279.5）；`cam_left_wrist`、`cam_right_wrist` 是左、右腕相机（640×480，fx ≈ 314）。都按针孔模型渲染，没有加畸变，腕部主点的偏移也没有建模。
-- **可选深度与 2D Affordance 观测（`obs["vision"][<cam>]`）**：默认关闭以保持零额外开销。开启 `observation.vision.depth` / `OPENFLYWHEEL_COLLECT_DEPTH` 时，`TiledCaptureManager` / `MujocoCaptureManager` 启用 `distance_to_image_plane`，`ObsManager` 在 `obs["vision"][<cam>]` 注入 `depth`（`(H, W)` float32，单位 m）；开启 `observation.vision.affordance` / `OPENFLYWHEEL_COLLECT_AFFORDANCE` 时，基于物体实时位姿与 `affordance.json`（若同时有 `depth` 则做遮挡与前景裁切）注入 `obs["vision"][<cam>]["affordance"]`（含 `heatmap`、`heatmap_uint8`、`object_bbox_xyxy_norm`、`affordance_bbox_xyxy_norm`、`keypoints` 等）。`collect.py` 可直接消费 `obs["vision"]` 的 `depth` 与 `affordance`，或在未预计算时从 3D 回退投影。
+- **相机**：`cam_head` 是头部双目的左眼（640×480，fx ≈ 279.5）；`cam_left_wrist`、`cam_right_wrist` 是左、右腕相机（640×480，2026-12-02 起按真机 ChArUco 标定 `sq382j` 对齐为位姿 `[0.0715, 0, 0.0448]`、俯 30°、fx ≈ 298；此前历史数据为宇树名义合同位姿 `[0.0627, 0, 0.0555]`、fx ≈ 314）。都按针孔模型渲染，没有加畸变，腕部主点的偏移也没有建模。
+- **可选深度与 2D Affordance 观测（`obs["vision"][<cam>]`）**：默认关闭以保持零额外开销。开启 `observation.vision.depth` / `BZF_COLLECT_DEPTH` 时，`TiledCaptureManager` / `MujocoCaptureManager` 启用 `distance_to_image_plane`，`ObsManager` 在 `obs["vision"][<cam>]` 注入 `depth`（`(H, W)` float32，单位 m）；开启 `observation.vision.affordance` / `BZF_COLLECT_AFFORDANCE` 时，基于物体实时位姿与 `affordance.json`（若同时有 `depth` 则做遮挡与前景裁切）注入 `obs["vision"][<cam>]["affordance"]`（含 `heatmap`、`heatmap_uint8`、`object_bbox_xyxy_norm`、`affordance_bbox_xyxy_norm`、`keypoints` 等）。`collect.py` 可直接消费 `obs["vision"]` 的 `depth` 与 `affordance`，或在未预计算时从 3D 回退投影。
 
 ### CAD 生成的 Aurora Lite / G1-WS 变体
 

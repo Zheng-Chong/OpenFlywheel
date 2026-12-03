@@ -987,6 +987,56 @@ class RewardManager:
     def is_block_near(self, label, xy, tol=0.03):
         return ("is_block_near", {"label": label, "xy": list(xy), "tol": tol})
 
+    def is_block_never_lifted(self, label, size, table_z, max_lift=0.015):
+        return (
+            "is_block_never_lifted",
+            {"label": label, "size": list(size), "table_z": table_z, "max_lift": max_lift},
+        )
+
+    def is_blocks_in_row_grouped(self, labels, groups=None, gap_range=(0.035, 0.07), y_tol=0.015):
+        return (
+            "is_blocks_in_row_grouped",
+            {
+                "labels": list(labels),
+                "groups": list(groups) if groups is not None else None,
+                "gap_range": list(gap_range),
+                "y_tol": y_tol,
+            },
+        )
+
+    def is_block_arch_assembled(
+        self,
+        left,
+        right,
+        lintel,
+        left_size,
+        right_size,
+        lintel_size,
+        table_z,
+        span_range=(0.032, 0.068),
+        xy_tol=0.015,
+        z_tol=0.008,
+        tilt=10.0,
+        yaw_tol=15.0,
+    ):
+        return (
+            "is_block_arch_assembled",
+            {
+                "left": left,
+                "right": right,
+                "lintel": lintel,
+                "left_size": list(left_size),
+                "right_size": list(right_size),
+                "lintel_size": list(lintel_size),
+                "table_z": table_z,
+                "span_range": list(span_range),
+                "xy_tol": xy_tol,
+                "z_tol": z_tol,
+                "tilt": tilt,
+                "yaw_tol": yaw_tol,
+            },
+        )
+
     def is_placed_in_receptacle(self, label, receptacle, x_quat0=None):
         """`label` on / in `receptacle` by its layout entry's geometry (scripts/objects/place_anything.py)."""
         return ("is_placed_in_receptacle", {"label": label, "receptacle": receptacle, "x_quat0": x_quat0})

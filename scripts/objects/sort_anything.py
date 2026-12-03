@@ -32,25 +32,68 @@ CLASSES = {
     "stationery": (("文具", "stationery", "stationery"), ("pen", "stationery"), ()),
     "block": (("积木", "block", "blocks"), ("block",), ()),
     "peg": (("插块", "peg", "pegs"), ("peg",), ()),
-    "toy": (("玩具", "toy", "toys"), ("toy",), ("字母",)),
+    "toy": (("玩具", "toy", "toys"), ("toy", "ball", "game"), ("字母",)),
     "bottle": (("瓶子", "bottle", "bottles"), ("bottle",), ("罐",)),
     "can": (("罐子", "can", "cans"), ("can",), ()),
     "drink": (("饮料", "drink", "drinks"), ("drink",), ()),
     "condiment": (("调味品", "condiment", "condiments"), ("condiment",), ()),
-    "cup": (("杯子", "cup", "cups"), ("cup", "mug"), ()),
-    "electronics": (("电子产品", "electronic device", "electronics"), ("electronics",), ()),
-    "tool": (("工具", "tool", "tools"), ("tool", "hammer"), ("枪架",)),
+    "cup": (("杯子", "cup", "cups"), ("cup", "mug", "glass", "drinkware", "pitcher"), ()),
+    "electronics": (
+        ("电子产品", "electronic device", "electronics"),
+        ("electronics", "camera", "audio", "appliance"),
+        (),
+    ),
+    "tool": (("工具", "tool", "tools"), ("tool", "hammer", "screwdriver", "pliers", "wrench"), ("枪架",)),
     "cleaning": (("清洁用品", "cleaning supply", "cleaning supplies"), ("cleaning supply", "cleaning"), ()),
     "trash": (("垃圾", "piece of trash", "trash"), ("trash",), ()),
     "dessert": (("甜点", "dessert", "desserts"), ("dessert",), ()),
-    "utensil": (("餐具", "utensil", "utensils"), ("utensil",), ()),
-    "medical": (("医用品", "medical supply", "medical supplies"), ("medical supply",), ()),
+    "utensil": (
+        ("餐具", "utensil", "utensils"),
+        ("utensil", "cutlery", "spoon", "knife", "tableware", "kitchenware"),
+        ("积木",),
+    ),
+    "medical": (("医用品", "medical supply", "medical supplies"), ("medical supply", "medical", "medicine"), ()),
+    "food": (("食物", "food item", "food"), ("food", "bread", "snack", "pastry"), ()),
+    "paint": (("颜料", "paint", "paints"), ("paint",), ()),
+    "container": (("容器", "container", "containers"), ("container", "vessel", "jar"), ()),
+    "box": (("盒子", "box", "boxes"), ("box",), ()),
+    "goods": (("日用品", "packaged good", "packaged goods"), ("goods",), ()),
+    "hardware": (
+        ("五金件", "hardware item", "hardware"),
+        ("hardware", "car part", "auto part", "part", "gear", "equipment"),
+        (),
+    ),
+    "toiletry": (("洗护用品", "toiletry", "toiletries"), ("toiletry", "toiletries"), ()),
+    "decor": (("摆件", "decoration", "decorations"), ("decor", "decoration", "ornament", "vase"), ()),
+    "eyewear": (("眼镜", "pair of glasses", "eyewear"), ("eyewear",), ()),
+    "lighting": (("灯具", "light", "lights"), ("lighting",), ()),
+    "timepiece": (("钟表", "timepiece", "timepieces"), ("timepiece", "clock"), ()),
 }
 GROUPS = (
     {"block", "peg", "toy"},  # building blocks and FMB pegs are toys, and look alike
-    {"bottle", "can", "drink", "condiment", "cleaning"},  # drinks come in cans and bottles; a powder canister
+    {
+        "bottle",
+        "can",
+        "drink",
+        "condiment",
+        "cleaning",
+        "paint",
+        "container",
+        "toiletry",
+    },  # bottles, cans, containers & liquids
     {"cup", "utensil"},  # tableware either way
+    {"cup", "container"},  # cups vs generic vessels/containers
     {"stationery", "medical"},  # a tape roll and a bandage roll
+    {"stationery", "paint"},  # art/craft supplies overlap stationery
+    {"food", "fruit"},  # fruits are food
+    {"food", "vegetable"},  # vegetables are food
+    {"food", "dessert"},  # desserts are food
+    {"box", "container", "goods"},  # boxed consumer goods and containers
+    {"goods", "food"},  # packaged goods overlap packaged food
+    {"goods", "cleaning"},  # packaged goods overlap cleaning supplies
+    {"goods", "toiletry"},  # packaged goods overlap personal care
+    {"tool", "hardware"},  # mechanical parts and tools
+    {"peg", "hardware"},  # pegs and hardware parts
 )
 SUPPORT_FAMILIES = {"tray", "plate", "cutting board"}
 CONTAINER_FAMILIES = {"basket", "box", "bowl", "tray"}
@@ -152,16 +195,16 @@ def sort_receptacles(receptacles, split="train"):
     return out
 
 
-def class_pool(pool, names, receptacles):
+def class_pool(pool, names, receptacles, min_count=MAX_PER_CLASS):
     """{class: [pool objects]}: each of a sort class, not left out for Sort (pick_anything.usable), that fits some sort
-    receptacle alone."""
+    receptacle alone, keeping classes with at least `min_count` objects."""
     ys = sort_receptacles(receptacles)
     out = {}
     for obj in pick_anything.usable(pool, TASK):
         key = class_of(obj, name_of(names, oid(obj)))
         if key and any(pa.fits_some_yaw(r["geometry"][kind], obj["size"], kind) for r, kind in ys):
             out.setdefault(key, []).append(obj)
-    return out
+    return {k: v for k, v in out.items() if len(v) >= min_count}
 
 
 def compatible(classes):

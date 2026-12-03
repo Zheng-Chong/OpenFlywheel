@@ -1766,6 +1766,12 @@ def layout_entry(env, label):
 SORT_HOVER = 0.03
 
 
+def _tray_slot_xy(tray_pos, tray_rot, slot):
+    """World XY of `slot` (0 far, 1 near) in a tray's live pose (handles spatial base shift and yaw)."""
+    local = np.array([0.0, (1 - 2 * slot) * block_sorting.SLOT_DY, 0.0], dtype=float)
+    return (np.asarray(tray_pos, dtype=float) + tray_rot.apply(local))[:2]
+
+
 def block_sort_actions(env):
     """Sort the blocks into the trays by their cards (block_sorting.py). Each block is picked by the hand on its side
     (the hands neither pick nor reach far across the midline), gripped from above across its local Y, carried over its
@@ -1791,8 +1797,8 @@ def block_sort_actions(env):
             label, lift=HOVER, across=1, prefer=dict.fromkeys(robot.home, prefer), period=period, arm=arm
         )
         slot = free[box].pop(0)
-        target = np.asarray(block_sorting.slot_xy(env.BOXES.index(box), slot))
-        rim = robot.object(box)[4]
+        tray_pos, tray_rot, _, _, rim = robot.object(box)
+        target = _tray_slot_xy(tray_pos, tray_rot, slot)
         print(f"[scripted_demo] {label} {cat} into {box} slot {slot} at {target.round(3)}")
         yield from robot.place(
             arm, hand, offset, grip_height, open_cmd, close_cmd, target, rim, label=label, hover=SORT_HOVER
@@ -1880,7 +1886,7 @@ def pick_named_actions(env):
 
 PICK_ANYTHING_LIFT = 0.13  # m above the grasp
 # m of a tall object above the grip point: at Robot's 3 cm the knuckles behind the 60 deg pads pressed 10 cm pegs and
-# bottles over on the way down (<gpu-server>, 11-11)
+# bottles over on the way down (5090-2, 11-11)
 PICK_ANYTHING_DEPTH = 0.012
 
 

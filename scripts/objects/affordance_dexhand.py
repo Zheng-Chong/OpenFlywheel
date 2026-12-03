@@ -1224,6 +1224,173 @@ def _generate_tripod_pinch(
     return candidates
 
 
+def _generate_elongated_tripod_pinch(
+    pts: np.ndarray,
+    bounds_min: np.ndarray,
+    bounds_max: np.ndarray,
+    com: np.ndarray,
+    kin: SharpaWaveKinematics,
+    *,
+    mass_kg: float | None = None,
+) -> list[dict[str, Any]]:
+    """Systematic cross-axis top-down & tilted tripod_pinch generator for elongated, flat, or tall-narrow objects.
+
+    Random surface-pair sampling often misses opposite narrow walls on thin bars (pens, tools, cutlery,
+    remotes) and tall narrow boxes, and concentrates near CoM rather than off-center handover stations.
+    This generator projects surface points onto 2D horizontal PCA axes `(u_long, u_narrow)` and samples
+    center + `±shift` stations along `u_long`, measuring each slice's actual local cross-section width
+    and height before URDF capsule collision checking.
+    """
+    ext = bounds_max - bounds_min
+    height = float(ext[2])
+    narrow_xy = float(min(ext[0], ext[1]))
+    long_xy = float(max(ext[0], ext[1]))
+    if len(pts) < 12 or narrow_xy > 0.074 or (long_xy < 0.082 and height > 0.042):
+        return []
+
+    support_z = float(bounds_min[2])
+    geom = kin.tripod_pinch_geometry()
+    H_pinch = np.column_stack([geom.approach_dir, geom.closing_axis, geom.thumb_dir])
+
+    # 2D horizontal PCA for exact (u_long, u_narrow) regardless of mesh yaw
+    xy = pts[:, :2]
+    xy_mean = np.mean(xy, axis=0)
+    xy_centered = xy - xy_mean[None, :]
+    cov = (xy_centered.T @ xy_centered) / max(len(xy), 1)
+    eigvals, eigvecs = np.linalg.eigh(cov)
+    long_2d = eigvecs[:, 1]
+    narrow_2d = eigvecs[:, 0]
+    u_long = np.array([float(long_2d[0]), float(long_2d[1]), 0.0], dtype=np.float64)
+    u_long /= max(float(np.linalg.norm(u_long)), 1e-12)
+    u_narrow = np.array([float(narrow_2d[0]), float(narrow_2d[1]), 0.0], dtype=np.float64)
+    u_narrow /= max(float(np.linalg.norm(u_narrow)), 1e-12)
+
+    proj_long = (pts - np.array([xy_mean[0], xy_mean[1], 0.0])) @ u_long
+    l_min = float(np.percentile(proj_long, 2))
+    l_max = float(np.percentile(proj_long, 98))
+    l_span = l_max - l_min
+    if l_span < 0.040:
+        return []
+    l_mid = 0.5 * (l_min + l_max)
+
+    # Sample center + off-center handover stations along u_long
+    if l_span >= 0.095:
+        shift = float(np.clip(0.28 * l_span, 0.030, max(0.030, 0.5 * l_span - 0.015)))
+        stations = [0.0, shift, -shift, 0.5 * shift, -0.5 * shift]
+    else:
+        stations = [0.0]
+
+    slice_half = max(0.015, 0.11 * l_span)
+    candidates: list[dict[str, Any]] = []
+    cap_cache: dict[tuple[int, int], tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
+
+    for s_off in stations:
+        s_pos = l_mid + s_off
+        mask = np.abs(proj_long - s_pos) <= slice_half
+        if int(np.sum(mask)) < 6:
+            continue
+        s_pts = pts[mask]
+        z_top = float(np.percentile(s_pts[:, 2], 95))
+        local_h = z_top - support_z
+        if local_h < 0.012:
+            continue
+
+        # Measure narrow cross-section on upper portion of the slice (where tripod fingers pinch)
+        upper = s_pts[s_pts[:, 2] >= support_z + 0.35 * local_h]
+        if len(upper) < 4:
+            upper = s_pts
+        proj_n = (upper - np.array([xy_mean[0], xy_mean[1], 0.0])) @ u_narrow
+        n_lo = float(np.percentile(proj_n, 5))
+        n_hi = float(np.percentile(proj_n, 95))
+        w_loc = n_hi - n_lo
+        if w_loc < 0.008 or w_loc > 0.070:
+            continue
+        n_mid = 0.5 * (n_lo + n_hi)
+
+        # Firmer elastomer preload on heavier or wider elongated bars to resist off-center torque slip
+        squeeze_m = 0.010 if (w_loc >= 0.025 or (mass_kg is not None and mass_kg > 0.20)) else 0.007
+        cache_key = (int(round(w_loc * 500.0)), int(round(squeeze_m * 1000.0)))
+        if cache_key not in cap_cache:
+            q_pre, q_tgt = tripod_pinch_qpos(w_loc, kin, clear_m=0.018, squeeze_m=squeeze_m)
+            cap_p0, cap_p1, cap_r = kin.link_capsules(q_pre, side="left")
+            cap_cache[cache_key] = (q_pre, q_tgt, cap_p0, cap_p1, cap_r)
+        q_pre, q_tgt, cap_p0, cap_p1, cap_r = cap_cache[cache_key]
+
+        if local_h > 0.060:
+            z_levels = [z_top - 0.018, max(support_z + 0.032, z_top - 0.034)]
+        else:
+            z_lo = max(support_z + 0.010, support_z + 0.52 * local_h)
+            z_hi = max(support_z + 0.015, z_top - 0.004)
+            z_levels = [z_lo] if abs(z_hi - z_lo) < 0.004 else [z_lo, z_hi]
+
+        table_tol = 0.012 if local_h <= 0.038 else 0.006
+        finger_tol = 0.008 if local_h <= 0.038 else 0.006
+        base_xy = np.array([xy_mean[0], xy_mean[1], 0.0], dtype=np.float64) + s_pos * u_long + n_mid * u_narrow
+
+        # Pure top-down + gentle 18-deg tilt leaning wrist outward along s_off (ideal for handover clearance)
+        tilt_sign = 1.0 if s_off >= 0.0 else -1.0
+        app_dirs = [np.array([0.0, 0.0, -1.0], dtype=np.float64)]
+        if abs(s_off) >= 0.020:
+            app_tilt = -0.31 * tilt_sign * u_long + np.array([0.0, 0.0, -0.95], dtype=np.float64)
+            app_tilt /= max(float(np.linalg.norm(app_tilt)), 1e-12)
+            app_dirs.append(app_tilt)
+
+        is_end = abs(s_off) >= 0.025
+        part_tag = "end_grip" if is_end else ("rim" if local_h > 0.085 else "body_top")
+
+        for z_lvl in z_levels:
+            mid = np.array([base_xy[0], base_xy[1], float(z_lvl)], dtype=np.float64)
+            for app_raw in app_dirs:
+                for cls_sign in (1.0, -1.0):
+                    app_u, cls_u, thm_u = _build_hand_frame(app_raw, cls_sign * u_narrow)
+                    W_target = np.column_stack([app_u, cls_u, thm_u])
+                    wrist_rot = W_target @ H_pinch.T
+                    wrist_pos = mid - wrist_rot @ geom.pinch_center
+
+                    ok, palm_clear, table_clear = check_hand_capsules_collision(
+                        pts,
+                        cap_p0,
+                        cap_p1,
+                        cap_r,
+                        wrist_pos,
+                        wrist_rot,
+                        support_z=support_z,
+                        finger_pen_tol=finger_tol,
+                        table_tol=table_tol,
+                    )
+                    if not ok:
+                        continue
+
+                    com_dist = float(np.linalg.norm(mid - com))
+                    com_s = math.exp(-((com_dist / max(float(np.linalg.norm(ext)), 0.06)) ** 2))
+                    top_s = float(np.clip(-app_u[2], 0.0, 1.0))
+                    clear_s = float(np.clip((palm_clear + 0.003) / 0.025, 0.0, 1.0))
+                    # Keep end_grip competitive with center grasps so NMS preserves both ends & center
+                    end_bonus = 0.06 if is_end else 0.0
+                    score = 0.34 * top_s + 0.24 * com_s + 0.22 * clear_s + 0.14 + end_bonus
+
+                    candidates.append(
+                        _make_grasp_entry(
+                            grasp_type="tripod_pinch",
+                            position=mid,
+                            approach_dir=app_u,
+                            closing_axis=cls_u,
+                            thumb_dir=thm_u,
+                            wrist_pos=wrist_pos,
+                            wrist_rot=wrist_rot,
+                            width=w_loc,
+                            preshape_qpos=q_pre,
+                            target_qpos=q_tgt,
+                            thumb_first_joints=0,
+                            thumb_lead_ratio=0.0,
+                            contact_fingers=["thumb", "index", "middle"],
+                            part_tag=part_tag,
+                            score=score,
+                        )
+                    )
+    return candidates
+
+
 def _detect_handle_points(
     pts: np.ndarray,
     bounds_min: np.ndarray,
@@ -1453,10 +1620,13 @@ def generate_sharpa_wave_grasps(
     power_raw.extend(_generate_power_spherical(pts, bounds_min, bounds_max, com, kin))
     power_raw.extend(_generate_handle_hook(pts, bounds_min, bounds_max, com, kin, handle_pts=handle_points))
     pinch_raw = _generate_tripod_pinch(pts, nrms, bounds_min, bounds_max, com, kin, rng)
+    pinch_raw.extend(_generate_elongated_tripod_pinch(pts, bounds_min, bounds_max, com, kin, mass_kg=mass_kg))
 
     # Mass-aware taxonomy routing (plan §8.4): DIP torque limit is 0.189 Nm, so heavy objects (> 0.3 kg)
-    # prioritize palm-supported power/handle grasps and restrict tripod_pinch to rim/lid/cap features.
-    if mass_kg is not None and mass_kg > HEAVY_OBJECT_MASS_KG and power_raw:
+    # with palm-supported cylindrical/handle grasps prioritize power/handle grasps and restrict tripod_pinch
+    # to rim/lid/cap features. Flat heavy bars without cylindrical/handle options retain tripod_pinch.
+    has_palm_wrap = any(g["grasp_type"] in ("power_cylindrical", "handle_hook") for g in power_raw)
+    if mass_kg is not None and mass_kg > HEAVY_OBJECT_MASS_KG and has_palm_wrap:
         filtered_pinch: list[dict[str, Any]] = []
         for g in pinch_raw:
             if g.get("part_tag") in ("rim", "lid", "cap"):
@@ -1695,7 +1865,7 @@ def _run_batch_dexhand(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="OpenFlywheel Sharpa Wave affordance annotator (Stage 1)")
+    parser = argparse.ArgumentParser(description="BanzhiFlywheel Sharpa Wave affordance annotator (Stage 1)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_ann = sub.add_parser("annotate", help="Annotate a mesh or asset directory for Sharpa Wave")

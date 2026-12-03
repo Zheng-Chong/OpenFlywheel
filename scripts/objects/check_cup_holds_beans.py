@@ -31,6 +31,7 @@ parser.add_argument("--assets", default="Assets")
 parser.add_argument("--out", default="output/cup_beans")
 parser.add_argument("--beans", type=int, default=300, help="beans dropped into each cup")
 parser.add_argument("--seconds", type=float, default=3.0)
+parser.add_argument("--pitch", type=float, default=0.4, help="m between objects on the floor grid (default 0.4)")
 AppLauncher.add_app_launcher_args(parser)
 parser.set_defaults(device="cpu")
 args = parser.parse_args()
@@ -68,14 +69,14 @@ from scripts.g1d.build_asset import RED_BEAN_MDL, RED_BEAN_PHYSICS  # noqa: E402
 
 DT = 0.004
 GPU_OVERRIDE = get_physx_interface().get_overwrite_gpu_setting()
-PITCH = 0.4  # m between cups on the floor grid
+PITCH = float(args.pitch)  # m between cups on the floor grid
 COLS = 12
 BEAN = 2 * RED_BEAN_PHYSICS["particle_system"]["solid_rest_offset"]  # particle diameter (hex packed)
 CELL = 0.0025  # m, height map resolution
 CAVITY_MIN = 0.01  # m a cell lies below its spill level to count as cavity
 DROP = 0.01  # column bottom above the spill level
 STAND = 0.5  # s the cups stand alone first, the beans in a heap ASIDE (m) of each
-ASIDE = np.array([0.15, 0.15])
+ASIDE = np.array([0.375 * PITCH, 0.375 * PITCH])
 LIP = 0.01  # m an inward lip may overhang the cavity seen from above
 SLACK = 0.003  # m: beans this far over the spill level still count as held (a heap settles a little above it)
 HELD_OK, TILT_OK = 0.95, 5.0  # pass: share of beans held; stands: deg from upright standing alone

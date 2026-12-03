@@ -46,7 +46,13 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     result = {}
-    for model in ("g1d_wuji_hand2_1", "g1d_wuji_hand2_2", "g1d_sharpa_wave"):
+    for model in (
+        "g1d_wuji_hand2_1",
+        "g1d_wuji_hand2_2",
+        "g1d_wuji_hand2_1_with_glove",
+        "g1d_wuji_hand2_2_with_glove",
+        "g1d_sharpa_wave",
+    ):
         result[model] = {}
         for side in ("left", "right"):
             if "sharpa" in model:
@@ -57,8 +63,20 @@ def main():
                     / (side + "_sharpa_wave_with_flange.usda")
                 )
             else:
-                rev = model.removeprefix("g1d_wuji_")
-                path = args.vendor / "wuji-description/hand2" / rev / "body/usd" / side / ("wuji" + rev + ".usd")
+                rest = model.removeprefix("g1d_wuji_")
+                if rest.endswith("_with_glove"):
+                    rev = rest.removesuffix("_with_glove")
+                    path = (
+                        args.vendor
+                        / "wuji-description/hand2"
+                        / rev
+                        / "body/usd"
+                        / (side + "_with_glove")
+                        / ("wuji" + rev + "_glove.usd")
+                    )
+                else:
+                    rev = rest
+                    path = args.vendor / "wuji-description/hand2" / rev / "body/usd" / side / ("wuji" + rev + ".usd")
             result[model][side] = inspect(path)
     args.output.write_text(json.dumps(result, indent=2) + "\n")
     print({m: {s: len(d["joints"]) for s, d in sides.items()} for m, sides in result.items()})

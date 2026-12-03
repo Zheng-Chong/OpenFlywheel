@@ -764,3 +764,33 @@ def test_cluttered_depth_band_grazing_contact_and_bbox_fallback():
     )
     assert float(res_thin.heatmap.max()) == pytest.approx(1.0, abs=1e-5)
     assert res_thin.affordance_bbox_xyxy is not None
+
+
+def test_total_foreground_occlusion_gates_object_bbox():
+    """When a foreground occluder (e.g. robot wrist) completely hides the object, object_bbox_xyxy_norm is None."""
+    aff = _sample_multi_hand_affordance()
+    w, h = 160, 120
+    K = pinhole_intrinsics(w, h, fov_deg=50.0)
+    c2w = look_at_cam_to_world(eye=[0.0, 0.0, 0.50], target=[0.0, 0.0, 0.0], up=[0.0, 1.0, 0.0])
+
+    # 1. Depth wall at 0.12 m in front of object at ~0.50 m -> hides keypoints AND gates object_bbox
+    depth_occ = np.full((h, w), 0.12, dtype=np.float32)
+    res_occ = project_affordance_2d(aff, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], K, c2w, w, h, depth=depth_occ)
+    assert res_occ.keypoints == []
+    assert res_occ.affordance_bbox_xyxy_norm is None
+    assert res_occ.object_bbox_xyxy is None
+    assert res_occ.object_bbox_xyxy_norm is None
+
+    # 2. Empty fg_mask -> gates object_bbox
+    res_empty_mask = project_affordance_2d(
+        aff, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], K, c2w, w, h, fg_mask=np.zeros((h, w), dtype=bool)
+    )
+    assert res_empty_mask.object_bbox_xyxy is None
+    assert res_empty_mask.object_bbox_xyxy_norm is None
+
+    # 3. Unoccluded depth at object plane (~0.48 m) -> keeps object_bbox and keypoints
+    depth_vis = np.full((h, w), 0.48, dtype=np.float32)
+    res_vis = project_affordance_2d(aff, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], K, c2w, w, h, depth=depth_vis)
+    assert len(res_vis.keypoints) > 0
+    assert res_vis.object_bbox_xyxy_norm is not None
+    assert res_vis.affordance_bbox_xyxy_norm is not None

@@ -29,13 +29,28 @@ ROUNDS = {"g1d_pick_anything-r1": R2, "g1d_pick_anything-r2": R2} | {
     f"g1d_pick_anything-r{n}": None for n in (3, 4, 5, 6, 7)
 }
 META = "meta/episodes_generalization.jsonl"
-NONCOMMERCIAL = {"CC-BY-NC-SA-4.0"}
+NONCOMMERCIAL = {"CC-BY-NC-SA-4.0", "non-commercial"}
 SOURCES = (  # category prefix -> library, license (real2sim/ASSETS.md); first match wins
     ("geniesim_", "AgiBot GenieSim", "CC-BY-NC-SA-4.0"),
+    ("partnet_", "PartNet-Mobility", "non-commercial"),
     ("sand3d_", "Sand3D", "CC-BY-4.0"),
     ("fmb_", "FMB", "CC-BY-4.0"),
     ("simready_", "NVIDIA SimReady", "CC-BY-4.0"),
-    ("wood_block_", "OpenFlywheel Blocks", "in-house"),
+    ("robocasa_", "RoboCasa", "CC-BY-4.0"),
+    ("gso_", "Google Scanned Objects", "CC-BY-4.0"),
+    ("obja_", "MolmoSpaces Objaverse", "CC-BY-4.0"),
+    ("palatial_", "Palatial NV", "CC-BY-4.0"),
+    ("thor_", "MolmoSpaces THOR", "CC-BY-4.0"),
+    ("ph_", "Poly Haven", "CC0-1.0"),
+    ("usdcraft_", "USDCraft-10K", "Apache-2.0"),
+    ("video2data_", "Video2Data", "CC-BY-4.0"),
+    ("rfw_", "RoboFlywheel", "Apache-2.0"),
+    ("artvip_", "ArtVIP", "Apache-2.0"),
+    ("projectsim_", "ProjectSim", "CC-BY-4.0"),
+    ("clutter_", "ManiTwin-100K (RoboDojo clutter)", "Apache-2.0"),
+    ("dex_", "BanzhiFlywheel", "in-house"),
+    ("hima_", "BanzhiFlywheel HIMA Store", "CC0-1.0"),
+    ("wood_block_", "BanzhiFlywheel Blocks", "in-house"),
 )
 REAL2SIM = {  # pool categories under Object/Real2Sim (some linked from Object/RoboDojo); the rest are RoboDojo's own
     "airpods", "aurora_flange", "ceramic_cup", "drink_bottle", "empty_bottle", "game_controller", "glass_bottle",
@@ -50,12 +65,12 @@ def source(cat):
         if cat.startswith(prefix):
             return lib, lic
     if cat in REAL2SIM:
-        return "OpenFlywheel Real2Sim", "in-house"
+        return "BanzhiFlywheel Real2Sim", "in-house"
     return "RoboDojo (HF RoboDojo-Benchmark/RoboDojo)", "Apache-2.0"
 
 
 def candidates(seed):
-    """Candidate folder of shard seed folder*100+k (filler-job: candidates folder*100+50+k)."""
+    """Candidate folder of shard seed folder*100+k (bzf-filler-job: candidates folder*100+50+k)."""
     return seed // 100 * 100 + 50 + seed % 100
 
 

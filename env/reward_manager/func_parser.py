@@ -21,11 +21,13 @@ class Func_Parser:
         self.pre_state = [{} for _ in range(self.num_envs)]
         self.robot_origin_endpose = [{} for _ in range(self.num_envs)]
         self.joint_ratio_transition_state = [{} for _ in range(self.num_envs)]
+        self._block_max_lift = {}
 
     def reset(self):
         self.pre_state = [{} for _ in range(self.num_envs)]
         self.robot_origin_endpose = [{} for _ in range(self.num_envs)]
         self.joint_ratio_transition_state = [{} for _ in range(self.num_envs)]
+        self._block_max_lift = {}
 
     def initialize(self, env):
         self.env = env
@@ -2025,6 +2027,51 @@ class Func_Parser:
         """Object `label`'s centre within `tol` of `xy` horizontally (e.g. where it started: not pushed away)."""
         pos, _ = self._block_pose(args["env_idx"], args["label"])
         return float(np.linalg.norm(pos[:2] - np.asarray(args["xy"], dtype=float)) < args["tol"])
+
+    def is_block_never_lifted(self, args):
+        """Sticky zero-lift anti-cheating check: block bottom never exceeded `max_lift` above `table_z` in this episode."""
+        key = (args["env_idx"], args["label"])
+        pos, _ = self._block_pose(args["env_idx"], args["label"])
+        cur = block_checks.lift_height(pos, args["size"], args["table_z"])
+        peak = max(self._block_max_lift.get(key, 0.0), cur)
+        self._block_max_lift[key] = peak
+        return float(peak < float(args["max_lift"]))
+
+    def is_blocks_in_row_grouped(self, args):
+        """Blocks `labels` in a left-to-right row, allowing same-group identical blocks to swap slots."""
+        poses = [self._block_pose(args["env_idx"], label) for label in args["labels"]]
+        ok = block_checks.in_row_grouped(
+            [p for p, _ in poses],
+            [r for _, r in poses],
+            args.get("groups"),
+            args["gap_range"],
+            args["y_tol"],
+        )
+        return float(ok)
+
+    def is_block_arch_assembled(self, args):
+        """Two pillars resting on the table spanned by an upright lintel across both tops."""
+        lp, lr = self._block_pose(args["env_idx"], args["left"])
+        rp, rr = self._block_pose(args["env_idx"], args["right"])
+        tp, tr = self._block_pose(args["env_idx"], args["lintel"])
+        ok = block_checks.arch_assembled(
+            lp,
+            lr,
+            args["left_size"],
+            rp,
+            rr,
+            args["right_size"],
+            tp,
+            tr,
+            args["lintel_size"],
+            args["table_z"],
+            span_range=args["span_range"],
+            xy_tol=args["xy_tol"],
+            z_tol=args["z_tol"],
+            tilt=args["tilt"],
+            yaw_tol=args["yaw_tol"],
+        )
+        return float(ok)
 
     def is_placed_in_receptacle(self, args):
         """Object `label` on the support / in the container `receptacle` (its layout entry's "receptacle" geometry,

@@ -1,0 +1,439 @@
+#usda 1.0
+(
+    defaultPrim = "Table"
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Table"
+{
+    def Scope "Looks"
+    {
+        def Material "tabletop"
+        {
+            token outputs:surface.connect = </Table/Looks/tabletop/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.62, 0.63, 0.61)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.55
+                token outputs:surface
+            }
+        }
+        def Material "frame"
+        {
+            token outputs:surface.connect = </Table/Looks/frame/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.72, 0.73, 0.72)
+                float inputs:metallic = 0.2
+                float inputs:roughness = 0.42
+                token outputs:surface
+            }
+        }
+    }
+    def Scope "PhysicsMaterials"
+    {
+        def Material "tabletop" (
+            prepend apiSchemas = ["PhysicsMaterialAPI", "PhysxMaterialAPI"]
+        )
+        {
+            float physics:dynamicFriction = 0.4
+            float physics:restitution = 0
+            float physics:staticFriction = 0.5
+            token physxMaterial:frictionCombineMode = "average"
+            token physxMaterial:restitutionCombineMode = "average"
+        }
+        def Material "default" (
+            prepend apiSchemas = ["PhysicsMaterialAPI", "PhysxMaterialAPI"]
+        )
+        {
+            float physics:dynamicFriction = 0.45
+            float physics:restitution = 0
+            float physics:staticFriction = 0.5
+            token physxMaterial:frictionCombineMode = "average"
+            token physxMaterial:restitutionCombineMode = "average"
+        }
+    }
+    def Xform "Top"
+    {
+        def Mesh "slab" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.6, -0.3, 0.73), (0.6, 0.3, 0.75)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.6, -0.3, 0.73), (0.6, -0.3, 0.73), (0.6, 0.3, 0.73), (-0.6, 0.3, 0.73), (-0.6, -0.3, 0.75), (0.6, -0.3, 0.75), (0.6, 0.3, 0.75), (-0.6, 0.3, 0.75)]
+            texCoord2f[] primvars:st = [(0, 0), (1.2, 0), (1.2, 0.6), (0, 0.6), (0, 0), (0, 0.6), (1.2, 0.6), (1.2, 0), (0, 0), (1.2, 0), (1.2, 0.02), (0, 0.02), (0, 0), (1.2, 0), (1.2, 0.02), (0, 0.02), (0, 0), (0.6, 0), (0.6, 0.02), (0, 0.02), (0, 0), (0.6, 0), (0.6, 0.02), (0, 0.02)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Table/Looks/tabletop>
+            uniform token subdivisionScheme = "none"
+        }
+    }
+    def Xform "Frame"
+    {
+        def Mesh "beam" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.48, -0.025, 0.69), (0.48, 0.025, 0.73)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.48, -0.025, 0.69), (0.48, -0.025, 0.69), (0.48, 0.025, 0.69), (-0.48, 0.025, 0.69), (-0.48, -0.025, 0.73), (0.48, -0.025, 0.73), (0.48, 0.025, 0.73), (-0.48, 0.025, 0.73)]
+            texCoord2f[] primvars:st = [(0, 0), (0.96, 0), (0.96, 0.05), (0, 0.05), (0, 0), (0, 0.05), (0.96, 0.05), (0.96, 0), (0, 0), (0.96, 0), (0.96, 0.04), (0, 0.04), (0, 0), (0.96, 0), (0.96, 0.04), (0, 0.04), (0, 0), (0.05, 0), (0.05, 0.04), (0, 0.04), (0, 0), (0.05, 0), (0.05, 0.04), (0, 0.04)] (
+                interpolation = "faceVarying"
+            )
+            rel material:binding = </Table/Looks/frame>
+            uniform token subdivisionScheme = "none"
+        }
+    }
+    def Xform "Legs"
+    {
+        def Xform "pos"
+        {
+            def Mesh "foot" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(0.45, -0.25, 0), (0.51, 0.25, 0.035)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                    interpolation = "faceVarying"
+                )
+                point3f[] points = [(0.45, -0.25, 0), (0.51, -0.25, 0), (0.51, 0.25, 0), (0.45, 0.25, 0), (0.45, -0.25, 0.035), (0.51, -0.25, 0.035), (0.51, 0.25, 0.035), (0.45, 0.25, 0.035)]
+                texCoord2f[] primvars:st = [(0, 0), (0.06, 0), (0.06, 0.5), (0, 0.5), (0, 0), (0, 0.5), (0.06, 0.5), (0.06, 0), (0, 0), (0.06, 0), (0.06, 0.035), (0, 0.035), (0, 0), (0.06, 0), (0.06, 0.035), (0, 0.035), (0, 0), (0.5, 0), (0.5, 0.035), (0, 0.035), (0, 0), (0.5, 0), (0.5, 0.035), (0, 0.035)] (
+                    interpolation = "faceVarying"
+                )
+                rel material:binding = </Table/Looks/frame>
+                uniform token subdivisionScheme = "none"
+            }
+            def Mesh "lower" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(0.4475, -0.0275, 0.035), (0.5125, 0.0275, 0.45)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                    interpolation = "faceVarying"
+                )
+                point3f[] points = [(0.4475, -0.0275, 0.035), (0.5125, -0.0275, 0.035), (0.5125, 0.0275, 0.035), (0.4475, 0.0275, 0.035), (0.4475, -0.0275, 0.45), (0.5125, -0.0275, 0.45), (0.5125, 0.0275, 0.45), (0.4475, 0.0275, 0.45)]
+                texCoord2f[] primvars:st = [(0, 0), (0.065, 0), (0.065, 0.055), (0, 0.055), (0, 0), (0, 0.055), (0.065, 0.055), (0.065, 0), (0, 0), (0.065, 0), (0.065, 0.415), (0, 0.415), (0, 0), (0.065, 0), (0.065, 0.415), (0, 0.415), (0, 0), (0.055, 0), (0.055, 0.415), (0, 0.415), (0, 0), (0.055, 0), (0.055, 0.415), (0, 0.415)] (
+                    interpolation = "faceVarying"
+                )
+                rel material:binding = </Table/Looks/frame>
+                uniform token subdivisionScheme = "none"
+            }
+            def Mesh "upper" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(0.4525, -0.0225, 0.45), (0.5075, 0.0225, 0.7)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                    interpolation = "faceVarying"
+                )
+                point3f[] points = [(0.4525, -0.0225, 0.45), (0.5075, -0.0225, 0.45), (0.5075, 0.0225, 0.45), (0.4525, 0.0225, 0.45), (0.4525, -0.0225, 0.7), (0.5075, -0.0225, 0.7), (0.5075, 0.0225, 0.7), (0.4525, 0.0225, 0.7)]
+                texCoord2f[] primvars:st = [(0, 0), (0.055, 0), (0.055, 0.045), (0, 0.045), (0, 0), (0, 0.045), (0.055, 0.045), (0.055, 0), (0, 0), (0.055, 0), (0.055, 0.25), (0, 0.25), (0, 0), (0.055, 0), (0.055, 0.25), (0, 0.25), (0, 0), (0.045, 0), (0.045, 0.25), (0, 0.25), (0, 0), (0.045, 0), (0.045, 0.25), (0, 0.25)] (
+                    interpolation = "faceVarying"
+                )
+                rel material:binding = </Table/Looks/frame>
+                uniform token subdivisionScheme = "none"
+            }
+            def Mesh "rail" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(0.455, -0.25, 0.7), (0.505, 0.25, 0.73)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                    interpolation = "faceVarying"
+                )
+                point3f[] points = [(0.455, -0.25, 0.7), (0.505, -0.25, 0.7), (0.505, 0.25, 0.7), (0.455, 0.25, 0.7), (0.455, -0.25, 0.73), (0.505, -0.25, 0.73), (0.505, 0.25, 0.73), (0.455, 0.25, 0.73)]
+                texCoord2f[] primvars:st = [(0, 0), (0.05, 0), (0.05, 0.5), (0, 0.5), (0, 0), (0, 0.5), (0.05, 0.5), (0.05, 0), (0, 0), (0.05, 0), (0.05, 0.03), (0, 0.03), (0, 0), (0.05, 0), (0.05, 0.03), (0, 0.03), (0, 0), (0.5, 0), (0.5, 0.03), (0, 0.03), (0, 0), (0.5, 0), (0.5, 0.03), (0, 0.03)] (
+                    interpolation = "faceVarying"
+                )
+                rel material:binding = </Table/Looks/frame>
+                uniform token subdivisionScheme = "none"
+            }
+        }
+        def Xform "neg"
+        {
+            def Mesh "foot" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.51, -0.25, 0), (-0.45, 0.25, 0.035)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                    interpolation = "faceVarying"
+                )
+                point3f[] points = [(-0.51, -0.25, 0), (-0.45, -0.25, 0), (-0.45, 0.25, 0), (-0.51, 0.25, 0), (-0.51, -0.25, 0.035), (-0.45, -0.25, 0.035), (-0.45, 0.25, 0.035), (-0.51, 0.25, 0.035)]
+                texCoord2f[] primvars:st = [(0, 0), (0.06, 0), (0.06, 0.5), (0, 0.5), (0, 0), (0, 0.5), (0.06, 0.5), (0.06, 0), (0, 0), (0.06, 0), (0.06, 0.035), (0, 0.035), (0, 0), (0.06, 0), (0.06, 0.035), (0, 0.035), (0, 0), (0.5, 0), (0.5, 0.035), (0, 0.035), (0, 0), (0.5, 0), (0.5, 0.035), (0, 0.035)] (
+                    interpolation = "faceVarying"
+                )
+                rel material:binding = </Table/Looks/frame>
+                uniform token subdivisionScheme = "none"
+            }
+            def Mesh "lower" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.5125, -0.0275, 0.035), (-0.4475, 0.0275, 0.45)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                    interpolation = "faceVarying"
+                )
+                point3f[] points = [(-0.5125, -0.0275, 0.035), (-0.4475, -0.0275, 0.035), (-0.4475, 0.0275, 0.035), (-0.5125, 0.0275, 0.035), (-0.5125, -0.0275, 0.45), (-0.4475, -0.0275, 0.45), (-0.4475, 0.0275, 0.45), (-0.5125, 0.0275, 0.45)]
+                texCoord2f[] primvars:st = [(0, 0), (0.065, 0), (0.065, 0.055), (0, 0.055), (0, 0), (0, 0.055), (0.065, 0.055), (0.065, 0), (0, 0), (0.065, 0), (0.065, 0.415), (0, 0.415), (0, 0), (0.065, 0), (0.065, 0.415), (0, 0.415), (0, 0), (0.055, 0), (0.055, 0.415), (0, 0.415), (0, 0), (0.055, 0), (0.055, 0.415), (0, 0.415)] (
+                    interpolation = "faceVarying"
+                )
+                rel material:binding = </Table/Looks/frame>
+                uniform token subdivisionScheme = "none"
+            }
+            def Mesh "upper" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.5075, -0.0225, 0.45), (-0.4525, 0.0225, 0.7)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                    interpolation = "faceVarying"
+                )
+                point3f[] points = [(-0.5075, -0.0225, 0.45), (-0.4525, -0.0225, 0.45), (-0.4525, 0.0225, 0.45), (-0.5075, 0.0225, 0.45), (-0.5075, -0.0225, 0.7), (-0.4525, -0.0225, 0.7), (-0.4525, 0.0225, 0.7), (-0.5075, 0.0225, 0.7)]
+                texCoord2f[] primvars:st = [(0, 0), (0.055, 0), (0.055, 0.045), (0, 0.045), (0, 0), (0, 0.045), (0.055, 0.045), (0.055, 0), (0, 0), (0.055, 0), (0.055, 0.25), (0, 0.25), (0, 0), (0.055, 0), (0.055, 0.25), (0, 0.25), (0, 0), (0.045, 0), (0.045, 0.25), (0, 0.25), (0, 0), (0.045, 0), (0.045, 0.25), (0, 0.25)] (
+                    interpolation = "faceVarying"
+                )
+                rel material:binding = </Table/Looks/frame>
+                uniform token subdivisionScheme = "none"
+            }
+            def Mesh "rail" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.505, -0.25, 0.7), (-0.455, 0.25, 0.73)]
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                    interpolation = "faceVarying"
+                )
+                point3f[] points = [(-0.505, -0.25, 0.7), (-0.455, -0.25, 0.7), (-0.455, 0.25, 0.7), (-0.505, 0.25, 0.7), (-0.505, -0.25, 0.73), (-0.455, -0.25, 0.73), (-0.455, 0.25, 0.73), (-0.505, 0.25, 0.73)]
+                texCoord2f[] primvars:st = [(0, 0), (0.05, 0), (0.05, 0.5), (0, 0.5), (0, 0), (0, 0.5), (0.05, 0.5), (0.05, 0), (0, 0), (0.05, 0), (0.05, 0.03), (0, 0.03), (0, 0), (0.05, 0), (0.05, 0.03), (0, 0.03), (0, 0), (0.5, 0), (0.5, 0.03), (0, 0.03), (0, 0), (0.5, 0), (0.5, 0.03), (0, 0.03)] (
+                    interpolation = "faceVarying"
+                )
+                rel material:binding = </Table/Looks/frame>
+                uniform token subdivisionScheme = "none"
+            }
+        }
+    }
+    def Xform "Colliders"
+    {
+        def Mesh "top" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.6, -0.3, 0.73), (0.6, 0.3, 0.75)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.6, -0.3, 0.73), (0.6, -0.3, 0.73), (0.6, 0.3, 0.73), (-0.6, 0.3, 0.73), (-0.6, -0.3, 0.75), (0.6, -0.3, 0.75), (0.6, 0.3, 0.75), (-0.6, 0.3, 0.75)]
+            uniform token physics:approximation = "boundingCube"
+            uniform token purpose = "guide"
+            token visibility = "invisible"
+            rel material:binding:physics = </Table/PhysicsMaterials/tabletop> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "Frame_beam" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.48, -0.025, 0.69), (0.48, 0.025, 0.73)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.48, -0.025, 0.69), (0.48, -0.025, 0.69), (0.48, 0.025, 0.69), (-0.48, 0.025, 0.69), (-0.48, -0.025, 0.73), (0.48, -0.025, 0.73), (0.48, 0.025, 0.73), (-0.48, 0.025, 0.73)]
+            uniform token physics:approximation = "boundingCube"
+            uniform token purpose = "guide"
+            token visibility = "invisible"
+            rel material:binding:physics = </Table/PhysicsMaterials/default> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "Legs_pos_foot" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(0.45, -0.25, 0), (0.51, 0.25, 0.035)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(0.45, -0.25, 0), (0.51, -0.25, 0), (0.51, 0.25, 0), (0.45, 0.25, 0), (0.45, -0.25, 0.035), (0.51, -0.25, 0.035), (0.51, 0.25, 0.035), (0.45, 0.25, 0.035)]
+            uniform token physics:approximation = "boundingCube"
+            uniform token purpose = "guide"
+            token visibility = "invisible"
+            rel material:binding:physics = </Table/PhysicsMaterials/default> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "Legs_pos_lower" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(0.4475, -0.0275, 0.035), (0.5125, 0.0275, 0.45)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(0.4475, -0.0275, 0.035), (0.5125, -0.0275, 0.035), (0.5125, 0.0275, 0.035), (0.4475, 0.0275, 0.035), (0.4475, -0.0275, 0.45), (0.5125, -0.0275, 0.45), (0.5125, 0.0275, 0.45), (0.4475, 0.0275, 0.45)]
+            uniform token physics:approximation = "boundingCube"
+            uniform token purpose = "guide"
+            token visibility = "invisible"
+            rel material:binding:physics = </Table/PhysicsMaterials/default> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "Legs_pos_upper" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(0.4525, -0.0225, 0.45), (0.5075, 0.0225, 0.7)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(0.4525, -0.0225, 0.45), (0.5075, -0.0225, 0.45), (0.5075, 0.0225, 0.45), (0.4525, 0.0225, 0.45), (0.4525, -0.0225, 0.7), (0.5075, -0.0225, 0.7), (0.5075, 0.0225, 0.7), (0.4525, 0.0225, 0.7)]
+            uniform token physics:approximation = "boundingCube"
+            uniform token purpose = "guide"
+            token visibility = "invisible"
+            rel material:binding:physics = </Table/PhysicsMaterials/default> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "Legs_pos_rail" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(0.455, -0.25, 0.7), (0.505, 0.25, 0.73)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(0.455, -0.25, 0.7), (0.505, -0.25, 0.7), (0.505, 0.25, 0.7), (0.455, 0.25, 0.7), (0.455, -0.25, 0.73), (0.505, -0.25, 0.73), (0.505, 0.25, 0.73), (0.455, 0.25, 0.73)]
+            uniform token physics:approximation = "boundingCube"
+            uniform token purpose = "guide"
+            token visibility = "invisible"
+            rel material:binding:physics = </Table/PhysicsMaterials/default> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "Legs_neg_foot" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.51, -0.25, 0), (-0.45, 0.25, 0.035)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.51, -0.25, 0), (-0.45, -0.25, 0), (-0.45, 0.25, 0), (-0.51, 0.25, 0), (-0.51, -0.25, 0.035), (-0.45, -0.25, 0.035), (-0.45, 0.25, 0.035), (-0.51, 0.25, 0.035)]
+            uniform token physics:approximation = "boundingCube"
+            uniform token purpose = "guide"
+            token visibility = "invisible"
+            rel material:binding:physics = </Table/PhysicsMaterials/default> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "Legs_neg_lower" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.5125, -0.0275, 0.035), (-0.4475, 0.0275, 0.45)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.5125, -0.0275, 0.035), (-0.4475, -0.0275, 0.035), (-0.4475, 0.0275, 0.035), (-0.5125, 0.0275, 0.035), (-0.5125, -0.0275, 0.45), (-0.4475, -0.0275, 0.45), (-0.4475, 0.0275, 0.45), (-0.5125, 0.0275, 0.45)]
+            uniform token physics:approximation = "boundingCube"
+            uniform token purpose = "guide"
+            token visibility = "invisible"
+            rel material:binding:physics = </Table/PhysicsMaterials/default> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "Legs_neg_upper" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.5075, -0.0225, 0.45), (-0.4525, 0.0225, 0.7)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.5075, -0.0225, 0.45), (-0.4525, -0.0225, 0.45), (-0.4525, 0.0225, 0.45), (-0.5075, 0.0225, 0.45), (-0.5075, -0.0225, 0.7), (-0.4525, -0.0225, 0.7), (-0.4525, 0.0225, 0.7), (-0.5075, 0.0225, 0.7)]
+            uniform token physics:approximation = "boundingCube"
+            uniform token purpose = "guide"
+            token visibility = "invisible"
+            rel material:binding:physics = </Table/PhysicsMaterials/default> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            uniform token subdivisionScheme = "none"
+        }
+        def Mesh "Legs_neg_rail" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.505, -0.25, 0.7), (-0.455, 0.25, 0.73)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 1, 2, 6, 5, 3, 0, 4, 7]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+                interpolation = "faceVarying"
+            )
+            point3f[] points = [(-0.505, -0.25, 0.7), (-0.455, -0.25, 0.7), (-0.455, 0.25, 0.7), (-0.505, 0.25, 0.7), (-0.505, -0.25, 0.73), (-0.455, -0.25, 0.73), (-0.455, 0.25, 0.73), (-0.505, 0.25, 0.73)]
+            uniform token physics:approximation = "boundingCube"
+            uniform token purpose = "guide"
+            token visibility = "invisible"
+            rel material:binding:physics = </Table/PhysicsMaterials/default> (
+                bindMaterialAs = "weakerThanDescendants"
+            )
+            uniform token subdivisionScheme = "none"
+        }
+    }
+}

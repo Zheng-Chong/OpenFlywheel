@@ -42,13 +42,18 @@ HANDOVER = (
     "scripts.datagen.plugins.g1d_handover_anything_v43",
     "scripts.datagen.plugins.g1d_handover_anything_wb",
     "scripts.datagen.plugins.g1d_handover_anything_sharpa",
+    "scripts.datagen.plugins.g1d_handover_anything_sharpa_wave",
+    "scripts.datagen.plugins.g1d_handover_anything_wuji_hand2_1",
 )
 PICK = (
     "scripts.datagen.plugins.g1d_pick_anything",
     "scripts.datagen.plugins.g1d_pick_anything_v4",
     "scripts.datagen.plugins.g1d_pick_anything_v41",
+    "scripts.datagen.plugins.g1d_pick_anything_affordance",
     "scripts.datagen.plugins.g1d_pick_anything_wb",
     "scripts.datagen.plugins.g1d_pick_anything_sharpa",
+    "scripts.datagen.plugins.g1d_pick_anything_sharpa_wave",
+    "scripts.datagen.plugins.g1d_pick_anything_wuji_hand2_1",
 )
 PLACE = (
     "scripts.datagen.plugins.g1d_place_anything",
@@ -57,22 +62,35 @@ PLACE = (
     "scripts.datagen.plugins.g1d_place_anything_v42",
     "scripts.datagen.plugins.g1d_place_anything_v43",
     "scripts.datagen.plugins.g1d_place_anything_v44",
+    "scripts.datagen.plugins.g1d_place_anything_affordance",
     "scripts.datagen.plugins.g1d_place_anything_wb",
     "scripts.datagen.plugins.g1d_place_anything_sharpa",
+    "scripts.datagen.plugins.g1d_place_anything_sharpa_wave",
+    "scripts.datagen.plugins.g1d_place_anything_wuji_hand2_1",
     "scripts.datagen.plugins.g1d_put_anything_in",
     "scripts.datagen.plugins.g1d_put_anything_in_v4",
     "scripts.datagen.plugins.g1d_put_anything_in_v41",
     "scripts.datagen.plugins.g1d_put_anything_in_v42",
     "scripts.datagen.plugins.g1d_put_anything_in_v43",
     "scripts.datagen.plugins.g1d_put_anything_in_v44",
+    "scripts.datagen.plugins.g1d_put_anything_in_affordance",
     "scripts.datagen.plugins.g1d_put_anything_in_wb",
     "scripts.datagen.plugins.g1d_put_anything_in_sharpa",
+    "scripts.datagen.plugins.g1d_put_anything_in_sharpa_wave",
+    "scripts.datagen.plugins.g1d_put_anything_in_wuji_hand2_1",
 )
 SORT = (
     "scripts.datagen.plugins.g1d_sort_anything",
     "scripts.datagen.plugins.g1d_sort_anything_v3",
     "scripts.datagen.plugins.g1d_sort_anything_v41",
     "scripts.datagen.plugins.g1d_sort_anything_v44",
+    "scripts.datagen.plugins.g1d_sort_anything_wb",
+)
+BLOCK_INTERMEDIATE = (
+    "scripts.datagen.plugins.g1d_push_block_to_zone",
+    "scripts.datagen.plugins.g1d_build_block_tower",
+    "scripts.datagen.plugins.g1d_copy_block_row_by_card",
+    "scripts.datagen.plugins.g1d_assemble_block_arch",
 )
 LABELS = ("source_cup", "target_cup")
 FLOOR_H = 0.015  # m over the lower cup's underside at the start
@@ -291,6 +309,55 @@ class SortAnything:
         return None
 
 
+class BlockIntermediate:
+    """Early-abort checks for the new G1-D block tasks (push / tower / row-by-card / arch):
+    - push_lifted: sticky anti-cheating violation (target_block bottom >= 15 mm above table_z)
+    - block_fallen: any required block fell off the table (z < table_z - ABORT_FALL_Z) for PERSIST frames
+    - distractor_moved: any distractor shifted >= ABORT_STAY horizontally or fell off for PERSIST frames
+    """
+
+    def __init__(self, task, labels, blocks, start_xy, table_z, sizes, persist=PERSIST):
+        self.task = task
+        self.labels = list(labels)
+        self.at = {label: i for i, label in enumerate(self.labels)}
+        self.blocks = list(blocks)
+        self.start_xy = {k: np.asarray(v, dtype=float)[:2] for k, v in start_xy.items()}
+        self.table_z = float(table_z)
+        self.sizes = dict(sizes)
+        self.persist = int(persist)
+        self.fallen_run = 0
+        self.distractor_run = 0
+        if task == "g1d_push_block_to_zone":
+            self.required = {"target_block"}
+        elif task == "g1d_assemble_block_arch":
+            self.required = {"pillar_left", "pillar_right", "lintel"}
+        else:
+            self.required = {b for b in self.blocks if b.startswith("block_")}
+        self.distractors = [b for b in self.blocks if b not in self.required]
+
+    def __call__(self, poses, *, max_lift=0.0):
+        poses = np.asarray(poses, dtype=float)
+        if self.task == "g1d_push_block_to_zone":
+            ti = self.at["target_block"]
+            cur_lift = max(0.0, float(poses[ti, 2]) - float(self.sizes["target_block"][2]) / 2.0 - self.table_z)
+            if max(float(max_lift), cur_lift) >= 0.015:
+                return "push_lifted"
+        fallen = any(float(poses[self.at[b], 2]) < self.table_z - ABORT_FALL_Z for b in self.required if b in self.at)
+        self.fallen_run = self.fallen_run + 1 if fallen else 0
+        if self.fallen_run >= self.persist:
+            return "block_fallen"
+        dist_moved = any(
+            float(np.linalg.norm(poses[self.at[b], :2] - self.start_xy[b])) >= ABORT_STAY
+            or float(poses[self.at[b], 2]) < self.table_z - ABORT_FALL_Z
+            for b in self.distractors
+            if b in self.at and b in self.start_xy
+        )
+        self.distractor_run = self.distractor_run + 1 if dist_moved else 0
+        if self.distractor_run >= self.persist:
+            return "distractor_moved"
+        return None
+
+
 def for_episode(plugin, episode):
     """The checks of a collect.py episode as a callable of the episode after each frame, or None for a plugin without
     any."""
@@ -336,6 +403,20 @@ def for_episode(plugin, episode):
             return check(ep.history["object_poses"][-1])
 
         return after_sort
+    if name in BLOCK_INTERMEDIATE:
+        check = BlockIntermediate(
+            episode.task,
+            episode.labels,
+            episode.meta["blocks"],
+            episode.meta["start"],
+            episode.meta["table_z"],
+            episode.meta["sizes"],
+        )
+
+        def after_block(ep):
+            return check(ep.history["object_poses"][-1], max_lift=getattr(ep, "max_lift", 0.0))
+
+        return after_block
     return None
 
 

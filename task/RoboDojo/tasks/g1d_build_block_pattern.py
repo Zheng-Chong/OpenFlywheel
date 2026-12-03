@@ -53,6 +53,10 @@ class BuildBlockPatternG1dCommon:
             )
 
     def gen_instruction(self, env_idx):
+        saved = getattr(self.scene_manager.layout_manager, "saved_layouts", None) or []
+        layout = saved[env_idx] if env_idx < len(saved) and isinstance(saved[env_idx], dict) else {}
+        if layout.get("Instruction"):
+            return [layout["Instruction"]]
         return [
             "用积木搭出这个形状",
             "照着卡片上的图案，用积木搭出来",

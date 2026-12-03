@@ -870,6 +870,10 @@ ROBOT_CLASS_REGISTRY = {
         "module": "g1d_aurora_lite_ws",
         "classes": ("G1DAuroraLeft", "G1DAuroraRight"),
     },
+    "g1_d_jiuhuashan": {  # our calibrated G1-D (Assets/Robots/g1d_calib), tabletop
+        "module": "g1_d_jiuhuashan",
+        "classes": ("G1DJiuHuaShanLeft", "G1DJiuHuaShanRight"),
+    },
 }
 
 
@@ -879,10 +883,18 @@ ROBOT_CONFIG_REGISTRY = {
     "g1d": "g1d",
     "g1d_mobile": "g1d_mobile",
     "g1d_aurora_lite_ws": "g1d_aurora_lite_ws",
+    "g1_d_jiuhuashan": "g1_d_jiuhuashan",
 }
 
 # Complete G1-D dexterous hand variants; existing embodiment entries are retained.
-for _dex_model in ("g1d_wuji_hand2_1", "g1d_wuji_hand2_2", "g1d_sharpa_wave", "g1d_inspire_rh56dftp"):
+for _dex_model in (
+    "g1d_wuji_hand2_1",
+    "g1d_wuji_hand2_1_with_glove",
+    "g1d_wuji_hand2_2",
+    "g1d_wuji_hand2_2_with_glove",
+    "g1d_sharpa_wave",
+    "g1d_inspire_rh56dftp",
+):
     ROBOT_CLASS_REGISTRY[_dex_model] = {"module": "g1d_dexhands", "classes": ("DexHandLeft", "DexHandRight")}
     ROBOT_CONFIG_REGISTRY[_dex_model] = _dex_model
 

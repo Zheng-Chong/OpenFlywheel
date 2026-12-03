@@ -33868,6 +33868,51 @@
         "en": ["children toy", "medium children toy", "23 by 18 by 14 cm PUNCH & DROP children toy"],
         "zh": ["儿童玩具", "中号儿童玩具", "23×18×14厘米打孔器儿童玩具"]
     },
+    "Rigid/hima_store_espresso_machine/00000": {
+        "category": {"en": "coffee machine", "zh": "咖啡机"},
+        "en": ["espresso machine", "commercial espresso machine", "three group Sanremo Opera espresso machine"],
+        "zh": ["意式咖啡机", "商用三头咖啡机", "圣雷莫三头商用半自动意式咖啡机"]
+    },
+    "Rigid/hima_store_luxeed_s7/00000": {
+        "category": {"en": "car", "zh": "汽车"},
+        "en": ["sedan", "electric sedan", "Luxeed S7 showroom electric sedan"],
+        "zh": ["轿车", "纯电轿车", "智界S7展厅纯电动中大型轿车"]
+    },
+    "Rigid/hima_store_pendant/00000": {
+        "category": {"en": "lamp", "zh": "灯具"},
+        "en": ["pendant lamp", "modern pendant lamp", "modern hanging ceiling pendant lamp"],
+        "zh": ["吊灯", "现代简约吊灯", "现代金属罩室内悬挂吸顶吊灯"]
+    },
+    "Rigid/hima_store_stelato_s9t/00000": {
+        "category": {"en": "car", "zh": "汽车"},
+        "en": ["wagon", "electric wagon", "Stelato S9T showroom electric wagon"],
+        "zh": ["旅行车", "纯电旅行车", "享界S9T展厅纯电动豪华旅行车"]
+    },
+    "Rigid/hima_store_succulent/00000": {
+        "category": {"en": "plant", "zh": "绿植"},
+        "en": ["succulent plant", "potted succulent plant", "small tabletop potted succulent plant"],
+        "zh": ["多肉盆栽", "桌面小多肉盆栽", "小号陶瓷花盆桌面多肉植物"]
+    },
+    "Rigid/hima_store_teacup/00000": {
+        "category": {"en": "cup", "zh": "杯子"},
+        "en": ["teacup", "ceramic teacup", "small glazed ceramic tabletop teacup"],
+        "zh": ["茶杯", "陶瓷茶杯", "小号白色釉面陶瓷中式茶杯"]
+    },
+    "Rigid/hima_store_teapot/00000": {
+        "category": {"en": "teapot", "zh": "茶壶"},
+        "en": ["ceramic teapot", "glazed ceramic teapot", "white glazed ceramic tabletop teapot"],
+        "zh": ["陶瓷茶壶", "釉面陶瓷茶壶", "白色釉面桌面圆腹陶瓷茶壶"]
+    },
+    "Rigid/hima_store_vase_round/00000": {
+        "category": {"en": "vase", "zh": "花瓶"},
+        "en": ["round vase", "round ceramic vase", "wide round matte ceramic vase"],
+        "zh": ["圆花瓶", "圆腹陶瓷花瓶", "宽腹圆润哑光饰面陶瓷花瓶"]
+    },
+    "Rigid/hima_store_vase_tall/00000": {
+        "category": {"en": "vase", "zh": "花瓶"},
+        "en": ["tall vase", "tall ceramic vase", "slender tall matte ceramic vase"],
+        "zh": ["高花瓶", "细高陶瓷花瓶", "细长筒形哑光饰面陶瓷花瓶"]
+    },
     "Rigid/palatial_basket/00000": {
         "category": {"en": "basket", "zh": "篮子"},
         "en": ["bamboo basket", "large bamboo basket", "28 by 28 by 38 cm large bamboo basket"],
@@ -54907,5 +54952,115 @@
         "category": {"en": "timepiece", "zh": "计时"},
         "en": ["wristwatch", "metallic wristwatch", "5.4 by 25 by 2.2 cm metallic wristwatch"],
         "zh": ["手表", "金属手表", "5.4×25×2.2厘米金属手表"]
+    },
+    "Rigid/dex_food_cube/00000": {
+        "category": {"en": "food", "zh": "食物"},
+        "en": ["food cube", "white food cube", "3 by 3 by 3 cm small white food cube"],
+        "zh": ["食物方块", "白色食物方块", "3×3×3厘米白色小方块食物"]
+    },
+    "Rigid/dex_lidded_cup/00000": {
+        "category": {"en": "cup", "zh": "杯子"},
+        "en": ["cylindrical cup", "white cylindrical cup", "8.6 by 8.6 by 8.6 cm white cup with matching lid"],
+        "zh": ["直筒杯", "白色直筒杯", "8.6×8.6×8.6厘米配盖白色直筒杯"]
+    },
+    "Rigid/rfw_soup_bowl/00000": {
+        "category": {"en": "bowl", "zh": "碗"},
+        "en": ["soup bowl", "red soup bowl", "12 by 12 by 5.8 cm red bowl with a green inside"],
+        "zh": ["汤碗", "红色汤碗", "12×12×5.8厘米外红内绿塑料汤碗"]
+    },
+    "Rigid/huawei_display_table/00000": {
+        "category": {"en": "display table", "zh": "展桌"},
+        "en": ["Huawei display table", "oak Huawei display table", "long oak Huawei store display table with flat blade aluminum legs"],
+        "zh": ["华为展桌", "橡木华为体验展桌", "宽扁铝腿带骨架长款橡木华为门店体验展桌"]
+    },
+    "Rigid/huawei_display_table/00001": {
+        "category": {"en": "display table", "zh": "展桌"},
+        "en": ["compact Huawei display table", "medium oak Huawei display table", "three meter oak Huawei store display table with flat blade aluminum legs"],
+        "zh": ["中号华为展桌", "三米橡木华为体验展桌", "宽扁铝腿带骨架三米款橡木华为门店体验展桌"]
+    },
+    "Rigid/huawei_leather_bench/00000": {
+        "category": {"en": "bench", "zh": "长凳"},
+        "en": ["leather bench", "brown leather showroom bench", "caramel brown upholstered Huawei store leather bench with recessed plinth"],
+        "zh": ["皮质长凳", "棕色华为皮质长凳", "焦糖棕一体软包带内收踢脚华为门店皮质长凳"]
+    },
+    "Rigid/huawei_tv_cabinet/00000": {
+        "category": {"en": "cabinet", "zh": "矮柜"},
+        "en": ["Huawei TV cabinet", "modular oak top TV cabinet", "single bay oak top Huawei store Smart Screen low TV cabinet"],
+        "zh": ["华为电视矮柜", "橡木台面模块化电视矮柜", "单联橡木台面带顶暗槽华为智慧屏电视矮柜"]
+    },
+    "Rigid/huawei_wall_counter/00000": {
+        "category": {"en": "cabinet", "zh": "展柜"},
+        "en": ["Huawei wall counter", "modular oak top wall counter", "single bay oak top Huawei store wall display counter with open cubby and drawers"],
+        "zh": ["华为靠墙展柜", "橡木台面模块化靠墙展柜", "单联橡木台面带敞开格与双层抽屉华为门店靠墙展柜"]
+    },
+    "Geometry/block_zone/00000": {
+        "category": {"en": "zone", "zh": "区域"},
+        "en": ["target zone", "teal square target zone", "flat teal-bordered square push target zone"],
+        "zh": ["目标区域", "青绿色方形目标区域", "带青绿色边框与中心圆环的方形推块目标区域"]
+    },
+    "Rigid/block_row_card/00000": {
+        "category": {"en": "card", "zh": "卡片"},
+        "en": ["row card", "red-green-blue cube row card", "printed card showing red green and blue cubes in sequence"],
+        "zh": ["排列卡", "红绿蓝正方体积木排列卡", "印着红绿蓝三块正方体积木序列的卡片"]
+    },
+    "Rigid/block_row_card/00001": {
+        "category": {"en": "card", "zh": "卡片"},
+        "en": ["row card", "yellow-blue-pink block row card", "printed card showing yellow cylinder blue cube and pink tile"],
+        "zh": ["排列卡", "黄蓝粉混合积木排列卡", "印着黄矮圆柱蓝正方体粉薄方片积木序列的卡片"]
+    },
+    "Rigid/block_row_card/00002": {
+        "category": {"en": "card", "zh": "卡片"},
+        "en": ["row card", "blue-red-yellow block row card", "printed card showing blue cube red half-cylinder and yellow cylinder"],
+        "zh": ["排列卡", "蓝红黄圆柱积木排列卡", "印着蓝正方体红半圆柱黄矮圆柱积木序列的卡片"]
+    },
+    "Rigid/block_row_card/00003": {
+        "category": {"en": "card", "zh": "卡片"},
+        "en": ["row card", "green-yellow-pink block row card", "printed card showing green tile yellow cube and pink cylinder"],
+        "zh": ["排列卡", "绿黄粉薄片积木排列卡", "印着绿薄方片黄正方体粉矮圆柱积木序列的卡片"]
+    },
+    "Rigid/block_row_card/00004": {
+        "category": {"en": "card", "zh": "卡片"},
+        "en": ["row card", "pink-red-blue block row card", "printed card showing pink cube red cube and blue half-cylinder"],
+        "zh": ["排列卡", "粉红蓝半圆柱积木排列卡", "印着粉正方体红正方体蓝半圆柱积木序列的卡片"]
+    },
+    "Rigid/block_row_card/00005": {
+        "category": {"en": "card", "zh": "卡片"},
+        "en": ["row card", "yellow-red-green block row card", "printed card showing yellow cylinder red tile and green cube"],
+        "zh": ["排列卡", "黄红绿混合积木排列卡", "印着黄矮圆柱红薄方片绿正方体积木序列的卡片"]
+    },
+    "Rigid/block_row_card/00006": {
+        "category": {"en": "card", "zh": "卡片"},
+        "en": ["row card", "four-block blue-red-yellow-green row card", "printed card showing blue cube red cylinder yellow cube green tile"],
+        "zh": ["排列卡", "蓝红黄绿四块积木排列卡", "印着蓝正方体红矮圆柱黄正方体绿薄方片四块积木序列的卡片"]
+    },
+    "Rigid/block_row_card/00007": {
+        "category": {"en": "card", "zh": "卡片"},
+        "en": ["row card", "four-block pink-yellow-blue-red row card", "printed card showing pink cylinder yellow cube blue half-cylinder red cube"],
+        "zh": ["排列卡", "粉黄蓝红四块积木排列卡", "印着粉矮圆柱黄正方体蓝半圆柱红正方体四块积木序列的卡片"]
+    },
+    "Rigid/block_row_card/00008": {
+        "category": {"en": "card", "zh": "卡片"},
+        "en": ["row card", "natural-orangered-orange block row card", "printed card showing natural cube orange-red cylinder and orange cube"],
+        "zh": ["排列卡", "原木橘红橙色积木排列卡", "印着原木正方体橘红矮圆柱橙色正方体积木序列的卡片"]
+    },
+    "Rigid/block_row_card/00009": {
+        "category": {"en": "card", "zh": "卡片"},
+        "en": ["row card", "orange-orangered-natural block row card", "printed card showing orange tile orange-red cube and natural half-cylinder"],
+        "zh": ["排列卡", "橙色橘红原木积木排列卡", "印着橙色薄方片橘红正方体原木半圆柱积木序列的卡片"]
+    },
+    "Rigid/block_row_card/00010": {
+        "category": {"en": "card", "zh": "卡片"},
+        "en": ["row card", "four-block orangered-natural-orange row card", "printed card showing orange-red cube natural cylinder orange cube orange-red tile"],
+        "zh": ["排列卡", "橘红原木橙色四块积木排列卡", "印着橘红正方体原木矮圆柱橙色正方体橘红薄方片四块积木序列的卡片"]
+    },
+    "Rigid/block_row_card/00011": {
+        "category": {"en": "card", "zh": "卡片"},
+        "en": ["row card", "four-block orange-natural-orangered row card", "printed card showing orange cylinder natural tile orange-red half-cylinder natural cube"],
+        "zh": ["排列卡", "橙色原木橘红四块积木排列卡", "印着橙色矮圆柱原木薄方片橘红半圆柱原木正方体四块积木序列的卡片"]
+    },
+    "Rigid/dex_cup_lid/00000": {
+        "category": {"en": "lid", "zh": "盖子"},
+        "en": ["cup lid", "blue cup lid", "blue cup lid with a knob"],
+        "zh": ["杯盖", "蓝色杯盖", "带提钮的蓝色杯盖"]
     }
 }

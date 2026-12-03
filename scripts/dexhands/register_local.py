@@ -19,7 +19,13 @@ def main():
 
     store = server.Store(a.db)
     pending = []
-    for model in ["g1d_wuji_hand2_1", "g1d_wuji_hand2_2", "g1d_sharpa_wave"]:
+    for model in [
+        "g1d_wuji_hand2_1",
+        "g1d_wuji_hand2_1_with_glove",
+        "g1d_wuji_hand2_2",
+        "g1d_wuji_hand2_2_with_glove",
+        "g1d_sharpa_wave",
+    ]:
         record = json.loads((a.repo / "real2sim/embodiments" / model / "registration.json").read_text())
         reg = {k: v for k, v in record.items() if k not in ["embodiment", "owner", "updated_by", "updated_at"]}
         existing = store.get("embodiment", model) or {}

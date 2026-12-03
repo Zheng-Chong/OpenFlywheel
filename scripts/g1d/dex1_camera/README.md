@@ -25,7 +25,7 @@
 
 `scripts/g1d/build_asset.py` 默认生成带相机的夹爪：以 `real2sim/robot/g1d_v4/meshes/dex1_1/base_link.STL`（即 `SOURCES.json` 记录的官方 CAD，SHA256 一致）为输入，在临时目录里依次运行本目录的 `build.build`（按 `profile.json` 重组相机模组）、`smooth_tail.smooth_tail`（按 `tail_profile.json` 把手腕侧尾部的双环换成光滑圆柱）和 `add_mount_lip.add_mount_lip`（按 `mount_lip_profile.json` 加安装脚后沿折边）。每一步都保留作者的输入检查、逐字节保护和开/中/闭三开度外壳与手指碰撞检查。最后只把两个 `*_dex1_model_base_link` 的视觉/碰撞节点和 `meshes/camera_geometry/` 搬进 `Assets/Robots/g1d/`。改几何只需改对应的 profile 后重跑 `build_asset.py`。
 
-腕部相机传感器（`scripts/g1d/*_robot_config.yml` 的 `cam_wrist`）用宇树相机合同位姿 `(0.0627, 0, 0.0555)`、俯 30°，不随本模型变化；模型镜头前端中心在 `(72.4, 0, 49.5)` mm，正好在该光轴上、传感器前 11 mm。外壳在传感器 3 cm 近裁剪面之内，不进腕部画面；头部画面里能看到夹爪上方的相机模组，和真机一致。
+腕部相机传感器（`scripts/g1d/*_robot_config.yml` 的 `cam_wrist`）已按 ChArUco 真机标定（`sq382j` 左右腕均值）对齐至 `(0.0715, 0, 0.0448)`、俯 30°（历史版本曾用宇树合同位姿 `(0.0627, 0, 0.0555)`）；模型镜头前端中心在 `(72.4, 0, 49.5)` mm，实心镜头罩 `housing_visual` 在 `robot_config/g1d.py` 中隐藏渲染（保留碰撞），头部画面里仍能看到夹爪上方的相机模组，和真机一致。
 
 几何检查（需要 numpy/scipy/trimesh/manifold3d/matplotlib，仓库根目录执行）：
 

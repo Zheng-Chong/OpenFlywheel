@@ -364,6 +364,26 @@ class XAnythingEarlyAbortTests(unittest.TestCase):
         self.assertEqual(row["abort_reason"], "item_fallen")
         self.assertEqual(row["abort_frame"], 4 + early_abort.PERSIST)
 
+    def test_for_episode_wires_pick_anything_sharpa_wave(self):
+        from types import ModuleType, SimpleNamespace
+
+        mod_name = "scripts.datagen.plugins.g1d_pick_anything_sharpa_wave"
+        self.assertIn(mod_name, early_abort.PICK)
+        mod = ModuleType(mod_name)
+        moved = self.start.copy()
+        moved[0, 0] += early_abort.ABORT_STAY + 0.01  # distractor pushed past threshold
+        ep = SimpleNamespace(
+            labels=self.labels,
+            meta=dict(start=self.start.tolist()),
+            history=dict(object_poses=[moved]),
+            env=SimpleNamespace(),
+        )
+        fn = early_abort.for_episode(mod, ep)
+        self.assertIsNotNone(fn)
+        for _ in range(early_abort.PERSIST - 1):
+            self.assertIsNone(fn(ep))
+        self.assertEqual(fn(ep), "distractor_moved")
+
 
 if __name__ == "__main__":
     unittest.main()

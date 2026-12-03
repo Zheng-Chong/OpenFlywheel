@@ -17,6 +17,9 @@ the acceptance has held for HOLD frames, and accepts when it holds over the last
 not vN's; without it the plugin's newest version is recorded, with the source files that differ from it.
 An episode that can no longer be accepted ends there (scripts/datagen/early_abort.py; rejected, its sidecar's
 "aborted" gives the reason and frame); --no-early-abort runs it to the end.
+--annotate [labels] (default target, comma-separated) turns on depth and the camera matrices of the recorded cameras
+and writes per frame and camera each labelled object's boxes and the episode's grasp point under annotations/ of the
+HDF5, with a summary under the sidecar's "annotation" (scripts/datagen/annotate.py).
 """
 
 import argparse
@@ -39,14 +42,15 @@ from env.observation_manager.vision_utils import (  # noqa: E402
     DEFAULT_AFFORDANCE_TOP_K,
     as_numpy as _as_numpy,
     is_usable_intrinsics as _is_usable_intrinsics,
+    merge_camera_selections,
     parse_camera_selection,
     resolve_affordance_target,
 )
-from scripts.datagen import early_abort, experts, motion  # noqa: E402
+from scripts.datagen import annotate, early_abort, experts, motion  # noqa: E402
 from scripts.datagen.export import valid_jpeg  # noqa: E402
 from scripts.datagen.layout_pool import LayoutPool  # noqa: E402
 
-ENV_KEY = "OPENFLYWHEEL_DATAGEN"  # JSON config for the in-process policy; survives main.py's os.execv restarts
+ENV_KEY = "BZF_DATAGEN"  # JSON config for the in-process policy; survives main.py's os.execv restarts
 LEGACY_ENV_KEY = "ROBODOJO_DATAGEN"
 CAMERAS = ("cam_head", "cam_head_right", "cam_left_wrist", "cam_right_wrist")
 SECTIONS = ("Rigid", "Articulation", "Fluid", "Geometry", "Clutter", "Dynamic", "Garment")
@@ -54,6 +58,20 @@ BODY_RECORD_KEYS = ("waist_joint_state", "lift_joint_state")
 AFFORDANCE_2D_DEFAULT_CAMERAS = ("cam_head",)
 AFFORDANCE_2D_DEFAULT_HEATMAP_HW = DEFAULT_AFFORDANCE_HEATMAP_HW
 AFFORDANCE_2D_DEFAULT_TOP_K = DEFAULT_AFFORDANCE_TOP_K
+SHARPA_ELASTOMER_LINKS = (
+    "left_thumb_elastomer",
+    "left_index_elastomer",
+    "left_middle_elastomer",
+    "left_ring_elastomer",
+    "left_pinky_elastomer",
+    "right_thumb_elastomer",
+    "right_index_elastomer",
+    "right_middle_elastomer",
+    "right_ring_elastomer",
+    "right_pinky_elastomer",
+)
+TACTILE_GROUPS = ("physx_elastomer_force", "official_tacmap_depth")
+_TACMAP_FORBIDDEN_FORCE_KEYS = frozenset({"force", "force_n", "force_world_n", "force_norm_n", "normal_force_world_N"})
 
 
 def plugin_name(task):
@@ -105,7 +123,18 @@ def planned_poses(layout):
     return poses
 
 
-BODY_RECORD_KEYS = ("waist_joint_state", "lift_joint_state")
+def robot_model(env):
+    """Canonical robot model name from target robots (e.g. 'g1d_sharpa_wave', 'g1d'), or None if unset."""
+    rm = getattr(env, "robot_manager", None)
+    if rm is None:
+        return None
+    for robot in getattr(rm, "robot_list", ()):
+        if getattr(robot, "type", None) != "target":
+            continue
+        name = getattr(robot, "asset_name", None) or getattr(robot, "robot_name", None)
+        if name:
+            return str(name)
+    return None
 
 
 def state_keys(env):
@@ -266,17 +295,18 @@ class DepthRecorder:
 
 def _write_depth_streams(h5file, depths: dict, expected_frames: int) -> None:
     for cam, entry in depths.items():
-        arr = np.asarray(entry["depths"], dtype=np.float32)
-        if arr.ndim != 3 or arr.shape[0] != expected_frames:
-            raise ValueError(f"{cam} depths must be ({expected_frames}, H, W), got {arr.shape}")
-        ds = h5file.create_dataset(
-            f"vision/{cam}/depths",
-            data=arr,
-            chunks=(1, arr.shape[1], arr.shape[2]),
-            compression="gzip",
-        )
-        ds.attrs["unit"] = "m"
-        ds.attrs["source"] = "distance_to_image_plane"
+        if "depths" in entry:
+            arr = np.asarray(entry["depths"], dtype=np.float32)
+            if arr.ndim != 3 or arr.shape[0] != expected_frames:
+                raise ValueError(f"{cam} depths must be ({expected_frames}, H, W), got {arr.shape}")
+            ds = h5file.create_dataset(
+                f"vision/{cam}/depths",
+                data=arr,
+                chunks=(1, arr.shape[1], arr.shape[2]),
+                compression="gzip",
+            )
+            ds.attrs["unit"] = "m"
+            ds.attrs["source"] = "distance_to_image_plane"
         if "intrinsic_matrix" in entry:
             k_arr = np.asarray(entry["intrinsic_matrix"], dtype=np.float64)
             if k_arr.shape != (3, 3):
@@ -700,6 +730,300 @@ def _write_affordance_2d_group(h5file, affordance_2d: Mapping, expected_frames: 
         cg.create_dataset("heatmap_uint8", data=hm, compression="gzip")
 
 
+class TactileRecorder:
+    """Record independent tactile streams per frame without conflating or converting depth and force.
+
+    Streams kept strictly separate:
+    - ``physx_elastomer_force``: 10-channel PhysX aggregate normal contact forces in N (``force_world_n`` (T, C, 3)
+      and ``force_norm_n`` (T, C), float32), sourced from ``obs["tactile_contact"]`` or
+      ``obs["physx_elastomer_force"]``.
+    - ``official_tacmap_depth``: 10-channel geometric penetration depth maps (``depth_m`` (T, C, H, W) float32 in m
+      and/or ``depth_uint8`` (T, C, H, W) uint8 vendor encoding), sourced from ``obs["official_tacmap_depth"]``.
+      Never converted to Newtons.
+    """
+
+    def __init__(self):
+        self.physx_links = None
+        self.physx_world_n = []
+        self.physx_norm_n = []
+        self.tacmap_links = None
+        self.tacmap_depth_m = []
+        self.tacmap_depth_uint8 = []
+
+    def _extract_physx(self, obs):
+        if "tactile_contact" in obs and obs["tactile_contact"]:
+            tc = obs["tactile_contact"]
+            links, forces = [], []
+            for side in sorted(tc):
+                entry = tc[side]
+                if not isinstance(entry, dict) or "normal_force_world_N" not in entry:
+                    raise ValueError(f"Malformed obs['tactile_contact'][{side!r}]: missing 'normal_force_world_N'")
+                arr = np.asarray(entry["normal_force_world_N"], dtype=np.float32)
+                if arr.ndim != 2 or arr.shape[1] != 3:
+                    raise ValueError(f"physx normal_force_world_N for {side!r} must be (C, 3), got {arr.shape}")
+                side_links = list(entry.get("link_names") or [f"{side}_{i}" for i in range(arr.shape[0])])
+                if len(side_links) != arr.shape[0]:
+                    raise ValueError(f"link_names length {len(side_links)} != force channels {arr.shape[0]}")
+                links.extend(side_links)
+                forces.append(arr)
+            world_n = np.concatenate(forces, axis=0)
+        elif "physx_elastomer_force" in obs and obs["physx_elastomer_force"] is not None:
+            raw = obs["physx_elastomer_force"]
+            if isinstance(raw, dict):
+                if "depth_m" in raw or "depth_uint8" in raw:
+                    raise ValueError("physx_elastomer_force must not contain tacmap depth fields")
+                world_n = np.asarray(raw["force_world_n"], dtype=np.float32)
+                links = list(raw.get("link_names") or ())
+            else:
+                world_n = np.asarray(raw, dtype=np.float32)
+                links = []
+            if world_n.ndim != 2 or world_n.shape[1] != 3:
+                raise ValueError(f"physx_elastomer_force must be (C, 3) in N, got {world_n.shape}")
+            if not links:
+                links = (
+                    list(SHARPA_ELASTOMER_LINKS)
+                    if world_n.shape[0] == len(SHARPA_ELASTOMER_LINKS)
+                    else [f"elastomer_{i}" for i in range(world_n.shape[0])]
+                )
+            if len(links) != world_n.shape[0]:
+                raise ValueError(f"link_names length {len(links)} != force channels {world_n.shape[0]}")
+        else:
+            return
+        if not np.isfinite(world_n).all():
+            raise ValueError("Non-finite PhysX elastomer force")
+        if self.physx_links is None:
+            self.physx_links = links
+        elif links != self.physx_links:
+            raise ValueError(f"PhysX elastomer link_names changed mid-episode: {links} != {self.physx_links}")
+        self.physx_world_n.append(world_n)
+        self.physx_norm_n.append(np.linalg.norm(world_n, axis=-1).astype(np.float32))
+
+    def _extract_tacmap(self, obs):
+        raw = obs.get("official_tacmap_depth")
+        if raw is None:
+            return
+        depth_m, depth_u8, links = None, None, None
+        if isinstance(raw, dict):
+            forbidden = _TACMAP_FORBIDDEN_FORCE_KEYS & set(raw)
+            if forbidden:
+                raise ValueError(f"official_tacmap_depth must not contain force fields: {sorted(forbidden)}")
+            links = list(raw["link_names"]) if raw.get("link_names") else None
+            if raw.get("depth_m") is not None:
+                val = raw["depth_m"]
+                if isinstance(val, dict):
+                    links = links or list(val)
+                    depth_m = np.stack([np.asarray(val[k], dtype=np.float32) for k in links], axis=0)
+                else:
+                    depth_m = np.asarray(val, dtype=np.float32)
+            if raw.get("depth_uint8") is not None:
+                val = raw["depth_uint8"]
+                if isinstance(val, dict):
+                    links = links or list(val)
+                    per_link = []
+                    for k in links:
+                        arr = np.asarray(val[k])
+                        if arr.dtype != np.uint8:
+                            raise ValueError(f"official_tacmap_depth depth_uint8[{k!r}] must be uint8, got {arr.dtype}")
+                        per_link.append(arr)
+                    depth_u8 = np.stack(per_link, axis=0)
+                else:
+                    arr = np.asarray(val)
+                    if arr.dtype != np.uint8:
+                        raise ValueError(f"official_tacmap_depth depth_uint8 must be uint8, got {arr.dtype}")
+                    depth_u8 = arr
+            if depth_m is None and depth_u8 is None:
+                if raw:
+                    raise ValueError("official_tacmap_depth dict must provide 'depth_m' and/or 'depth_uint8'")
+                return
+        else:
+            arr = np.asarray(raw)
+            if arr.dtype == np.uint8:
+                depth_u8 = arr
+            else:
+                depth_m = np.asarray(arr, dtype=np.float32)
+        if depth_m is None and depth_u8 is None:
+            return
+        ref = depth_m if depth_m is not None else depth_u8
+        if ref.ndim != 3:
+            raise ValueError(f"official_tacmap_depth must have shape (C, H, W), got {ref.shape}")
+        if depth_m is not None:
+            if depth_m.shape != ref.shape:
+                raise ValueError(f"depth_m shape {depth_m.shape} != {ref.shape}")
+            if not np.isfinite(depth_m).all() or np.any(depth_m < 0.0):
+                raise ValueError("official_tacmap_depth depth_m must be finite and >= 0 (metres)")
+        if depth_u8 is not None and depth_u8.shape != ref.shape:
+            raise ValueError(f"depth_uint8 shape {depth_u8.shape} != {ref.shape}")
+        if links is None:
+            links = (
+                list(SHARPA_ELASTOMER_LINKS)
+                if ref.shape[0] == len(SHARPA_ELASTOMER_LINKS)
+                else [f"tacmap_{i}" for i in range(ref.shape[0])]
+            )
+        if len(links) != ref.shape[0]:
+            raise ValueError(f"tacmap link_names length {len(links)} != channels {ref.shape[0]}")
+        if self.tacmap_links is None:
+            self.tacmap_links = links
+        elif links != self.tacmap_links:
+            raise ValueError(f"tacmap link_names changed mid-episode: {links} != {self.tacmap_links}")
+        if depth_m is not None:
+            self.tacmap_depth_m.append(depth_m)
+        if depth_u8 is not None:
+            self.tacmap_depth_uint8.append(depth_u8)
+
+    def record(self, obs):
+        self._extract_physx(obs)
+        self._extract_tacmap(obs)
+
+    def payload(self, expected_frames):
+        """Return (tactile_datasets, tactile_metadata) validated against expected_frames."""
+        datasets, meta = {}, {}
+        if self.physx_world_n:
+            if len(self.physx_world_n) != expected_frames:
+                raise ValueError(
+                    f"physx_elastomer_force has {len(self.physx_world_n)} frames, expected {expected_frames}"
+                )
+            datasets["physx_elastomer_force"] = dict(
+                link_names=list(self.physx_links),
+                force_world_n=np.stack(self.physx_world_n, axis=0).astype(np.float32),
+                force_norm_n=np.stack(self.physx_norm_n, axis=0).astype(np.float32),
+            )
+            meta["physx_elastomer_force"] = dict(
+                channels=len(self.physx_links),
+                link_names=list(self.physx_links),
+                unit="N",
+                source="physx_native_normal_contact",
+                datasets=[
+                    "tactile/physx_elastomer_force/force_world_n",
+                    "tactile/physx_elastomer_force/force_norm_n",
+                ],
+            )
+        if self.tacmap_depth_m or self.tacmap_depth_uint8:
+            entry = dict(link_names=list(self.tacmap_links))
+            ds_names, units = [], {}
+            shape_hw = None
+            if self.tacmap_depth_m:
+                if len(self.tacmap_depth_m) != expected_frames:
+                    raise ValueError(
+                        f"tacmap depth_m has {len(self.tacmap_depth_m)} frames, expected {expected_frames}"
+                    )
+                arr_m = np.stack(self.tacmap_depth_m, axis=0).astype(np.float32)
+                entry["depth_m"] = arr_m
+                ds_names.append("tactile/official_tacmap_depth/depth_m")
+                units["depth_m"] = "m"
+                shape_hw = [int(arr_m.shape[2]), int(arr_m.shape[3])]
+            if self.tacmap_depth_uint8:
+                if len(self.tacmap_depth_uint8) != expected_frames:
+                    raise ValueError(
+                        f"tacmap depth_uint8 has {len(self.tacmap_depth_uint8)} frames, expected {expected_frames}"
+                    )
+                arr_u8 = np.stack(self.tacmap_depth_uint8, axis=0).astype(np.uint8)
+                entry["depth_uint8"] = arr_u8
+                ds_names.append("tactile/official_tacmap_depth/depth_uint8")
+                units["depth_uint8"] = "vendor_uint8"
+                shape_hw = shape_hw or [int(arr_u8.shape[2]), int(arr_u8.shape[3])]
+            datasets["official_tacmap_depth"] = entry
+            meta["official_tacmap_depth"] = dict(
+                channels=len(self.tacmap_links),
+                link_names=list(self.tacmap_links),
+                mode="official_tacmap_depth",
+                shape_hw=shape_hw,
+                units=units,
+                force_conversion_prohibited=True,
+                datasets=ds_names,
+            )
+        return datasets, meta
+
+
+def _write_tactile_group(h5file, tactile, expected_frames):
+    """Write independent tactile HDF5 datasets under tactile/ with explicit physical units and separation."""
+    unknown = set(tactile) - set(TACTILE_GROUPS)
+    if unknown:
+        raise ValueError(f"Unsupported tactile group(s): {sorted(unknown)}")
+    if "physx_elastomer_force" in tactile:
+        entry = tactile["physx_elastomer_force"]
+        if "depth_m" in entry or "depth_uint8" in entry:
+            raise ValueError("physx_elastomer_force must not contain depth arrays")
+        world_n = np.asarray(entry["force_world_n"], dtype=np.float32)
+        norm_n = (
+            np.asarray(entry["force_norm_n"], dtype=np.float32)
+            if "force_norm_n" in entry
+            else np.linalg.norm(world_n, axis=-1).astype(np.float32)
+        )
+        if world_n.ndim != 3 or world_n.shape[0] != expected_frames or world_n.shape[2] != 3:
+            raise ValueError(f"physx force_world_n must be ({expected_frames}, C, 3), got {world_n.shape}")
+        if norm_n.shape != (expected_frames, world_n.shape[1]):
+            raise ValueError(f"physx force_norm_n must be ({expected_frames}, {world_n.shape[1]}), got {norm_n.shape}")
+        if not np.isfinite(world_n).all() or not np.isfinite(norm_n).all():
+            raise ValueError("Non-finite PhysX elastomer force")
+        if np.any(norm_n < 0.0):
+            raise ValueError("PhysX elastomer force_norm_n must be >= 0 (N)")
+        links = list(entry.get("link_names") or ())
+        if not links:
+            links = (
+                list(SHARPA_ELASTOMER_LINKS)
+                if world_n.shape[1] == len(SHARPA_ELASTOMER_LINKS)
+                else [f"elastomer_{i}" for i in range(world_n.shape[1])]
+            )
+        if len(links) != world_n.shape[1]:
+            raise ValueError(f"physx link_names length {len(links)} != channels {world_n.shape[1]}")
+        ds_w = h5file.create_dataset("tactile/physx_elastomer_force/force_world_n", data=world_n, compression="gzip")
+        ds_w.attrs["unit"] = "N"
+        ds_w.attrs["source"] = "physx_native_normal_contact"
+        ds_w.attrs["link_names"] = json.dumps(links)
+        ds_w.attrs["scope"] = "aggregate normal contact, includes self-contact; not taxels or total friction force"
+        ds_n = h5file.create_dataset("tactile/physx_elastomer_force/force_norm_n", data=norm_n, compression="gzip")
+        ds_n.attrs["unit"] = "N"
+        ds_n.attrs["source"] = "physx_native_normal_contact"
+        ds_n.attrs["link_names"] = json.dumps(links)
+    if "official_tacmap_depth" in tactile:
+        entry = tactile["official_tacmap_depth"]
+        forbidden = _TACMAP_FORBIDDEN_FORCE_KEYS & set(entry)
+        if forbidden:
+            raise ValueError(f"official_tacmap_depth must not contain force fields: {sorted(forbidden)}")
+        links = list(entry.get("link_names") or ())
+        wrote_any = False
+        if "depth_m" in entry and entry["depth_m"] is not None:
+            arr_m = np.asarray(entry["depth_m"], dtype=np.float32)
+            if arr_m.ndim != 4 or arr_m.shape[0] != expected_frames:
+                raise ValueError(f"tacmap depth_m must be ({expected_frames}, C, H, W), got {arr_m.shape}")
+            if not np.isfinite(arr_m).all() or np.any(arr_m < 0.0):
+                raise ValueError("tacmap depth_m must be finite and >= 0 (metres)")
+            ch_links = links or (
+                list(SHARPA_ELASTOMER_LINKS)
+                if arr_m.shape[1] == len(SHARPA_ELASTOMER_LINKS)
+                else [f"tacmap_{i}" for i in range(arr_m.shape[1])]
+            )
+            if len(ch_links) != arr_m.shape[1]:
+                raise ValueError(f"tacmap link_names length {len(ch_links)} != channels {arr_m.shape[1]}")
+            ds_m = h5file.create_dataset("tactile/official_tacmap_depth/depth_m", data=arr_m, compression="gzip")
+            ds_m.attrs["unit"] = "m"
+            ds_m.attrs["mode"] = "official_tacmap_depth"
+            ds_m.attrs["link_names"] = json.dumps(ch_links)
+            ds_m.attrs["force_conversion_prohibited"] = True
+            wrote_any = True
+        if "depth_uint8" in entry and entry["depth_uint8"] is not None:
+            arr_u8 = np.asarray(entry["depth_uint8"])
+            if arr_u8.dtype != np.uint8:
+                raise ValueError(f"tacmap depth_uint8 must be uint8, got {arr_u8.dtype}")
+            if arr_u8.ndim != 4 or arr_u8.shape[0] != expected_frames:
+                raise ValueError(f"tacmap depth_uint8 must be ({expected_frames}, C, H, W), got {arr_u8.shape}")
+            ch_links = links or (
+                list(SHARPA_ELASTOMER_LINKS)
+                if arr_u8.shape[1] == len(SHARPA_ELASTOMER_LINKS)
+                else [f"tacmap_{i}" for i in range(arr_u8.shape[1])]
+            )
+            if len(ch_links) != arr_u8.shape[1]:
+                raise ValueError(f"tacmap link_names length {len(ch_links)} != channels {arr_u8.shape[1]}")
+            ds_u = h5file.create_dataset("tactile/official_tacmap_depth/depth_uint8", data=arr_u8, compression="gzip")
+            ds_u.attrs["unit"] = "vendor_uint8"
+            ds_u.attrs["mode"] = "official_tacmap_depth"
+            ds_u.attrs["link_names"] = json.dumps(ch_links)
+            ds_u.attrs["force_conversion_prohibited"] = True
+            wrote_any = True
+        if not wrote_any:
+            raise ValueError("official_tacmap_depth entry must provide depth_m and/or depth_uint8")
+
+
 def write_trajectory(
     path,
     instruction,
@@ -711,10 +1035,14 @@ def write_trajectory(
     *,
     depths=None,
     affordance_2d=None,
+    tactile=None,
+    annotations=None,
 ):
     """XPolicyLab trajectory layout (README "Trajectory Data Format"): state/ and action/ as <key>s (T, D) float32,
-    vision/<camera>/colors as encode_image_bit JPEGs in a fixed-width byte column; privileged/ is ours (audit only);
-    optional vision/<camera>/{depths,intrinsic_matrix,extrinsic_matrices} and affordance_2d/<camera>/."""
+    vision/<camera>/colors as encode_image_bit JPEGs in a fixed-width byte column; privileged/ (audit only) and
+    annotations/ (--annotate) are ours; optional vision/<camera>/{depths,intrinsic_matrix,extrinsic_matrices},
+    affordance_2d/<camera>/, and tactile/ (which keeps PhysX elastomer forces in N and official_tacmap_depth in
+    m/uint8 strictly separate)."""
     import h5py
 
     validate_images(images, path)
@@ -739,6 +1067,10 @@ def write_trajectory(
                 f.create_dataset(f"privileged/{key}", data=value, compression="gzip" if value.ndim else None)
             if affordance_2d:
                 _write_affordance_2d_group(f, affordance_2d, expected_frames)
+            if tactile:
+                _write_tactile_group(f, tactile, expected_frames)
+            for key, value in (annotations or {}).items():
+                f.create_dataset(f"annotations/{key}", data=value, compression="gzip" if np.ndim(value) else None)
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -755,6 +1087,7 @@ def record_episode(env, plugin, output, cfg):
     env.end_on_success = False  # acceptance is the plugin's, not the task's success check
     env.step_lim = plugin.STEP_LIM
     layout_file = Path(env.seed_manager.seed_info[layout_id]["scene_layout"])
+    model = robot_model(env) or cfg.get("robot_model")
     quality = dict(
         task=plugin.TASK,
         plugin=plugin.__name__,
@@ -772,22 +1105,31 @@ def record_episode(env, plugin, output, cfg):
         revision=cfg.get("revision"),
         expert=cfg.get("expert"),
     )
+    if model:
+        quality["robot_model"] = model
     episode = plugin.Episode(env)
     obs = env.get_obs()
     quality["instruction"] = instruction = str(obs["instruction"])
     if episode.reject:
-        quality.update(accepted=False, reason=episode.reject, **episode.summary())
+        summary = dict(episode.summary())
+        if "grasp_type" not in summary and getattr(episode, "grasp_type", None) is not None:
+            summary["grasp_type"] = episode.grasp_type
+        quality.update(accepted=False, reason=episode.reject, **summary)
         sidecar.write_text(json.dumps(quality, indent=2) + "\n")
         env.success[0], env.end_flag[0] = False, True
         return
     keys = state_keys(env)
     rm = env.robot_manager
     joints = {rm.process_name(r.arm_name): list(r.arm_joints_name) for r in rm.robot_list if r.type == "target"}
-    hand_joints = {
-        rm.process_name(r.gripper_name): list(r.gripper_joints_name)
-        for r in rm.robot_list
-        if r.type == "target" and len(getattr(r, "gripper_joints_name", ())) > 1
-    }
+    hand_joints = {}
+    for r in rm.robot_list:
+        if r.type != "target":
+            continue
+        ee_key = rm.process_name(r.gripper_name)
+        ee_dim = int(np.asarray(obs["state"][ee_key]).reshape(-1).size) if ee_key in obs["state"] else 0
+        joint_names = list(getattr(r, "gripper_joints_name", ()))
+        if ee_dim > 1 and len(joint_names) == ee_dim:
+            hand_joints[ee_key] = joint_names
     body_keys = [k for k in keys if k in BODY_RECORD_KEYS]
     init_body = {k: np.asarray(obs["state"][k], dtype=float).reshape(-1).tolist() for k in body_keys}
     states, actions = {k: [] for k in keys}, {k: [] for k in keys}
@@ -832,6 +1174,8 @@ def record_episode(env, plugin, output, cfg):
     else:
         affordance_2d_recorder = None
 
+    tactile_recorder = TactileRecorder() if (trajectory and cfg.get("record_tactile", False)) else None
+    recorder = annotate.Recorder(env, cfg["annotate"], cameras, seed=layout_id) if cfg.get("annotate") else None
     probe = motion.Probe(env)
     stable, last = 0, None
     to_end = getattr(plugin, "RECORD_TO_END", False)
@@ -843,15 +1187,23 @@ def record_episode(env, plugin, output, cfg):
         for key in keys:
             if key not in action:
                 raise KeyError(f"Expert action missing required state key {key!r} (wholebody env requires body keys)")
-            states[key].append(np.asarray(obs["state"][key], dtype=np.float32).reshape(-1))
-            actions[key].append(np.asarray(action[key], dtype=np.float32).reshape(-1))
+            s_vec = np.asarray(obs["state"][key], dtype=np.float32).reshape(-1)
+            a_vec = np.asarray(action[key], dtype=np.float32).reshape(-1)
+            if s_vec.shape != a_vec.shape:
+                raise ValueError(f"State/action shape mismatch for {key!r}: {s_vec.shape} vs {a_vec.shape}")
+            states[key].append(s_vec)
+            actions[key].append(a_vec)
         probe(obs)
         if depth_recorder is not None:
             depth_recorder.record(obs)
         if affordance_2d_recorder is not None:
             affordance_2d_recorder.record(env, obs, episode)
+        if tactile_recorder is not None:
+            tactile_recorder.record(obs)
         for camera in images:
             images[camera].append(encode_image_bit(np.asarray(obs["vision"][camera]["color"], dtype=np.uint8)))
+        if recorder:
+            recorder.observe(obs)
         env.take_action(action)
         obs = env.get_obs()
         stable = stable + 1 if episode.step() else 0
@@ -872,6 +1224,9 @@ def record_episode(env, plugin, output, cfg):
     aff2d_data, aff2d_meta = (
         affordance_2d_recorder.payload(frames) if (write_hdf5 and affordance_2d_recorder is not None) else ({}, {})
     )
+    tactile_data, tactile_meta = (
+        tactile_recorder.payload(frames) if (write_hdf5 and tactile_recorder is not None) else ({}, {})
+    )
     body_meta = {}
     if body_keys:
         body_meta["init_body_state"] = init_body
@@ -885,6 +1240,12 @@ def record_episode(env, plugin, output, cfg):
         body_meta["depth"] = depth_meta
     if aff2d_meta:
         body_meta["affordance_2d"] = aff2d_meta
+    if tactile_meta:
+        body_meta["tactile"] = tactile_meta
+    summary = dict(episode.summary())
+    if "grasp_type" not in summary and getattr(episode, "grasp_type", None) is not None:
+        summary["grasp_type"] = episode.grasp_type
+    state_dims = {k: int(states[k][0].shape[0]) for k in keys}
     quality.update(
         accepted=accepted,
         frames=frames,
@@ -892,15 +1253,26 @@ def record_episode(env, plugin, output, cfg):
         task_success=bool(env.task_success[0]),
         cameras=list(images),
         state_keys=keys,
+        state_dims=state_dims,
         joint_names=joints,
         joint_limits=limits,
         motion=motion.summarize(states, actions, cfg["fps"], joints, limits, probed),
         trajectory_written=write_hdf5,
         **body_meta,
-        **episode.summary(),
+        **summary,
     )
+    annotations = None
+    if recorder:
+        annotations, quality["annotation"] = recorder.finish()
+        if write_hdf5:
+            for cam, matrices in recorder.camera_matrices().items():
+                stream = depth_data.setdefault(cam, {})
+                for key, value in matrices.items():
+                    stream.setdefault(key, value)
     if write_hdf5:
         info = dict(frequency=cfg["fps"], env_cfg=cfg["env_cfg"], physics_dt=env.dt, layout=layout_file.name)
+        if model:
+            info["robot_model"] = model
         write_trajectory(
             path,
             instruction,
@@ -911,6 +1283,8 @@ def record_episode(env, plugin, output, cfg):
             episode.privileged() | probed,
             depths=depth_data or None,
             affordance_2d=aff2d_data or None,
+            tactile=tactile_data or None,
+            annotations=annotations,
         )
     elif trajectory and save_rejected_privileged:
         write_privileged(path.with_suffix(".npz"), episode.privileged() | probed)
@@ -956,6 +1330,12 @@ def main():
     parser.add_argument("--expert", help="expert version of the task, e.g. v2 (scripts/datagen/experts.json)")
     parser.add_argument("--no-early-abort", action="store_true", help="run every episode to its end (early_abort.py)")
     parser.add_argument(
+        "--annotate",
+        nargs="?",
+        const="target",
+        help="record per-frame boxes and the grasp point of these labels (comma-separated, default target)",
+    )
+    parser.add_argument(
         "--record-depth",
         action="store_true",
         help="enable depth capture in obs['vision'] and record vision/<camera>/depths (+ camera matrices) to HDF5",
@@ -990,7 +1370,14 @@ def main():
         default=AFFORDANCE_2D_DEFAULT_TOP_K,
         help=f"max 2D grasp keypoints stored per frame (default: {AFFORDANCE_2D_DEFAULT_TOP_K})",
     )
+    parser.add_argument(
+        "--record-tactile",
+        action="store_true",
+        help="record optional independent tactile streams (PhysX elastomer forces in N and/or official_tacmap_depth)",
+    )
     args, remaining = parser.parse_known_args()
+    if args.annotate and args.no_trajectory:
+        sys.exit("[datagen] --annotate needs the trajectory (images); drop --no-trajectory")
     try:
         if args.expert:
             args.plugin = experts.resolve(args.task, args.expert, args.plugin)["plugin"]
@@ -1028,12 +1415,15 @@ def main():
         parser.error(f"--affordance-2d-top-k must be >= 1, got {args.affordance_2d_top_k!r}")
     depth_sel = parse_camera_selection(args.depth_cameras)
     depth_cams = [c.strip() for c in args.depth_cameras.split(",") if c.strip()] if isinstance(depth_sel, set) else []
-    env_depth_sel = parse_camera_selection(os.environ.get("OPENFLYWHEEL_COLLECT_DEPTH", ""))
+    env_depth_sel = parse_camera_selection(os.environ.get("BZF_COLLECT_DEPTH", ""))
     record_depth = True if (args.record_depth or env_depth_sel) else None
+    labels = [s.strip() for s in (args.annotate or "").split(",") if s.strip()]
+    if labels and record_depth is None:
+        record_depth = False  # --annotate reads depth from obs; depth maps go to the HDF5 only with --record-depth
     if depth_sel is None and isinstance(env_depth_sel, set):
         depth_cams = sorted(env_depth_sel)
     aff_cli_sel = parse_camera_selection(args.affordance_2d_cameras)
-    env_aff_sel = parse_camera_selection(os.environ.get("OPENFLYWHEEL_COLLECT_AFFORDANCE", ""))
+    env_aff_sel = parse_camera_selection(os.environ.get("BZF_COLLECT_AFFORDANCE", ""))
     record_aff = True if (args.record_affordance_2d or env_aff_sel) else None
     if args.record_affordance_2d:
         if aff_cli_sel is True:
@@ -1063,24 +1453,31 @@ def main():
         affordance_2d_cameras=aff2d_cams,
         affordance_2d_heatmap_hw=[hm_h, hm_w],
         affordance_2d_top_k=args.affordance_2d_top_k,
-        revision=json.loads(os.environ.get("OPENFLYWHEEL_REVISION") or os.environ.get("ROBODOJO_REVISION", "null"))
+        record_tactile=args.record_tactile,
+        revision=json.loads(os.environ.get("BZF_REVISION") or os.environ.get("ROBODOJO_REVISION", "null"))
         or code_revision(),
         expert=expert,
+        annotate=labels,
     )
     os.environ[ENV_KEY] = os.environ[LEGACY_ENV_KEY] = json.dumps(cfg)
     if not args.no_trajectory:
         if args.record_depth:
-            os.environ["OPENFLYWHEEL_COLLECT_DEPTH"] = ",".join(depth_cams) if depth_cams else "1"
-            os.environ.setdefault("OPENFLYWHEEL_COLLECT_CAMERA_MATRICES", "1")
+            os.environ["BZF_COLLECT_DEPTH"] = ",".join(depth_cams) if depth_cams else "1"
+            os.environ.setdefault("BZF_COLLECT_CAMERA_MATRICES", "1")
         if args.record_affordance_2d:
-            os.environ["OPENFLYWHEEL_COLLECT_AFFORDANCE"] = ",".join(aff2d_cams) if aff2d_cams else "1"
-            os.environ["OPENFLYWHEEL_AFFORDANCE_HEATMAP_SIZE"] = f"{hm_w}x{hm_h}"
-            os.environ["OPENFLYWHEEL_AFFORDANCE_TOP_K"] = str(args.affordance_2d_top_k)
-            os.environ.setdefault("OPENFLYWHEEL_COLLECT_CAMERA_MATRICES", "1")
-    os.environ.setdefault("OPENFLYWHEEL_NO_VIDEO", "1")
+            os.environ["BZF_COLLECT_AFFORDANCE"] = ",".join(aff2d_cams) if aff2d_cams else "1"
+            os.environ["BZF_AFFORDANCE_HEATMAP_SIZE"] = f"{hm_w}x{hm_h}"
+            os.environ["BZF_AFFORDANCE_TOP_K"] = str(args.affordance_2d_top_k)
+            os.environ.setdefault("BZF_COLLECT_CAMERA_MATRICES", "1")
+        if labels:
+            depth = parse_camera_selection(os.environ.get("BZF_COLLECT_DEPTH", ""))
+            depth = merge_camera_selections(depth, set(CAMERAS))
+            os.environ["BZF_COLLECT_DEPTH"] = "1" if depth is True else ",".join(sorted(depth))
+            os.environ.setdefault("BZF_COLLECT_CAMERA_MATRICES", "1")
+    os.environ.setdefault("BZF_NO_VIDEO", "1")
     os.environ["EVAL_NUM"] = str(len(todo))
     if pool_path is not None:
-        os.environ["OPENFLYWHEEL_CLAIM_POOL"] = str(pool_path)
+        os.environ["BZF_CLAIM_POOL"] = str(pool_path)
     from scripts.g1d import scripted_demo
 
     sys.argv = [sys.argv[0], "--env_cfg_type", args.env_cfg, "--task_name", args.task, "--seed", str(args.seed)]

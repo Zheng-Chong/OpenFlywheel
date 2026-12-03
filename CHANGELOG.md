@@ -4,6 +4,29 @@ All notable changes to **OpenFlywheel** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), using calendar release tags (`vYYYY.MM.DD`).
 
+## [v2026.12.03] - 2026-12-03
+
+### Added
+- **ChArUco-Calibrated G1-D Dex1-1 Wrist Camera Alignment**:
+  - Aligned default Dex1-1 wrist camera extrinsics (`pos: [0.0715, 0, 0.0448]`, 30° pitch down) in `scripts/g1d/{left,right}_robot_config.yml` and working-range autofocus intrinsics (`fx ≈ 298 px`, `horizontal_aperture: 21.477`, `vertical_aperture: 16.107`) in `env_cfg/camera/template.py` to ChArUco-calibrated real G1-D hardware.
+- **Independent Wuji Hand 2.1 / 2.2 `_with_glove` Embodiments & 57D Wholebody X-Anything Pipeline**:
+  - Added `g1d_wuji_hand2_1_with_glove` and `g1d_wuji_hand2_2_with_glove` robot configs, URDFs, meshes, and embodiment metadata (`env/robot_manager/robot_config/g1d_wuji_hand2_{1,2}_with_glove.py`, `env_cfg/g1d_wuji_hand2_{1,2}_with_glove.yml`, `real2sim/{robot,embodiments}/g1d_wuji_hand2_{1,2}_with_glove/`).
+  - Added Wuji Hand 2.1 (57-DoF wholebody) Route A affordance annotation, online planner, and X-Anything experts/plugins (`scripts/objects/affordance_wuji.py`, `scripts/g1d/affordance_wuji.py`, `scripts/dexhands/x_anything_wuji.py`, `scripts/datagen/plugins/g1d_*_wuji_hand2_1.py`).
+  - Extended `ObsManager._measured_grippers` to return measured finger joint positions for dexterous hands, and added Wuji hand affordance detection in `env/observation_manager/vision_utils.py`.
+- **Per-Frame Target BBox / Hindsight Grasp Annotation & Pour-Beans Atomic Phases**:
+  - Added `scripts/datagen/annotate.py` (`collect.py --annotate` / `run_batch.py --annotate`) for per-frame 2D target bounding boxes, visibility shares, hindsight grasp points, and overlay rendering.
+  - Added per-frame atomic pour-beans phase labeling (`scripts/datagen/pour_phases.py`, `scripts/g1d/cup_to_cup_phases.py`).
+- **G1-D Blocks 5D×4L Tasks & Procedural Studio Scenes**:
+  - Added 4 intermediate block manipulation tasks (`g1d_assemble_block_arch`, `g1d_build_block_tower`, `g1d_copy_block_row_by_card`, `g1d_push_block_to_zone`), experts, reward checks, and procedural studio scenes (`real2sim/scenes/blocks_studio{,_alt}/`, `env_cfg/g1d_blocks_studio{,_alt}.yml`).
+- **Expanded Affordance & Commercial Object Pools**:
+  - Added verified Dex1-1 R96 affordance pool (`dex1_affordance_pool_r96.json`), SAff-95 Sharpa/Wuji pools, R80/R96 receptacles, and 19D wholebody affordance plugins (`g1d_put_anything_in_affordance.py`, `g1d_sort_anything_wb.py`).
+
+### Changed
+- Optimized Sharpa Wave 61D X-Anything experts (`scripts/g1d/affordance_dexhand.py`, `scripts/dexhands/x_anything_sharpa.py`) with waist-yaw IK-verified carry/place, collision-free handover taker pinch, wide-bottle slip prevention, real torso lift limits, and Route A `place`/`put_in`/`handover` plugins.
+- Fixed live tray pose tracking in `block_sort_actions` and scaled `env.size` in `_block_atomic.py`.
+- Added read-only USD directory fallback and multi-visual hand material binding in `env/robot_manager/robot_config/_g1d_dexhands.py`.
+- Updated `scripts/datagen/CONTRACT.md`, `scripts/g1d/dex1_camera/README.md`, and `scripts/check.sh`.
+
 ## [v2026.11.27] - 2026-11-27
 
 ### Added

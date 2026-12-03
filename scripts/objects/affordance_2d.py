@@ -768,6 +768,28 @@ def project_affordance_2d(
             fg_mask_full = fg_mask_full & (depth_arr >= max(near_clip, z_ref_min - z_band_margin))
     fg_mask_hm = _resize_mask_to_hw(fg_mask_full, hm_h, hm_w) if fg_mask_full is not None else None
 
+    # 4b. Gate object_bbox_xyxy(_norm) when foreground mask or depth Z-band confirms total occlusion
+    #     (prevents projecting a 3D OBB onto an occluding robot arm/wrist when the object is hidden).
+    if obj_bbox_px is not None:
+        ox0 = max(0, min(width - 1, int(math.floor(obj_bbox_px[0]))))
+        oy0 = max(0, min(height - 1, int(math.floor(obj_bbox_px[1]))))
+        ox1 = max(ox0 + 1, min(width, int(math.ceil(obj_bbox_px[2]))))
+        oy1 = max(oy0 + 1, min(height, int(math.ceil(obj_bbox_px[3]))))
+        if fg_mask_explicit is not None:
+            if not bool(fg_mask_explicit[oy0:oy1, ox0:ox1].any()):
+                obj_bbox_px = None
+                obj_bbox_norm = None
+        elif depth_arr is not None and clip_to_foreground and obj_z_min is not None and obj_z_max is not None:
+            patch_d = depth_arr[oy0:oy1, ox0:ox1]
+            valid_p = np.isfinite(patch_d) & (patch_d > 0.0)
+            if bool(valid_p.any()) and len(vis_kp) == 0:
+                z_lo = max(near_clip, obj_z_min - z_band_margin)
+                z_hi = obj_z_max + z_band_margin
+                in_band = valid_p & (patch_d >= z_lo) & (patch_d <= z_hi)
+                if not bool(in_band.any()):
+                    obj_bbox_px = None
+                    obj_bbox_norm = None
+
     u_arr = np.asarray(splat_u, dtype=np.float64)
     v_arr = np.asarray(splat_v, dtype=np.float64)
     sig_arr = np.asarray(splat_sig, dtype=np.float64)
@@ -1313,7 +1335,7 @@ def _parse_hw(spec: str) -> tuple[int, int]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="OpenFlywheel 2D affordance projection & VLM/VLA export")
+    parser = argparse.ArgumentParser(description="BanzhiFlywheel 2D affordance projection & VLM/VLA export")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_ren = sub.add_parser("render", help="Render multi-view 2D affordance heatmap + BBox overlays")

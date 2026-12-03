@@ -406,7 +406,9 @@ def sharpa_pick_anything_actions(env, primitive=None):
 
     open_q, pre_q, thumb_q, closed_q = primitive_hand_poses(plan["primitive"], plan["half_width"], arm.hand_limits)
     waist_grasp, lift_grasp = compute_wholebody_grasp_pose(plan["bottom"], plan["centre"][:2], sess.waist0)
-    lift_up = np.array([float(np.clip(lift_grasp[0] + LIFT_UP, 0.0, 0.45))], dtype=float)
+    lift_up = np.array(
+        [float(np.clip(lift_grasp[0] + LIFT_UP, pbs.LIFT_LIMITS[0, 0], pbs.LIFT_LIMITS[0, 1]))], dtype=float
+    )
     waist_lifted = np.array([waist_grasp[0], min(waist_grasp[1], pbs.WAIST_PITCH_POUR)], dtype=float)
 
     start = plan["grip"] - SLIDE * plan["palm_in"]
@@ -474,7 +476,9 @@ def sharpa_place_anything_actions(env, kind="support", primitive=None):
 
     open_q, pre_q, thumb_q, closed_q = primitive_hand_poses(plan["primitive"], plan["half_width"], arm.hand_limits)
     waist_grasp, lift_grasp = compute_wholebody_grasp_pose(plan["bottom"], plan["centre"][:2], sess.waist0)
-    lift_up = np.array([float(np.clip(lift_grasp[0] + LIFT_UP, 0.0, 0.45))], dtype=float)
+    lift_up = np.array(
+        [float(np.clip(lift_grasp[0] + LIFT_UP, pbs.LIFT_LIMITS[0, 0], pbs.LIFT_LIMITS[0, 1]))], dtype=float
+    )
     waist_carry = np.array([sess.waist0[0], min(waist_grasp[1], pbs.WAIST_PITCH_POUR)], dtype=float)
 
     start = plan["grip"] - SLIDE * plan["palm_in"]
@@ -596,7 +600,9 @@ def sharpa_handover_anything_actions(env, primitive=None):
     )
 
     waist_grasp, lift_grasp = compute_wholebody_grasp_pose(bottom, ho_plan["g_grip"][:2], sess.waist0)
-    lift_ho = np.array([float(np.clip(lift_grasp[0] + LIFT_UP, 0.0, 0.45))], dtype=float)
+    lift_ho = np.array(
+        [float(np.clip(lift_grasp[0] + LIFT_UP, pbs.LIFT_LIMITS[0, 0], pbs.LIFT_LIMITS[0, 1]))], dtype=float
+    )
     waist_ho = np.array([sess.waist0[0], min(waist_grasp[1], pbs.WAIST_PITCH_POUR)], dtype=float)
 
     # 1. Giver grasps target (lower half for tall items, off-center end for horizontal items) and lifts

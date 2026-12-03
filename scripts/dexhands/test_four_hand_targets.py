@@ -12,7 +12,17 @@ from env.robot_manager.robot_class.g1d_dexhands import DexHandTargets
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("model", ["g1d_sharpa_wave", "g1d_wuji_hand2_1", "g1d_wuji_hand2_2", "g1d_inspire_rh56dftp"])
+@pytest.mark.parametrize(
+    "model",
+    [
+        "g1d_sharpa_wave",
+        "g1d_wuji_hand2_1",
+        "g1d_wuji_hand2_1_with_glove",
+        "g1d_wuji_hand2_2",
+        "g1d_wuji_hand2_2_with_glove",
+        "g1d_inspire_rh56dftp",
+    ],
+)
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_active_command_boundaries_reject_invalid_data(model, side):
     directory = ROOT / "Assets/Robots" / model

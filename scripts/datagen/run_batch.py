@@ -13,6 +13,7 @@ Started together on an H20, about half of them hang at the first camera capture;
 --start-timeout is killed and its chunk queued again, up to 3 times.
 Workers end an episode once it can no longer be accepted (scripts/datagen/early_abort.py) unless --no-early-abort;
 collection_config.json records which ("early_abort"), and --resume of a run without it runs episodes to the end.
+--annotate [labels] has the workers record per-frame boxes and grasp points (collect.py --annotate), kept on --resume.
 
 Usage (Isaac env python, repo root):
     python scripts/datagen/run_batch.py --task g1d_pour_beans_measuring_cups --env-cfg g1d_beans_collect \
@@ -268,6 +269,9 @@ def main():
     parser.add_argument("--plugin", help="collect.py --plugin: another plugin of the task")
     parser.add_argument("--expert", help="collect.py --expert: expert version of the task (experts.json), e.g. v2")
     parser.add_argument("--no-early-abort", action="store_true", help="collect.py --no-early-abort")
+    parser.add_argument(
+        "--annotate", nargs="?", const="target", help="collect.py --annotate: per-frame boxes and grasp point"
+    )
     parser.add_argument("--record-depth", action="store_true", help="collect.py --record-depth")
     parser.add_argument("--depth-cameras", default="", help="collect.py --depth-cameras")
     parser.add_argument(
@@ -286,6 +290,7 @@ def main():
     )
     parser.add_argument("--affordance-2d-heatmap-size", default="", help="collect.py --affordance-2d-heatmap-size")
     parser.add_argument("--affordance-2d-top-k", type=int, default=0, help="collect.py --affordance-2d-top-k")
+    parser.add_argument("--record-tactile", action="store_true", help="collect.py --record-tactile")
     args = parser.parse_args()
     if args.affordance_2d_heatmap_size:
         try:
@@ -307,6 +312,7 @@ def main():
         args.plugin = config.get("plugin")
         args.no_early_abort = not config.get("early_abort", False)  # runs from before early_abort.py ran to the end
         args.expert = (config.get("expert") or {}).get("version") if config.get("expert_pinned") else None
+        args.annotate = config.get("annotate")
         args.record_depth = args.record_depth or config.get("record_depth", False)
         args.depth_cameras = args.depth_cameras or config.get("depth_cameras", "")
         args.record_affordance_2d = args.record_affordance_2d or config.get("record_affordance_2d", False)
@@ -315,12 +321,14 @@ def main():
             "affordance_2d_heatmap_size", ""
         )
         args.affordance_2d_top_k = args.affordance_2d_top_k or config.get("affordance_2d_top_k", 0)
+        args.record_tactile = args.record_tactile or config.get("record_tactile", False)
         config["record_depth"] = args.record_depth
         config["depth_cameras"] = args.depth_cameras
         config["record_affordance_2d"] = args.record_affordance_2d
         config["affordance_2d_cameras"] = args.affordance_2d_cameras
         config["affordance_2d_heatmap_size"] = args.affordance_2d_heatmap_size
         config["affordance_2d_top_k"] = args.affordance_2d_top_k
+        config["record_tactile"] = args.record_tactile
         config.setdefault("resumed_unix", []).append(time.time())
         expert_version(args)
     else:
@@ -344,6 +352,7 @@ def main():
             dynamic=args.dynamic,
             plugin=args.plugin,
             early_abort=not args.no_early_abort,
+            annotate=args.annotate,
             expert_pinned=bool(args.expert),
             record_depth=args.record_depth,
             depth_cameras=args.depth_cameras,
@@ -351,6 +360,7 @@ def main():
             affordance_2d_cameras=args.affordance_2d_cameras,
             affordance_2d_heatmap_size=args.affordance_2d_heatmap_size,
             affordance_2d_top_k=args.affordance_2d_top_k,
+            record_tactile=args.record_tactile,
             revision=code_revision() or (dict(commit=args.revision, dirty=None) if args.revision else None),
             started_unix=time.time(),
         )
@@ -373,8 +383,8 @@ def main():
         queue = [(s, ids, None) for s, ids_all in todo.items() for s, ids in chunks(args, s, ids_all)]
         pools = {}
     env = dict(os.environ, PYTHONPATH=".:XPolicyLab", OMNI_KIT_ACCEPT_EULA="YES", **THREADS)
-    env.setdefault("OPENFLYWHEEL_NO_VIDEO", "1")
-    env["OPENFLYWHEEL_REVISION"] = env["ROBODOJO_REVISION"] = json.dumps(config["revision"])
+    env.setdefault("BZF_NO_VIDEO", "1")
+    env["BZF_REVISION"] = env["ROBODOJO_REVISION"] = json.dumps(config["revision"])
     while queue or active:
         accepted = accepted_count(raw)
         if accepted >= args.target:
@@ -396,6 +406,7 @@ def main():
             cmd += ["--plugin", args.plugin] if args.plugin else []
             cmd += ["--expert", args.expert] if args.expert else []
             cmd += ["--no-early-abort"] if args.no_early_abort else []
+            cmd += ["--annotate", args.annotate] if args.annotate else []
             cmd += ["--record-depth"] if args.record_depth else []
             cmd += ["--depth-cameras", args.depth_cameras] if args.depth_cameras else []
             cmd += ["--record-affordance-2d"] if args.record_affordance_2d else []
@@ -403,6 +414,7 @@ def main():
             if args.affordance_2d_heatmap_size:
                 cmd += ["--affordance-2d-heatmap-size", args.affordance_2d_heatmap_size]
             cmd += ["--affordance-2d-top-k", str(args.affordance_2d_top_k)] if args.affordance_2d_top_k else []
+            cmd += ["--record-tactile"] if args.record_tactile else []
             # With every GPU visible each worker also keeps a CUDA context on all the others (~250 MB each), which
             # with 4 workers per GPU on 8 GPUs pushes a card past 32 GB.
             run_env = dict(env, CUDA_VISIBLE_DEVICES=str(gpu))

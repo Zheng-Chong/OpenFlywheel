@@ -11,7 +11,7 @@ profiles (scripts/objects/cup_profile.py):
 
 import numpy as np
 
-from scripts.g1d import scripted_demo as demo
+from scripts.g1d import cup_to_cup_phases as phases, scripted_demo as demo
 from scripts.objects import cup_profile
 
 TASK = "g1d_pour_beans_plus"
@@ -126,6 +126,7 @@ class Episode:
         ok = self.initial_counts["source"] == len(self.initial)
         self.reject = None if ok else "beans not all inside the source cup at the start"
         self.history = dict(particles=[], cup_poses=[], counts=[], distractor_poses=[])
+        self.phase = {}  # the expert's step of the action last taken, per arm key (cup_to_cup_phases.C2C_PHASES)
 
     def particles(self):
         points = np.asarray(self.fluid.get_particle_positions()[0], dtype=float)
@@ -144,7 +145,7 @@ class Episode:
         return np.array(rows).reshape(-1, 7)
 
     def actions(self):
-        return demo.plus_actions(self.env)
+        return phases.plus_actions(self.env, phase=self.phase)
 
     def step(self):
         """After each action: record beans and cups; True while IN_B of the beans are in B and both cups stand

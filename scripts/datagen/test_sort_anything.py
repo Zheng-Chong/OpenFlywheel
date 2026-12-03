@@ -1,6 +1,7 @@
 """CPU checks of g1d_sort_anything: sort classes, slots, layouts, instructions and the plugin's acceptance.
 pytest scripts/datagen/test_sort_anything.py"""
 
+import json
 import math
 from pathlib import Path
 import random
@@ -330,6 +331,48 @@ class Plugin(unittest.TestCase):
             args = (q["labels"], q["items"], q["receptacles"], q["start"], q["sizes"])
             self.assertEqual(plugin.failing(poses, *args, priv["gripper_openness"][-1], poses), reason, flags)
             self.assertEqual(plugin.counts(poses, *args), (good, bad), flags)
+
+
+class R80ReceptaclesCLI(unittest.TestCase):
+    def test_sort_layouts_cli_accepts_r80_receptacles(self):
+        r80_recs_path = ROOT / "scripts" / "objects" / "place_anything_receptacles_r80.json"
+        r80_pool = pick_anything.load_pool(pick_anything.POOL_R80)
+        r80_recs = pa.load_receptacles(r80_recs_path)
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_assets(tmp, r80_pool)
+            fake_receptacle_assets(tmp, r80_recs)
+            sal.main(
+                [
+                    "--assets",
+                    tmp,
+                    "--config",
+                    "g1d_shenzhen_lab",
+                    "--folders",
+                    "2610",
+                    "2610",
+                    "--units",
+                    "1",
+                    "--round",
+                    "g1d_sort_anything-r2",
+                    "--pool",
+                    str(pick_anything.POOL_R80),
+                    "--receptacles",
+                    str(r80_recs_path),
+                ]
+            )
+            out_dir = Path(tmp) / "Eval_Layout" / "RoboDojo" / "g1d_shenzhen_lab" / "261050"
+            files = sorted(out_dir.glob("g1d_sort_anything_*.json"))
+            self.assertEqual(len(files), sal.pal.PER_UNIT)
+            # Confirm R80 receptacles (beyond r2's 19 capped sort receptacles) actually appear
+            r2_ids = {r["id"] for r in pa.load_receptacles(sal.RECEPTACLES)}
+            drawn_ids = set()
+            for fp in files:
+                doc = json.loads(fp.read_text())
+                for es in doc["Rigid"].values():
+                    for e in es:
+                        if "receptacle" in e:
+                            drawn_ids.add(e["receptacle"]["id"])
+            self.assertTrue(drawn_ids - r2_ids, "expected new R80 receptacles in sort layouts")
 
 
 if __name__ == "__main__":
