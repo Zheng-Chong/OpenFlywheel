@@ -1,5 +1,5 @@
 {
- "note": "Cups the scripted expert can pour (cup_pool.py split --feasible), from the feasibility batches of 2026-11-04 (5090-2/5090-4 batch/feas_train_office, feas_train_shenzhen, feas_probe; expert 03d875d). Excluded: beans leave the cup through its wall or floor >= 2 per use (thin collision walls), never task_success, or never run (no probe scale the expert holds). The twin plastic_cup/00000 is kept (1.35 per use). 2026-11-21: 18 excluded cups passed a rescreen under the 2026-11-18 physics and joined feasible (rescreen_20261121).",
+ "note": "Cups the scripted expert can pour (cup_pool.py split --feasible), from the feasibility batches of 2026-11-04 (gpu-node/gpu-node batch/feas_train_office, feas_train_lab, feas_probe; expert 03d875d). Excluded: beans leave the cup through its wall or floor >= 2 per use (thin collision walls), never task_success, or never run (no probe scale the expert holds). The twin plastic_cup/00000 is kept (1.35 per use). 2026-11-21: 18 excluded cups passed a rescreen under the 2026-11-18 physics and joined feasible (rescreen_20261121).",
  "leak_beans_per_use_max": 2,
  "feasible": [
   "Real2Sim/Clutter/metal_cup/00000",

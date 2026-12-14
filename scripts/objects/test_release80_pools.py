@@ -224,11 +224,12 @@ class Release80PoolsContractTests(unittest.TestCase):
         self.assertEqual(sxa.RECEPTACLES_R2.name, "place_anything_receptacles_r2.json")
         self.assertEqual(sxa.RECEPTACLES_R80.name, "place_anything_receptacles_r80.json")
 
-        # Frozen r2 (22 train supports) & r80 (56) remain intact; default r96 expands to >=70 train supports
+        # Frozen r2 (15 train supports after removing 7 Sand3D-SimReady duplicates) & r80 (49) remain intact;
+        # default r96 expands to >=65 train supports
         r2_recs = pa_place.load_receptacles(sxa.RECEPTACLES_R2)
-        self.assertEqual(len(pa_place.of_kind(r2_recs, "support", "train")), 22)
+        self.assertEqual(len(pa_place.of_kind(r2_recs, "support", "train")), 15)
         default_recs = pa_place.load_receptacles(sxa.RECEPTACLES)
-        self.assertGreaterEqual(len(pa_place.of_kind(default_recs, "support", "train")), 70)
+        self.assertGreaterEqual(len(pa_place.of_kind(default_recs, "support", "train")), 65)
 
         # Uncapped screen_pool must not truncate >112 objects or >6 per family
         synth = [
@@ -330,7 +331,7 @@ class Release80PoolsContractTests(unittest.TestCase):
         classes = sa.class_pool(pick_r80, names, recs)
         self.assertGreaterEqual(len(classes), 28)
         total = sum(len(v) for v in classes.values())
-        self.assertGreaterEqual(total, 1050)
+        self.assertGreaterEqual(total, 950)
         for c, objs in classes.items():
             self.assertGreaterEqual(len(objs), sa.MAX_PER_CLASS, c)
         # Pairwise compatibility preserved for fruit vs vegetable, while food conflicts with both
@@ -433,7 +434,26 @@ class PlaceAnythingCandidatesAndMergeTests(unittest.TestCase):
                 tmp, "RoboDojo", "video2data_cutting_board", 0, (0.20, 0.28, 0.012), "kitchenware", "cutting board"
             )
             self._write_rec_obj(tmp, "RoboDojo", "ph_dish", 8, (0.09, 0.25, 0.02), "dish", "wooden spoon")
-            self._write_rec_obj(tmp, "RoboDojo", "sand3d_tray", 0, (0.18, 0.22, 0.03), "tray", "serving tray")
+            self._write_rec_obj(
+                tmp,
+                "RoboDojo",
+                "sand3d_tray",
+                0,
+                (0.18, 0.22, 0.03),
+                "tray",
+                "serving tray",
+                source={"dataset": "Sandflow/sand3d-articraft"},
+            )
+            self._write_rec_obj(
+                tmp,
+                "RoboDojo",
+                "sand3d_dup_tray",
+                0,
+                (0.18, 0.22, 0.03),
+                "tray",
+                "serving tray",
+                source={"dataset": "Sandflow/sand3d-simready"},
+            )
             self._write_rec_obj(tmp, "FMB", "fmb_peg_board", 0, (0.23, 0.23, 0.04), "board", "peg board")
             self._write_rec_obj(
                 tmp,
@@ -450,7 +470,7 @@ class PlaceAnythingCandidatesAndMergeTests(unittest.TestCase):
             by = {c["rel"]: c for c in found}
             self.assertIn("Real2Sim/Rigid/bowl/00001", by)
             self.assertNotIn("RoboDojo/Rigid/bowl/00001", by)
-            self.assertEqual(by["Real2Sim/Rigid/bowl/00001"]["license"], "BanzhiFlywheel (own models)")
+            self.assertEqual(by["Real2Sim/Rigid/bowl/00001"]["license"], "OpenFlywheel (MIT)")
             self.assertTrue(by["RoboDojo/Rigid/simready_cuttingBoard_e01/00000"]["sup"])
             self.assertEqual(
                 by["RoboDojo/Rigid/simready_cuttingBoard_e01/00000"]["license"], "CC-BY-4.0 (NVIDIA SimReady)"
@@ -467,8 +487,13 @@ class PlaceAnythingCandidatesAndMergeTests(unittest.TestCase):
             self.assertTrue(by["RoboDojo/Rigid/video2data_cutting_board/00000"]["sup"])
             self.assertEqual(by["RoboDojo/Rigid/video2data_cutting_board/00000"]["license"], "CC-BY-4.0 (Video2Data)")
             self.assertNotIn("RoboDojo/Rigid/ph_dish/00008", by)
-            self.assertTrue(by["RoboDojo/Rigid/sand3d_tray/00000"]["sup"])
-            self.assertFalse(by["RoboDojo/Rigid/sand3d_tray/00000"]["con"])
+            # Untextured Sand3D models are excluded by default; opt-in exclude_sand3d=False still keeps support-only
+            self.assertNotIn("RoboDojo/Rigid/sand3d_tray/00000", by)
+            self.assertNotIn("RoboDojo/Rigid/sand3d_dup_tray/00000", by)
+            by_keep_s3d = {c["rel"]: c for c in pa_place.candidates(tmp, exclude_sand3d=False)}
+            self.assertTrue(by_keep_s3d["RoboDojo/Rigid/sand3d_tray/00000"]["sup"])
+            self.assertFalse(by_keep_s3d["RoboDojo/Rigid/sand3d_tray/00000"]["con"])
+            self.assertNotIn("RoboDojo/Rigid/sand3d_dup_tray/00000", by_keep_s3d)
             self.assertNotIn("FMB/Rigid/fmb_peg_board/00000", by)
             self.assertEqual(by["RoboDojo/Rigid/robocasa_bowl/00000"]["license"], "CC-BY-4.0 (RoboCasa)")
 
@@ -484,8 +509,7 @@ class PlaceAnythingCandidatesAndMergeTests(unittest.TestCase):
             ("RoboDojo", "video2data_dark_blue_book"): "CC-BY-4.0 (Video2Data)",
             ("RoboDojo", "rfw_soup_bowl"): "Apache-2.0 (RoboFlywheel)",
             ("RoboDojo", "clutter_book"): "MIT (RoboDojo repository; clutter library from ManiTwin-100K, Apache-2.0)",
-            ("RoboDojo", "dex_lidded_cup"): "BanzhiFlywheel (own models)",
-            ("Real2Sim", "hima_store_teacup"): "CC0-1.0 (HIMA Store)",
+            ("RoboDojo", "dex_lidded_cup"): "OpenFlywheel (MIT)",
             ("FMB", "fmb_peg_round"): "CC-BY-4.0 (FMB)",
         }
         for (lib, cat), expected in cases.items():
@@ -790,7 +814,7 @@ class PlaceAnythingCandidatesAndMergeTests(unittest.TestCase):
         sup_eval = pa_place.of_kind(recs, "support", "eval")
         con_train = pa_place.of_kind(recs, "container", "train")
         con_eval = pa_place.of_kind(recs, "container", "eval")
-        self.assertGreaterEqual(len(sup_train), 50)
+        self.assertGreaterEqual(len(sup_train), 45)
         self.assertGreaterEqual(len(sup_eval), 9)
         self.assertGreaterEqual(len(con_train), 240)
         self.assertGreaterEqual(len(con_eval), 40)

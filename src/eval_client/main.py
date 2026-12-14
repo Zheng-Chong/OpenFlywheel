@@ -82,13 +82,33 @@ parser.add_argument(
     "--no_video",
     dest="no_video",
     action="store_true",
-    help="Skip ffmpeg MP4 video streaming and saving (also enabled by OPENFLYWHEEL_NO_VIDEO=1).",
+    help="Skip ffmpeg MP4 video streaming and saving (also enabled by OFW_NO_VIDEO=1).",
+)
+parser.add_argument(
+    "--camera",
+    action="append",
+    default=[],
+    help=(
+        "Also record a third-person RTX camera at this view of the scene's views.json (comma-separated or repeated; "
+        "or inline 'eye=x,y,z;target=x,y,z;fov=60'), as episode_<n>_demo_<view>_<tag>.mp4 "
+        "(src/eval_client/demo_camera.py)"
+    ),
+)
+parser.add_argument("--camera_size", type=str, default="1920x1080", help="WxH of the --camera videos")
+parser.add_argument(
+    "--camera_pip", type=str, default="", help="Robot camera (e.g. cam_head) inset into extra demo_<view>_pip videos"
 )
 parser.add_argument(
     "--claim_pool",
     type=str,
     default="",
-    help="Path to a flock-protected dynamic layout_id pool file (also read from OPENFLYWHEEL_CLAIM_POOL).",
+    help="Path to a flock-protected dynamic layout_id pool file (also read from OFW_CLAIM_POOL).",
+)
+parser.add_argument(
+    "--eval_queue",
+    type=str,
+    default="",
+    help="Path to a flock-protected persistent multi-seed/repeat EvalQueue JSON file (also read from OFW_EVAL_QUEUE).",
 )
 parser.add_argument(
     "--sim_backend",
@@ -291,6 +311,8 @@ def _load_resume_manifest(eval_cfg, run_id):
 
 def _delete_resume_manifest(env):
     """Best-effort cleanup at normal completion. Failure is non-fatal."""
+    if getattr(getattr(env, "seed_manager", None), "queue", None) is not None:
+        return
     try:
         path = env.resume_manifest_path()
     except Exception:
@@ -352,6 +374,11 @@ def _restart_or_exit(env, simulation_app, fatal_msg):
         pass
     if restart_count <= MAX_INPROC_RESTARTS:
         os.environ["ROBODOJO_FATAL_RESTART_COUNT"] = str(restart_count)
+        if getattr(getattr(env, "seed_manager", None), "queue", None) is not None:
+            import re as _re
+
+            base_rid = _re.sub(r"-r\d+$", "", os.environ.get("ROBODOJO_RUN_ID", ""))
+            os.environ["ROBODOJO_RUN_ID"] = f"{base_rid}-r{restart_count}"
         print(f"[FATAL] os.execv self-restart with run_id={os.environ.get('ROBODOJO_RUN_ID')}")
         sys.stdout.flush()
         sys.stderr.flush()
@@ -394,8 +421,11 @@ def main():
     eval_cfg["layout_ids"] = [int(i) for i in args_cli.layout_ids.split(",") if i.strip()]
     eval_cfg["allow_train_layouts"] = args_cli.allow_train_layouts
     eval_cfg["no_video"] = bool(args_cli.no_video)
+    eval_cfg["demo_cameras"] = {"views": args_cli.camera, "size": args_cli.camera_size, "pip": args_cli.camera_pip}
     if args_cli.claim_pool:
         eval_cfg["claim_pool"] = args_cli.claim_pool
+    if args_cli.eval_queue:
+        eval_cfg["eval_queue"] = args_cli.eval_queue
 
     deploy_cfg = {}
     deploy_cfg["policy_name"] = args_cli.policy_name
@@ -468,16 +498,23 @@ def main():
 
     env_cfg.sim.seed = [0 for _ in range(num_envs)]
     run_id = os.environ["ROBODOJO_RUN_ID"]
-    resume_state = _load_resume_manifest(eval_cfg, run_id)
+    uses_eval_queue = bool(eval_cfg.get("eval_queue") or os.environ.get("OFW_EVAL_QUEUE"))
+    resume_state = None if uses_eval_queue else _load_resume_manifest(eval_cfg, run_id)
     env = create_eval_env(env_cfg, simulation_app, resume_state=resume_state)
+    if hasattr(env.seed_manager, "total_items"):
+        eval_num = max(int(eval_num), int(env.seed_manager.total_items))
+        eval_cfg["eval_num"] = eval_num
     eval_time = env.success_nums + env.fail_nums
-    if eval_time >= eval_num:
+    if uses_eval_queue:
+        env.env_seeds = env.seed_manager.get_seeds(max_count=env.num_envs)
+    elif eval_time >= eval_num:
         # Already complete on resume - nothing left to do.
         env.env_seeds = None
     else:
         env.env_seeds = env.seed_manager.get_seeds(max_count=eval_num - eval_time)
-    strict_datagen = bool(os.environ.get("OPENFLYWHEEL_DATAGEN") or os.environ.get("ROBODOJO_DATAGEN"))
+    strict_datagen = bool(os.environ.get("OFW_DATAGEN") or os.environ.get("ROBODOJO_DATAGEN"))
     unhandled_errors = 0
+    consecutive_errors = 0
     while env.env_seeds is not None:
         retry_round = False
         if enable_monitor:
@@ -487,6 +524,7 @@ def main():
             env.reset(seed=env.env_seeds)
             env.run_eval()
             env.seed_manager.eval_step()
+            consecutive_errors = 0
 
         except PhysXFatalError as e:
             # Unrecoverable: GPU/CUDA context is dead. Persist progress
@@ -503,6 +541,7 @@ def main():
 
         except UnStableError:
             getattr(env.seed_manager, "mark_unstable", env.seed_manager.eval_step)()
+            consecutive_errors = 0
         except Exception as e:
             import traceback
 
@@ -525,23 +564,45 @@ def main():
                 bad_envs = sorted(bad)
             else:
                 unhandled_errors += 1
+                consecutive_errors += 1
                 if strict_datagen:
                     break
-                env.seed_manager.eval_step()
+                if uses_eval_queue:
+                    mark_broken = getattr(env.seed_manager, "mark_broken", None)
+                    qmap = getattr(env, "current_env_queue_item_map", None) or {}
+                    if callable(mark_broken):
+                        mark_broken(set(qmap.values()) if qmap else None)
+                    else:
+                        _release_claimed_seeds(env)
+                    if consecutive_errors >= MAX_INPROC_RESTARTS:
+                        print(
+                            f"[Eval] {consecutive_errors} consecutive unhandled errors in persistent queue mode; "
+                            "exiting so supervisor can verify policy server health.",
+                            flush=True,
+                        )
+                        break
+                else:
+                    env.seed_manager.eval_step()
 
         if bad_envs is not None:
             # Abandon broken-env seeds, refill from the seed queue, and
             # retry this round iff there is at least one real seed left.
             bad_seeds = env.get_seeds_for_envs(bad_envs)
             env.abandoned_seeds.update(bad_seeds)
+            qmap = getattr(env, "current_env_queue_item_map", None) or {}
             mark_broken = getattr(env.seed_manager, "mark_broken", None)
             if callable(mark_broken):
-                mark_broken(bad_seeds)
+                if qmap:
+                    bad_qids = {qmap[i] for i in bad_envs if i in qmap}
+                    mark_broken(bad_qids)
+                else:
+                    mark_broken(bad_seeds)
 
             replacements = env.seed_manager.get_seeds(max_count=len(bad_envs)) or []
             bad_env_set = set(bad_envs)
             new_batch = [None] * env.num_envs
-            for env_idx, seed in env.current_env_seed_map.items():
+            seed_source = qmap if qmap else env.current_env_seed_map
+            for env_idx, seed in seed_source.items():
                 if env_idx not in bad_env_set:
                     new_batch[env_idx] = seed
             for k, env_idx in enumerate(bad_envs):
@@ -567,10 +628,11 @@ def main():
 
         print(f"Success nums: {env.success_nums}, Fail nums: {env.fail_nums}, Unstable nums: {env.unstable_nums}")
         eval_time = env.success_nums + env.fail_nums
-        if eval_time >= eval_num:
+        if not uses_eval_queue and eval_time >= eval_num:
             break
 
-        env.env_seeds = env.seed_manager.get_seeds(max_count=eval_num - eval_time)
+        next_max = env.num_envs if uses_eval_queue else (eval_num - eval_time)
+        env.env_seeds = env.seed_manager.get_seeds(max_count=next_max)
         if env.env_seeds is None:
             print("No more seeds to run, exiting.")
             break
@@ -582,7 +644,7 @@ def main():
     _close_model_client(env)
     env.close()
     simulation_app.close()
-    if strict_datagen and unhandled_errors:
+    if (strict_datagen and unhandled_errors) or (uses_eval_queue and consecutive_errors >= MAX_INPROC_RESTARTS):
         sys.exit(1)
 
 

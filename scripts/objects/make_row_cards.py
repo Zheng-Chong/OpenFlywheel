@@ -111,7 +111,7 @@ def main(rigid_dir: str | Path = RIGID_DIR) -> None:
     for idx, pattern in enumerate(bi.ROW_PATTERNS):
         d = Path(rigid_dir) / CATEGORY / f"{idx:05d}"
         d.mkdir(parents=True, exist_ok=True)
-        uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"banzhiflywheel/rigid/{CATEGORY}/{idx}"))
+        uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"openflywheelflywheel/rigid/{CATEGORY}/{idx}"))
         picture = draw(pattern)
         picture.save(d / "card.png")
         mpc.write_usdz(d / "object.usdz", picture, CARD, f"textures/{CATEGORY}_{idx:05d}.png")

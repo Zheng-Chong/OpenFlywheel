@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Mapping
 import random
 from typing import Any
@@ -18,6 +20,12 @@ import torch
 from env.scene_manager.layout_manager import LayoutManager
 
 CONTAINER_MIN_WALL = 0.0028  # m, minimum unscaled collision stave thickness for rigid-bean containers
+# Minimum rigid-body mass (kg) for thin-walled rigid-bean containers. Under G1-D's 55 N / 3.6e4 N/m Dex1-1 gripper
+# at dt=1/600 s with 200-400 g of rigid beans inside, 15-60 g cups (paper_cup, plastic_cup, simready_cup_a01,
+# measuring_cup) suffer near-Nyquist substep oscillation and extreme mass-ratio ill-conditioning, ejecting dozens
+# of beans through walls/floors during grasp and lift. Flooring container mass to 0.25 kg (matching stable tumblers)
+# eliminates wall/floor ejection while staying well within Dex1-1's grip capacity.
+CONTAINER_MIN_MASS = 0.25
 
 try:
     from pxr import PhysxSchema as _PhysxSchema
@@ -42,6 +50,18 @@ def _first_not_none(mapping: Mapping[str, Any], *keys: str) -> Any:
         if key in mapping and mapping[key] is not None:
             return mapping[key]
     return None
+
+
+def resolve_container_mass(mass: float, instance_config: Mapping[str, Any] | None) -> float:
+    """Enforce `CONTAINER_MIN_MASS` (overridable via `physics.min_container_mass`) on rigid-bean containers."""
+    cfg = instance_config or {}
+    cavity = cfg.get("cavity")
+    if not cavity or not hasattr(cavity, "get") or cavity.get("axis") is None:
+        return float(mass)
+    phys = cfg.get("physics") or {}
+    raw_floor = phys.get("min_container_mass") if hasattr(phys, "get") else None
+    floor = CONTAINER_MIN_MASS if raw_floor is None else float(raw_floor)
+    return max(float(mass), floor)
 
 
 def resolve_rigid_material_config(physics_config: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -262,7 +282,8 @@ class RigidObject(SingleRigidPrim, SingleGeometryPrim):
         self.default_ori = default_ori
         self.scale = scale
         # tabletop objects are capped at 0.5 kg; furniture the robot pushes (lounge chairs) raises it in its layout
-        self.mass = min(self.physics_config.get("mass", 0.5), self.physics_config.get("mass_cap", 0.5))
+        base_mass = min(self.physics_config.get("mass", 0.5), self.physics_config.get("mass_cap", 0.5))
+        self.mass = resolve_container_mass(base_mass, self.instance_config)
         self.visible = self.visual_config.get("visible", True)
 
         mat_cfg = resolve_rigid_material_config(self.physics_config)
@@ -304,14 +325,17 @@ class RigidObject(SingleRigidPrim, SingleGeometryPrim):
 
         self._setup_physics()
         if self.visual_config.get("color") is not None:
-            self._apply_color(self.visual_config["color"], self.visual_config.get("color_parts"))
+            self._apply_color(
+                self.visual_config["color"], self.visual_config.get("color_parts"), self.visual_config.get("roughness")
+            )
 
-    def _apply_color(self, color, parts=None):
+    def _apply_color(self, color, parts=None, roughness=None):
         """Bind a plain colour (linear RGB, 0-1) over the asset's own looks, set per layout (scripts/g1d/build_asset.py
         RANDOMIZE): on the meshes named in `parts` (e.g. a cup body, keeping its label and see-through parts) or on the
-        whole object."""
+        whole object; `roughness` (default 0.5) e.g. low for a glaze."""
         path = find_unique_string_name(self._prim_path + "/Looks/layout_color", lambda x: not is_prim_path_valid(x))
-        look = PreviewSurface(path, color=np.asarray(color[:3], dtype=np.float32), roughness=0.5, metallic=0.0)
+        rough = 0.5 if roughness is None else float(roughness)
+        look = PreviewSurface(path, color=np.asarray(color[:3], dtype=np.float32), roughness=rough, metallic=0.0)
         root = get_prim_at_path(self._prim_path)
         targets = [p for p in Usd.PrimRange(root) if p.IsA(UsdGeom.Mesh) and p.GetName() in parts] if parts else [root]
         for prim in targets:
@@ -473,7 +497,7 @@ class RigidObject(SingleRigidPrim, SingleGeometryPrim):
         heaps under gripper squeeze) with tight convex decompositions, and pad ultra-thin (< CONTAINER_MIN_WALL)
         convex-hull wall staves outward without touching the inner cavity surface or disk USD files."""
         cavity = self.instance_config.get("cavity")
-        if not cavity or not hasattr(cavity, "get") or "axis" not in cavity or _PhysxSchema is None:
+        if not cavity or not hasattr(cavity, "get") or cavity.get("axis") is None or _PhysxSchema is None:
             return
         root = get_prim_at_path(self._prim_path)
         rb = _PhysxSchema.PhysxRigidBodyAPI.Apply(root)

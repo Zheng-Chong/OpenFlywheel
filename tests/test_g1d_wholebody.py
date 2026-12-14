@@ -82,6 +82,7 @@ def _make_fake_env(body_states=True, waist=(0.0, 0.0), lift=(0.035,), table_heig
 def test_g1d_body_targets_clips_limits():
     r = object.__new__(G1DLeft)
     r.mobile = False
+    r.body_sysid = False
     pos, vel = r.body_targets(
         {"waist_joint_state": [10.0, -5.0], "lift_joint_state": [0.99]},
         np.zeros(4),
@@ -91,6 +92,18 @@ def test_g1d_body_targets_clips_limits():
     assert np.allclose(pos[:2], [WAIST_LIMITS[0, 1], WAIST_LIMITS[1, 0]])
     assert np.allclose(pos[2:], [LIFT_LIMITS[1] / 2, LIFT_LIMITS[1] / 2])
     assert np.allclose(vel, 0.0)
+
+    r_sysid = object.__new__(G1DLeft)
+    r_sysid.mobile = False
+    r_sysid.body_sysid = True
+    pos_s, _ = r_sysid.body_targets(
+        {"waist_joint_state": [10.0, -5.0], "lift_joint_state": [0.99]},
+        np.array([0.0, 0.0, 0.21, 0.21]),
+        np.array([0.0, 0.0, 0.21, 0.21]),
+        1 / 30,
+    )
+    assert np.allclose(pos_s[:2], [WAIST_LIMITS[0, 1], WAIST_LIMITS[1, 0]])
+    assert np.allclose(pos_s[2:], [LIFT_LIMITS[1] / 2, LIFT_LIMITS[1] / 2])
 
 
 def test_state_keys_16d_vs_19d():
@@ -371,3 +384,223 @@ def test_wholebody_mixin_preserves_commanded_body_target():
     # Mutating the caller's dict must not mutate robot.body
     commanded["waist_joint_state"][1] = 0.0
     assert robot.body["waist_joint_state"] == [0.0, 0.35]
+
+
+DEXHAND_MODELS = (
+    "g1d_inspire_rh56dftp",
+    "g1d_sharpa_wave",
+    "g1d_sharpa_wave_w01_se",
+    "g1d_wuji_hand2_1",
+    "g1d_wuji_hand2_1_with_glove",
+    "g1d_wuji_hand2_2",
+    "g1d_wuji_hand2_2_with_glove",
+)
+
+
+@pytest.mark.parametrize("model", DEXHAND_MODELS)
+def test_dexhand_urdfs_have_mobile_planar_base_and_valid_sha256(model):
+    import hashlib
+    import json
+    import xml.etree.ElementTree as ET
+
+    from scripts.dexhands.kinematics import fk
+
+    directory = ROOT / "real2sim/robot" / model
+    urdf_path = directory / "robot.urdf"
+    root = ET.parse(urdf_path).getroot()
+
+    links = {el.get("name"): el for el in root.findall("link")}
+    joints = {el.get("name"): el for el in root.findall("joint")}
+    for name in ("base_world", "base_x_link", "base_y_link", "AGV_link"):
+        assert name in links
+
+    assert joints["base_x_joint"].get("type") == "prismatic"
+    assert joints["base_x_joint"].find("parent").get("link") == "base_world"
+    assert joints["base_x_joint"].find("child").get("link") == "base_x_link"
+    assert joints["base_y_joint"].get("type") == "prismatic"
+    assert joints["base_y_joint"].find("parent").get("link") == "base_x_link"
+    assert joints["base_y_joint"].find("child").get("link") == "base_y_link"
+    assert joints["base_yaw_joint"].get("type") == "revolute"
+    assert joints["base_yaw_joint"].find("parent").get("link") == "base_y_link"
+    assert joints["base_yaw_joint"].find("child").get("link") == "AGV_link"
+
+    for name, link in links.items():
+        if name.endswith("Wheel_Link"):
+            assert not link.findall("collision")
+
+    # Single-root FK must work and translate AGV_link via base_x_joint / base_y_joint
+    t0 = fk(root, {})
+    t1 = fk(root, {"base_x_joint": 0.5, "base_y_joint": -0.25, "base_yaw_joint": np.pi / 2})
+    np.testing.assert_allclose(t1["AGV_link"][:3, 3] - t0["AGV_link"][:3, 3], [0.5, -0.25, 0.0], atol=1e-9)
+
+    manifest = json.loads((directory / "sha256.json").read_text())
+    assert manifest["robot.urdf"] == hashlib.sha256(urdf_path.read_bytes()).hexdigest()
+
+
+def test_dexhand_mobile_body_targets_backward_compatible_and_drivable():
+    from env.robot_manager.robot_class.g1d_aurora_lite_ws import G1DAuroraLeft
+    from env.robot_manager.robot_class.g1d_dexhands import DexHandLeft
+    from env.robot_manager.robot_class.g1d_inspire import InspireLeft
+
+    assert G1DLeft.mobile_base is True
+    assert DexHandLeft.mobile_base is True
+    assert InspireLeft.mobile_base is True
+    assert G1DAuroraLeft.mobile_base is False
+
+    r = object.__new__(DexHandLeft)
+    r.mobile = True
+    r.body_sysid = True
+    r._base_response = {}
+    q = np.array([0.0, 0.1, 0.02, 0.02, 0.3, -0.2, 0.0])
+    target = q.copy()
+
+    # Omitting base_velocity must hold chassis stationary (backward-compatible with fixed-base callers)
+    pos_hold, vel_hold = r.body_targets(
+        {"waist_joint_state": [0.0, 0.1], "lift_joint_state": [0.04]}, target, q, 1 / 30
+    )
+    assert pos_hold.shape == (7,) and vel_hold.shape == (7,)
+    np.testing.assert_allclose(pos_hold[4:], target[4:])
+    np.testing.assert_allclose(vel_hold[4:], 0.0)
+
+    # Supplying base_velocity drives chassis through real-robot sysid response (dead time + accel/lag)
+    cur_t = target.copy()
+    for _ in range(15):  # 0.5 s at 30 Hz (past 0.14 s / 0.10 s dead times)
+        pos_move, vel_move = r.body_targets(
+            {"waist_joint_state": [0.0, 0.1], "lift_joint_state": [0.04], "base_velocity": [0.3, 0.2]},
+            cur_t,
+            cur_t,
+            1 / 30,
+        )
+        cur_t = pos_move.copy()
+    assert pos_move[4] > target[4]
+    assert pos_move[6] > target[6]
+    assert vel_move[4] > 0.0 and vel_move[6] > 0.0
+
+    # Ideal opt-out mode (body_sysid=False) preserves immediate 1-step velocity tracking
+    r_ideal = object.__new__(DexHandLeft)
+    r_ideal.mobile = True
+    r_ideal.body_sysid = False
+    pos_ideal, vel_ideal = r_ideal.body_targets(
+        {"waist_joint_state": [0.0, 0.1], "lift_joint_state": [0.04], "base_velocity": [0.3, 0.2]},
+        target,
+        q,
+        1 / 30,
+    )
+    assert pos_ideal[4] > target[4]
+    assert pos_ideal[6] > target[6]
+    np.testing.assert_allclose(vel_ideal[4:], [0.3, 0.0, 0.2])
+
+    # collect.state_keys still excludes base_velocity for fixed-base WB datasets
+    env = _make_fake_env(body_states=True)
+    env.robot_manager.robot_list[0].body_dims["base_velocity"] = 2
+    assert "base_velocity" not in collect.state_keys(env)
+
+
+def test_unified_g1d_variant_resolution_and_platform_embodiment_merge():
+    import yaml
+
+    from env.robot_manager.robot_config import g1d_spec
+
+    assert g1d_spec.resolve_variant({"robot_name": "g1d"}) == ("g1d", True, None)
+    assert g1d_spec.resolve_variant({"robot_name": "g1d", "mobile": False}) == ("g1d", False, None)
+    assert g1d_spec.resolve_variant({"robot_name": "g1d_mobile"}) == ("g1d", True, None)
+    assert g1d_spec.resolve_variant({"robot_name": "g1d", "calibration": "calibrated"}) == (
+        "g1d_calib",
+        False,
+        "calibrated",
+    )
+    assert g1d_spec.resolve_variant({"robot_name": "g1d", "calibration": "calibrated", "mobile": True}) == (
+        "g1d_calib",
+        True,
+        "calibrated",
+    )
+
+    # Platform scan_embodiments() discovers code embodiments from env/robot_manager/robot_config/*.py
+    configs_dir = ROOT / "env/robot_manager/robot_config"
+    code_embodiments = {p.stem for p in configs_dir.glob("*.py") if not p.stem.startswith("_")}
+    assert "g1d" in code_embodiments
+    assert "g1d_mobile" not in code_embodiments
+
+    cfg = yaml.safe_load((ROOT / "env_cfg/robot/g1d_mobile.yml").read_text())
+    robot_entry = cfg["robots"][0]
+    assert robot_entry["robot_name"] == "g1d"
+    assert robot_entry["mobile"] is True
+
+
+def test_embodiment_shared_helpers_and_registries(tmp_path):
+    import os
+    import types
+    import xml.etree.ElementTree as ET
+
+    from env.robot_manager.inspire_contract import HAND_TARGET_LEAD_RAD
+    from env.robot_manager.registry import ROBOT_CLASS_REGISTRY, ROBOT_CONFIG_REGISTRY
+    from env.robot_manager.robot_class._base import ArmRobot
+    from env.robot_manager.robot_class.franka import Franka
+    from env.robot_manager.robot_class.g1d_dexhands import DexHandLeft
+    from env.robot_manager.robot_class.g1d_inspire import InspireLeft, InspireRight
+    from env.robot_manager.robot_class.x5 import X5
+    from env.robot_manager.robot_config._g1d_common import (
+        apply_urdf_arm_limits,
+        dexhand_usd_dir,
+        native_contact_links,
+        strip_dex1_gripper,
+    )
+
+    # Class hierarchy and registries stay aligned without duplicate definitions
+    assert issubclass(X5, ArmRobot) and X5.default_base_link == "base_link"
+    assert issubclass(Franka, ArmRobot) and Franka.default_base_link == "panda_link0"
+    assert issubclass(G1DLeft, X5)
+    assert issubclass(InspireLeft, DexHandLeft)
+    assert InspireLeft.hand_target_lead_rad == HAND_TARGET_LEAD_RAD
+    assert InspireRight.hand_target_lead_rad == HAND_TARGET_LEAD_RAD
+    assert set(ROBOT_CLASS_REGISTRY) == set(ROBOT_CONFIG_REGISTRY)
+
+    # Every dexhand model has canonical contact links for both sides
+    for model in DEXHAND_MODELS:
+        links = native_contact_links(model)
+        assert set(links) == {"left", "right"}
+        assert len(links["left"]) >= 5 and len(links["right"]) >= 5
+
+    # Read-only fallback USD cache path is PID-isolated across multi-GPU workers
+    ro_dir = tmp_path / "ro_robot"
+    ro_dir.mkdir()
+    os.chmod(ro_dir, 0o555)
+    try:
+        usd_dir = dexhand_usd_dir(ro_dir, "g1d_wuji_hand2_1")
+        assert usd_dir.endswith(f"ofw_robot_usd_g1d_wuji_hand2_1_{os.getpid()}")
+    finally:
+        os.chmod(ro_dir, 0o755)
+
+    # Pure-Python URDF arm limit extraction + Dex1 stripping
+    urdf_root = ET.fromstring(
+        """<robot name="test">
+        <joint name="left_shoulder_pitch_joint" type="revolute"><limit effort="25.0" velocity="3.5"/></joint>
+        <joint name="fixed_mount" type="fixed"><limit effort="999" velocity="999"/></joint>
+        <joint name="other_joint" type="revolute"><limit effort="1.0" velocity="1.0"/></joint>
+        </robot>"""
+    )
+    arm_act = types.SimpleNamespace(joint_names_expr=[".*_shoulder_.*"], effort_limit_sim=None, velocity_limit_sim=None)
+    fake_cfg = types.SimpleNamespace(
+        actuators={"arm": arm_act, "gripper": object()},
+        init_state=types.SimpleNamespace(joint_pos={"left_dex1_finger_joint_1": 0.0, "torso_Joint": 0.0}),
+    )
+    apply_urdf_arm_limits(fake_cfg, urdf_root)
+    assert arm_act.effort_limit_sim == {"left_shoulder_pitch_joint": 25.0}
+    assert arm_act.velocity_limit_sim == {"left_shoulder_pitch_joint": 3.5}
+    strip_dex1_gripper(fake_cfg)
+    assert fake_cfg.init_state.joint_pos == {"torso_Joint": 0.0}
+    assert "gripper" not in fake_cfg.actuators
+
+    # InspireLeft inherits effective_active_limits validation from DexHandTargets
+    ins = object.__new__(InspireLeft)
+    ins.config_key = "left"
+    ins.robot_file = str(ROOT / "real2sim/robot/g1d_inspire_rh56dftp")
+    import json
+
+    contract = json.loads((ROOT / "real2sim/robot/g1d_inspire_rh56dftp/model_contract.json").read_text())
+    ins.gripper_joints_name = list(contract["hands"]["left"]["joints"])
+    lim = ins.hand_limits()
+    assert lim.shape == (6, 2)
+    ins.validate_hand_position(0.5 * (lim[:, 0] + lim[:, 1]))
+    with pytest.raises(ValueError):
+        ins.validate_hand_position(lim[:, 1] + 0.5)

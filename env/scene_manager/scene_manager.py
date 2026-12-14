@@ -136,6 +136,7 @@ class SceneManager:
 
         for env_idx in range(self.num_envs):
             self._set_env_seed(env_idx)
+            self.reload_room(env_idx)
             if self._persistent_bodies:
                 # Create dynamic and articulation objects for CUDA
                 self.spawn_scene_objects(
@@ -473,6 +474,12 @@ class SceneManager:
         room_cfg = self.config[f"env{env_id}"].get("Room")
         if room_cfg is None:
             return
+        source = str(room_cfg)
+        # A Room may carry bodies (free props, doors, articulated fixtures); referencing one into the running
+        # simulation aborts PhysX with CUDA error 700 even on the CPU device. initialize() loads it before the start
+        # and the same Room then stays (its doors and props are not put back between episodes).
+        if getattr(self._rooms[env_id], "source", None) == source:
+            return
 
         self.delete_fixture_prims(env_id, "Room")
 
@@ -481,6 +488,7 @@ class SceneManager:
             usd_path=room_cfg["usd_path"],
             instance_config=room_cfg,
         )
+        self._rooms[env_id].source = source
 
     def reload_table(self, env_id: int):
         """Reset table for the specified environment.

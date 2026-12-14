@@ -14,7 +14,7 @@ description: 按 Real2Sim 数采平台的物体登记（real2sim/objects/<id>/sp
 | 登记（输入） | 平台状态目录 `<asset-server>:/data/platform/state/real2sim/objects/<id>/`：`spec.json`、`reference/*.jpg` | 拷回本机后入库 | 只读；同步到本机，随脚本一起提交 |
 | 生成代码 | `scripts/objects/make_*.py`；任务也要用的几何放 `scripts/objects/<类别>_shape.py`（只依赖 numpy） | 入库 | 新建或修改 |
 | 生成结果 | `Assets/Object/Real2Sim/<id>/`（Real2Sim 物体库；官方物体在 `Object/RoboDojo/`，不是孪生的积木在 `Object/Blocks/`，编号各库共用不重复）（`object.usdz`、`metadata.json`、`description.json`） | 不入库 | 只由脚本写，不手改；不要往 `Assets/` 放要入库的文件 |
-| 渲染预览和检查结果 | `real2sim/objects/<id>/preview/sim.png`、`check.json` | 不入库 | `check_object.py --image-dir` 生成，用 `r2s publish` 发布到平台：平台据此显示渲染图，并在资产装进共享库之前就推进「建模」「尺寸核对」「物理检验」 |
+| 渲染预览和检查结果 | `real2sim/objects/<id>/preview/sim.png`、`check.json` | 不入库 | `check_object.py --image-dir` 生成，用 `publish` 发布到平台：平台据此显示渲染图，并在资产装进共享库之前就推进「建模」「尺寸核对」「物理检验」 |
 | 验证 | Slurm 作业里的隔离目录 `/data/robodojo-runs/<名称>-<时间>/`（登录机上是 `~/robodojo-runs/<名称>-<时间>/`） | 不入库 | 生成到隔离目录的覆盖目录里再检查 |
 | 共享资产库 | `<asset-server>` 长期资产库；平台读 `<asset-server>:/data/robodojo-assets/Assets`，仿真机器用 `asset_client.py sync` 同步整库，或 `pull` 只拉作业要的（Slurm 节点 `robodojo-sim` 的 `SIM_ASSET_NEEDS`） | 不入库 | 只有用户同意后，按 README「改服务器共享资产库」提交、审核 |
 | 登记表 | `real2sim/ASSETS.md`、README「快速开始」第 4 步、`HANDOFF.md` | 入库 | 更新 |
@@ -186,7 +186,7 @@ PYTHONPATH=. python scripts/objects/check_object.py ovl/Rigid/<类别>/<编号> 
 
 - 按 `reference/` 每张照片的视角各渲染一张，和照片并排拼成对照图放进 `preview/`：逐项核对截面形状、肩颈比例、颜色、透明度、把手位置，以及每块标签的位置、大小、颜色和文字。标签缺失或与照片对不上就不算完成，回到第 4 步。
 - 建了泛化变体时，再拼一张本体加全部变体的并排总览图：变体之间要一眼能区分（不能只差一点色相或几毫米），登记没允许变的属性要和本体一致。
-- 把 `preview/` 同步回本机，并发布到平台：`scripts/platform/r2s publish <运行目录>/real2sim/objects/<id>/preview real2sim/objects/<id>/preview`（在哪台机器上都行，经 OBS；被替换的旧文件进 `state/backups/`，发布后自动重新扫描；写 key 和 Slurm token 见 `AGENTS.md`）。这个目录不入库。
+- 把 `preview/` 同步回本机，并发布到平台：`publish <运行目录>/real2sim/objects/<id>/preview real2sim/objects/<id>/preview`（本地保存预览图；被替换的旧文件进 `state/backups/`，发布后自动重新扫描；写 key 和 Slurm token 见 `AGENTS.md`）。这个目录不入库。
 - `preview/check.json` 由 `check_object.py` 写：落地结果（`settle`）、资产的质量、尺寸和 `measurements_mm`。其余物理检验做了哪项，就在里面加 `"checks": {"collision" | "grasp" | "liquid" | "render": "pass" | "fail" | "na"}` 和 `"notes": {项: 依据}`（如「容器口未封，check_cup_beans 保留 100%」「非容器」）；没做的不写，不要为了通过而写 pass。重跑 `check_object.py` 会覆盖这个文件，补写的项要重新加。平台上人工选的结论优先。
 
 ### 9. 登记、提交、交付说明
@@ -209,7 +209,7 @@ PYTHONPATH=. python scripts/objects/check_object.py ovl/Rigid/<类别>/<编号> 
 - 按 README「改服务器共享资产库」：隔离目录验证 → 用读写 API key `asset_client.py submit` 提交**验证过的产物**（目标 id 的目录，`--note` 写清是什么、怎么检查的）→ 仿真平台管理员的 key 提交、检查没有提示时直接入库，其余在「资产 · 资产入库」审核通过 → 仿真后端约 1 分钟内自己同步（页面再等平台重扫 2–3 分钟），集群上 `r2s-asset-pull` 马上能拉 → 在 `HANDOFF.md` 记下提交编号和修订号（`submit` 打印 `published as revision #n` 或 `waiting for review`）。资产库上线前（看 `HANDOFF.md`）仍是旧的五步：征得同意、备份、拷贝并 `diff -r` 确认。
 - 只拷目标 id 的目录。一个脚本会生成整族物体，同族的其他编号不要顺手覆盖。
 - 新 id 不会覆盖已有目录；重建已有物体时先备份原目录。
-- 装好之后：`ASSETS.md`「共享库」一栏改成「已装」；平台直接只读共享库，`scripts/platform/r2s scan`（或在页面点「同步项目数据」）后就能看到。平台会按 `measurements_mm` 自动核对尺寸，物体页的「尺寸 / 质量核对」应当变成通过。
+- 装好之后：`ASSETS.md`「共享库」一栏改成「已装」；平台直接只读共享库，`rescan`（或在页面点「同步项目数据」）后就能看到。平台会按 `measurements_mm` 自动核对尺寸，物体页的「尺寸 / 质量核对」应当变成通过。
 - 没装共享库、但要让平台先看到：发布 `preview/check.json`（`check_object.py` 写的尺寸、质量），平台据此推进建模和尺寸核对。
 
 ## 从公开库批量导入（RSI 的干扰物和实例）

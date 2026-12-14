@@ -14,11 +14,11 @@
 | `state/left_arm_joint_states` 等 | (T, D) float32，取自评估时的 `obs["state"]` |
 | `action/` | 与 `state/` 同名，取自发给 `take_action` 的动作 |
 | `vision/cam_head/colors` 等 | 用 `encode_image_bit` 编码的 JPEG，存成定长字节列 |
-| `vision/<cam>/depths` 等（可选） | 开启 `--record-depth`、`BZF_COLLECT_DEPTH` 或 `observation.vision.depth` 时写入：`(T, H, W)` float32（单位 m，`distance_to_image_plane`），可附 `vision/<cam>/intrinsic_matrix` `(3, 3)`（首帧内参）与 `vision/<cam>/extrinsic_matrices` `(T, 4, 4)`（世界←相机，USD 相机轴向：-z 向前、+y 向上，属性 `convention=usd`）。开 `--annotate` 时每个录制的相机都写这两个矩阵，不开深度也写 |
-| `affordance_2d/<cam>/`（可选） | 开启 `--record-affordance-2d`、`BZF_COLLECT_AFFORDANCE` 或 `observation.vision.affordance` 时写入：`object_bbox_xyxy_norm` `(T, 4)`、`affordance_bbox_xyxy_norm` `(T, 4)`、`keypoints_xy_score` `(T, K, 3)`、`selected_grasp_xy_norm` `(T, 2)`、`heatmap_uint8` `(T, H_hm, W_hm)`。这里的物体框和抓取点与 `annotations/` 的不是同一种，见下文「两种框、两种抓取点」 |
+| `vision/<cam>/depths` 等（可选） | 开启 `--record-depth`、`OFW_COLLECT_DEPTH` 或 `observation.vision.depth` 时写入：`(T, H, W)` float32（单位 m，`distance_to_image_plane`），可附 `vision/<cam>/intrinsic_matrix` `(3, 3)`（首帧内参）与 `vision/<cam>/extrinsic_matrices` `(T, 4, 4)`（世界←相机，USD 相机轴向：-z 向前、+y 向上，属性 `convention=usd`）。开 `--annotate` 时每个录制的相机都写这两个矩阵，不开深度也写 |
+| `affordance_2d/<cam>/`（可选） | 开启 `--record-affordance-2d`、`OFW_COLLECT_AFFORDANCE` 或 `observation.vision.affordance` 时写入：`object_bbox_xyxy_norm` `(T, 4)`、`affordance_bbox_xyxy_norm` `(T, 4)`、`keypoints_xy_score` `(T, K, 3)`、`selected_grasp_xy_norm` `(T, 2)`、`heatmap_uint8` `(T, H_hm, W_hm)`。这里的物体框和抓取点与 `annotations/` 的不是同一种，见下文「两种框、两种抓取点」 |
 | `privileged/` | 我们自己加的扩展字段，只给审计用（例如豆子位置、杯子位姿），训练时不要读。录制器自己加的（2026-11-18 起）：`motion_manipulability_<臂键>`（每帧该臂末端 6×7 雅可比的可操作度 sqrt(det(J Jᵀ))，奇异位形时为 0）、`motion_grip_force_<夹爪>`（每帧两个指垫的接触合力，N，同 `obs["gripper_force"]`）。倒豆 Plus 专家 v7 起（插件 `g1d_pour_beans_plus_limited`；别的倒豆插件不记）加 `phase`（n×2 int8，[左, 右] 手当前所在专家步骤在 `scripts/g1d/cup_to_cup_phases.py` `C2C_PHASES` 里的序号，sidecar `phases` 是名称表），做子任务 / 技能标签的来源 |
 | `tactile/`（可选，`--record-tactile`） | 灵巧手独立触觉观测，严格分流、**严禁将深度换算为牛顿力**：`tactile/physx_elastomer_force/{force_world_n,force_norm_n}`（10 路 PhysX 原生法向接触合力，单位 `N`，float32）与 `tactile/official_tacmap_depth/{depth_m,depth_uint8}`（10 路几何穿透深度，单位 `m` float32 与厂家 `vendor_uint8`，非光学 RGB/FEM） |
-| `annotations/` | 只在 `collect.py --annotate [标签]` 时有（2026-11-26 起，`schema` = `bzf_annotations_v1`，见下文），可以给训练读；它借上面的深度开关拿深度判遮挡，但不写 `vision/<cam>/depths`（要深度图另加 `--record-depth`）；相机参数和深度共用 `vision/<cam>/intrinsic_matrix`、`extrinsic_matrices` |
+| `annotations/` | 只在 `collect.py --annotate [标签]` 时有（2026-11-26 起，`schema` = `ofw_annotations_v1`，见下文），可以给训练读；它借上面的深度开关拿深度判遮挡，但不写 `vision/<cam>/depths`（要深度图另加 `--record-depth`）；相机参数和深度共用 `vision/<cam>/intrinsic_matrix`、`extrinsic_matrices` |
 
 **逐帧标注 `annotations/`**（`scripts/datagen/annotate.py`）：帧与 `state/`、`vision/` 一一对应（动作前的观测），T 为帧数；像素 `(u, v)` 向右、向下，左上像素中心 (0.5, 0.5)；世界是环境系，`collect.py` 只开一个环境，环境原点为 0，和 `vision/<cam>/extrinsic_matrices` 的世界相同。相机用 `vision/<cam>/` 下那两个矩阵：OpenCV 轴向（+z 向前、+y 向下）的世界←相机位姿 = 外参 × diag(1, -1, -1, 1)。只在原始 HDF5 里，不进 LeRobot 发布格式。
 
@@ -57,7 +57,7 @@
 - **机械臂 action**：关节位置目标，30 Hz。仿真在每个动作内部做插值，与真机控制器的跟踪方式不同（见 README「控制对齐」）。
 - **帧对齐**：第 t 帧的图像和 state 都是在执行 `action[t]` 之前采集的。
 - **相机**：`cam_head` 是头部双目的左眼（640×480，fx ≈ 279.5）；`cam_left_wrist`、`cam_right_wrist` 是左、右腕相机（640×480，2026-12-02 起按真机 ChArUco 标定 `sq382j` 对齐为位姿 `[0.0715, 0, 0.0448]`、俯 30°、fx ≈ 298；此前历史数据为宇树名义合同位姿 `[0.0627, 0, 0.0555]`、fx ≈ 314）。都按针孔模型渲染，没有加畸变，腕部主点的偏移也没有建模。
-- **可选深度与 2D Affordance 观测（`obs["vision"][<cam>]`）**：默认关闭以保持零额外开销。开启 `observation.vision.depth` / `BZF_COLLECT_DEPTH` 时，`TiledCaptureManager` / `MujocoCaptureManager` 启用 `distance_to_image_plane`，`ObsManager` 在 `obs["vision"][<cam>]` 注入 `depth`（`(H, W)` float32，单位 m）；开启 `observation.vision.affordance` / `BZF_COLLECT_AFFORDANCE` 时，基于物体实时位姿与 `affordance.json`（若同时有 `depth` 则做遮挡与前景裁切）注入 `obs["vision"][<cam>]["affordance"]`（含 `heatmap`、`heatmap_uint8`、`object_bbox_xyxy_norm`、`affordance_bbox_xyxy_norm`、`keypoints` 等）。`collect.py` 可直接消费 `obs["vision"]` 的 `depth` 与 `affordance`，或在未预计算时从 3D 回退投影。
+- **可选深度与 2D Affordance 观测（`obs["vision"][<cam>]`）**：默认关闭以保持零额外开销。开启 `observation.vision.depth` / `OFW_COLLECT_DEPTH` 时，`TiledCaptureManager` / `MujocoCaptureManager` 启用 `distance_to_image_plane`，`ObsManager` 在 `obs["vision"][<cam>]` 注入 `depth`（`(H, W)` float32，单位 m）；开启 `observation.vision.affordance` / `OFW_COLLECT_AFFORDANCE` 时，基于物体实时位姿与 `affordance.json`（若同时有 `depth` 则做遮挡与前景裁切）注入 `obs["vision"][<cam>]["affordance"]`（含 `heatmap`、`heatmap_uint8`、`object_bbox_xyxy_norm`、`affordance_bbox_xyxy_norm`、`keypoints` 等）。`collect.py` 可直接消费 `obs["vision"]` 的 `depth` 与 `affordance`，或在未预计算时从 3D 回退投影。
 
 ### CAD 生成的 Aurora Lite / G1-WS 变体
 
@@ -91,8 +91,8 @@
 
 - **夹爪**：真机遥操记录里，夹爪读数 0 是全闭、5.4 是全开，除以 5.4 就换到本契约的刻度。这个读数和指尖行程是否成线性，还没有标定过。
 - **腕部相机**：`cam_left_wrist` 永远指左手相机。真机图像服务的 `left_wrist_camera` 流实际是右手相机，部署客户端默认设了 `SWAP_WRISTS=True`；2026-09-21 之前录的真机数据，左右是反的。
-- **腰部关节**：官方 `g1_d.urdf`（v4 照搬）里关节名和转轴对不上：`torso_Joint` 绕 z 轴，是腰偏航（12 号电机 WaistYaw，±155°）；`Yaw_Joint` 绕 y 轴，是腰俯仰（14 号电机 WaistPitch，-2.5° 到 135°）。`waist_joint_state` 按电机顺序 [偏航, 俯仰]；回放真机全身状态时按电机号映射，不要按关节名。
-- **升降柱和底盘**：真机走 `AgvClient`，升降是速度指令 `HeightAdjust`（高度从 `rt/hispeed_state` 读，官方示例用 PD 把目标高度换成速度），底盘是 `Move(vx, 0, vyaw)`。仿真的 `lift_joint_state` 是位置目标，部署端要照官方示例换成速度；真机高度读数的零点和仿真的 0（升降柱最低）是否一致，还没核对。
+- **腰部关节**：官方 `g1_d.urdf`（v4 照搬）里关节名和转轴对不上：`torso_Joint` 绕 z 轴，是腰偏航（12 号电机 WaistYaw，±155°）；`Yaw_Joint` 绕 y 轴，是腰俯仰（14 号电机 WaistPitch，-2.5° 到 135°）。`waist_joint_state` 按电机顺序 [偏航, 俯仰]；回放真机全身状态时按电机号映射，不要按关节名。2026-12-07 起仿真默认按宇树官方 URDF + SDK2 / `unitree_sim_isaaclab` 拆分为 `waist_yaw`（`effort=30 N·m, kp=80, kd=3`）与 `waist_pitch`（`effort=80 N·m, kp=500, kd=12`，`rt/waistpitchcmd`），保持整机 `disable_gravity=True`。
+- **升降柱和底盘**：真机走 `AgvClient`，升降是速度指令 `HeightAdjust`（满速 `76.5 mm/s`，实机 SysID `0.077 m/s`，高度从 `rt/hispeed_state` 读，官方示例 20 Hz PD 把目标高度换成速度），底盘是 `Move(vx, 0, vyaw)`（限幅 `±1.5 m/s`、`±0.6 rad/s`）。2026-12-07 起仿真默认启用宇树真机辨识响应（`env/robot_manager/robot_class/g1d_sysid.py`，源 `unitree_sim_isaaclab` `G1D_SYSID`）：底盘线速度 `delay=0.14 s, gain=1.0, accel=0.35 m/s², decel=1.2 m/s², tau=0.02 s`，角速度 `delay=0.10 s, gain=0.97, accel=1.8 rad/s², decel=4.0 rad/s², tau=0.02 s`，受阻超前上限 `(0.02 m, 0.05 rad)`；升降柱由控制器按 `0.077 m/s` 限速（超前 `0.01 m` 防顶死）并采用宇树稳定求解增益（`kp=1e5, kd=1e3, effort=5000 N, vel=1.0 m/s`）。回放旧数据或需要理想瞬时响应时，可在机器人 YAML 设 `body_sysid: false` 或设置环境变量 `OFW_G1D_SYSID=0`（兼容 `UNITREE_SIM_ALIGN=0`）。仿真的 `lift_joint_state` 仍为位置目标，部署端照官方示例换成速度；真机高度读数的零点和仿真的 0（升降柱最低）是否一致，还没核对。
 - **头部图像**：真机是 1280×480 的左右拼接图（SBS），取左半边对应 `cam_head`。是裁剪还是缩放得到的，还没确认。
 
 ## 旧数据

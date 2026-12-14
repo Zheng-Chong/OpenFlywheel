@@ -507,3 +507,69 @@ def test_verify_idempotent_and_isaac_mode_safe_without_app(tmp_path: Path):
     except ImportError:
         rc = verify_sim.main([str(aff_path), "--asset", str(tmp_path), "--isaac"])
         assert rc == 1
+
+
+def test_multihand_dispatch_from_affordance_and_verify_sim_preserves_dex1_1(tmp_path: Path):
+    verts, faces = make_box_mesh(0.04, 0.06, 0.10)
+    payload = aff.annotate_mesh(
+        verts,
+        faces,
+        asset_id="multi_box",
+        gripper_types=("dex1_1", "sharpa_wave", "wuji_hand2_2"),
+        n_surface_samples=200,
+        max_grasps=6,
+        seed=0,
+    )
+    errs, _ = aff.validate_affordance(payload)
+    assert errs == [], f"Multi-hand validation failed: {errs}"
+    assert len(payload["grasps"]["dex1_1"]) >= 1
+    assert len(payload["grasps"]["sharpa_wave"]) >= 1
+    assert len(payload["grasps"]["wuji_hand2_2"]) >= 1
+    assert "qpos_pre" not in payload["grasps"]["dex1_1"][0]
+
+    # Verify via verify_affordance_sim CLI --dry-run on sharpa_wave preserves dex1_1 untouched
+    aff_path = tmp_path / "affordance.json"
+    out_path = tmp_path / "affordance_verified.json"
+    aff_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    rc = verify_sim.main([str(aff_path), "--gripper", "sharpa_wave", "-o", str(out_path), "--dry-run"])
+    assert rc == 0
+    verified = json.loads(out_path.read_text(encoding="utf-8"))
+    assert verified["grasps"]["dex1_1"] == payload["grasps"]["dex1_1"]
+    assert all("sim_metrics" in g for g in verified["grasps"]["sharpa_wave"])
+    assert any("thumb_force_n" in g["sim_metrics"] for g in verified["grasps"]["sharpa_wave"])
+
+
+def test_validate_dexhand_3pose_and_corrupted_metrics_errors():
+    verts, faces = make_box_mesh(0.04, 0.06, 0.10)
+    payload = aff.annotate_mesh(
+        verts,
+        faces,
+        asset_id="multi_validate",
+        gripper_types=("sharpa_wave",),
+        n_surface_samples=200,
+        max_grasps=4,
+        seed=0,
+    )
+    g0 = payload["grasps"]["sharpa_wave"][0]
+    assert g0["hand_type"] == "sharpa_wave"
+    assert g0["qpos_pre"] == g0["preshape_qpos"]
+    assert g0["qpos_squeeze"] == g0["target_qpos"]
+    assert len(g0["qpos_grasp"]) == 22
+
+    bad_ht = json.loads(json.dumps(payload))
+    bad_ht["grasps"]["sharpa_wave"][0]["hand_type"] = "wrong_hand"
+    assert any("hand_type" in e for e in aff.validate_affordance(bad_ht)[0])
+
+    bad_nrm = json.loads(json.dumps(payload))
+    bad_nrm["grasps"]["sharpa_wave"][0]["contact_normals_local"] = [[2.0, 0.0, 0.0]]
+    assert any("contact_normals_local" in e for e in aff.validate_affordance(bad_nrm)[0])
+
+    bad_q = json.loads(json.dumps(payload))
+    bad_q["grasps"]["sharpa_wave"][0]["qpos_grasp"] = [0.0] * 10
+    assert any("qpos_grasp" in e for e in aff.validate_affordance(bad_q)[0])
+
+    # Minimal PROJECT.md 3-pose payload (qpos_pre/qpos_grasp/qpos_squeeze + grip_fingers) validates cleanly
+    minimal = json.loads(json.dumps(payload))
+    for k in ("preshape_qpos", "target_qpos", "contact_fingers"):
+        minimal["grasps"]["sharpa_wave"][0].pop(k, None)
+    assert aff.validate_affordance(minimal)[0] == []

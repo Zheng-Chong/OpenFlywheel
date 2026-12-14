@@ -53,3 +53,23 @@ class Room(SingleGeometryPrim):
                     from env.scene_manager.objects.room_overrides import apply_room_overrides
 
                     apply_room_overrides(get_current_stage(), prim_path, instance_config)
+                if instance_config.get("static_bodies"):
+                    freeze_bodies(self.prim)
+
+
+def freeze_bodies(root):
+    """Make every rigid body and articulation under `root` (a Room's doors, car doors, free props) a static collider:
+    bodies off, joints off, articulation roots removed. Shots that never touch them then step with the hands' finer
+    PhysX settings, which multi-body room scenes can break (per-iteration external forces gave NaN poses at the
+    first reset)."""
+    from pxr import PhysxSchema, Usd, UsdPhysics
+
+    for prim in Usd.PrimRange(root):
+        if prim.HasAPI(UsdPhysics.ArticulationRootAPI):
+            prim.RemoveAPI(UsdPhysics.ArticulationRootAPI)
+            if prim.HasAPI(PhysxSchema.PhysxArticulationAPI):
+                prim.RemoveAPI(PhysxSchema.PhysxArticulationAPI)
+        if prim.HasAPI(UsdPhysics.RigidBodyAPI):
+            UsdPhysics.RigidBodyAPI(prim).CreateRigidBodyEnabledAttr(False)
+        if prim.IsA(UsdPhysics.Joint):
+            UsdPhysics.Joint(prim).CreateJointEnabledAttr(False)

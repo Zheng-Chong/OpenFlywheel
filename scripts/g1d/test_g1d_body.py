@@ -1,12 +1,23 @@
 """CPU checks for the G1-D body (waist, lift, chassis): action keys <-> joints and the mobile URDF (no Isaac)."""
 
+import os
 from pathlib import Path
+import re
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 import numpy as np
 
-from env.robot_manager.robot_class.g1d import BASE_LEAD, G1DLeft
+from env.robot_manager.robot_class.g1d import BASE_LEAD, BASE_LEAD_IDEAL, G1DLeft
+from env.robot_manager.robot_class.g1d_sysid import (
+    G1D_BODY_IDEAL,
+    G1D_BODY_SYSID,
+    AxisResponseSim,
+    expected_axis_displacement,
+    resolve_body_sysid,
+)
+from env.robot_manager.robot_config import g1d_spec
 from env.robot_manager.robot_config._g1d_trim import (
     BLACK_FACES,
     LIDAR,
@@ -24,38 +35,153 @@ ROOT = Path(__file__).resolve().parents[2]
 DT = 1 / 300
 
 
-def robot(mobile):
-    r = G1DLeft.__new__(G1DLeft)  # body_state / body_targets only read `mobile`
+def robot(mobile, *, body_sysid=True):
+    r = G1DLeft.__new__(G1DLeft)  # body_state / body_targets read `mobile` and `body_sysid`
     r.mobile = mobile
+    r.body_sysid = body_sysid
+    r._base_response = {}
     return r
 
 
 class BodyTests(unittest.TestCase):
-    def test_tabletop_waist_and_lift(self):
+    def test_tabletop_waist_and_lift_ideal(self):
         command = {"waist_joint_state": [0.3, 0.5], "lift_joint_state": [0.2]}
-        pos, vel = robot(False).body_targets(command, np.zeros(4), np.zeros(4), DT)
+        pos, vel = robot(False, body_sysid=False).body_targets(command, np.zeros(4), np.zeros(4), DT)
         np.testing.assert_allclose(pos, [0.3, 0.5, 0.1, 0.1])  # torso_Joint (yaw), Yaw_Joint (pitch), two stages
         np.testing.assert_allclose(vel, 0)
-        state = robot(False).body_state(pos, vel)
+        state = robot(False, body_sysid=False).body_state(pos, vel)
         self.assertEqual(state, {"waist_joint_state": [0.3, 0.5], "lift_joint_state": [0.2]})
 
-    def test_chassis_drives_along_its_heading(self):
+    def test_tabletop_lift_rate_limited_and_anti_windup_in_sysid_mode(self):
+        r = robot(False, body_sysid=True)
+        command = {"waist_joint_state": [0.3, 0.5], "lift_joint_state": [0.2]}
+        target = np.zeros(4)
+        q = np.zeros(4)
+        pos, vel = r.body_targets(command, target, q, DT)
+        step_stage = G1D_BODY_SYSID.lift_max_speed * DT / 2.0
+        np.testing.assert_allclose(pos, [0.3, 0.5, step_stage, step_stage])
+        np.testing.assert_allclose(
+            vel, [0.0, 0.0, G1D_BODY_SYSID.lift_max_speed / 2.0, G1D_BODY_SYSID.lift_max_speed / 2.0]
+        )
+        # Blocked column: target never leads measured height by more than lift_lead (1 cm)
+        blocked_pos, _ = r.body_targets(command, np.array([0.0, 0.0, 0.05, 0.05]), np.zeros(4), DT)
+        np.testing.assert_allclose(blocked_pos[2] + blocked_pos[3], G1D_BODY_SYSID.lift_lead)
+
+    def test_chassis_drives_along_its_heading_ideal(self):
         target = np.array([0, 0, 0.1, 0.1, 0.0, 0.0, np.pi / 2])  # facing +y of the start frame
         command = {"waist_joint_state": [0, 0], "lift_joint_state": [0.2], "base_velocity": [1.0, 0.3]}
-        pos, vel = robot(True).body_targets(command, target, target, DT)
+        pos, vel = robot(True, body_sysid=False).body_targets(command, target, target, DT)
         np.testing.assert_allclose(vel[4:], [0, 1.0, 0.3], atol=1e-12)
         np.testing.assert_allclose(pos[4:], target[4:] + vel[4:] * DT)
-        state = robot(True).body_state(pos, vel)
+        state = robot(True, body_sysid=False).body_state(pos, vel)
         np.testing.assert_allclose(state["base_velocity"], [1.0, 0.3], atol=1e-5)  # chassis frame, yaw one step on
         np.testing.assert_allclose(state["base_pose"], pos[4:])
 
-    def test_chassis_clips_to_official_limits_and_stalls_when_blocked(self):
+    def test_chassis_clips_to_official_limits_and_stalls_when_blocked_ideal(self):
         target = np.zeros(7)
         command = {"waist_joint_state": [0, 0], "lift_joint_state": [0], "base_velocity": [5.0, -2.0]}
-        _, vel = robot(True).body_targets(command, target, target, DT)
+        _, vel = robot(True, body_sysid=False).body_targets(command, target, target, DT)
         np.testing.assert_allclose(vel[4:], [1.5, 0, -0.6])
-        blocked = robot(True).body_targets(command, target + [0, 0, 0, 0, 0.5, 0, 0], target, 1.0)[0]
-        np.testing.assert_allclose(blocked[4:], target[4:] + [BASE_LEAD[0], 0, -BASE_LEAD[2]])
+        blocked = robot(True, body_sysid=False).body_targets(command, target + [0, 0, 0, 0, 0.5, 0, 0], target, 1.0)[0]
+        np.testing.assert_allclose(blocked[4:], target[4:] + [BASE_LEAD_IDEAL[0], 0, -BASE_LEAD_IDEAL[2]])
+
+    def test_chassis_sysid_delay_asymmetric_slew_gain_and_reset(self):
+        r = robot(True, body_sysid=True)
+        target = np.zeros(7)
+        # Linear dead time is 0.14 s (42 steps at 300 Hz); angular dead time is 0.10 s (30 steps).
+        cmd = {"waist_joint_state": [0.0, 0.0], "lift_joint_state": [0.0], "base_velocity": [1.0, 0.5]}
+        vx_hist, vyaw_hist = [], []
+        for _ in range(900):  # 3.0 s: exceeds 0.14 + 1.0/0.35 = 3.0 s ramp
+            pos, vel = r.body_targets(cmd, target, target, DT, env_idx=0)
+            target = pos.copy()
+            yaw = target[6]
+            vx_hist.append(vel[4] * np.cos(yaw) + vel[5] * np.sin(yaw))
+            vyaw_hist.append(vel[6])
+        self.assertEqual(vx_hist[41], 0.0)
+        self.assertGreater(vx_hist[42], 0.0)
+        self.assertEqual(vyaw_hist[29], 0.0)
+        self.assertGreater(vyaw_hist[30], 0.0)
+        # Steady-state gains: linear 1.0, angular 0.97
+        self.assertAlmostEqual(vx_hist[-1], 1.0, delta=0.03)
+        self.assertAlmostEqual(vyaw_hist[-1], 0.5 * 0.97, delta=0.005)
+        # Braking decel (1.2 m/s^2) is much faster than acceleration (0.35 m/s^2)
+        stop_cmd = {"waist_joint_state": [0.0, 0.0], "lift_joint_state": [0.0], "base_velocity": [0.0, 0.0]}
+        stop_vx = []
+        for _ in range(360):  # 1.2 s (dead time 0.14 + decel 1.0/1.2 = 0.833 + lag)
+            pos, vel = r.body_targets(stop_cmd, target, target, DT, env_idx=0)
+            target = pos.copy()
+            yaw = target[6]
+            stop_vx.append(vel[4] * np.cos(yaw) + vel[5] * np.sin(yaw))
+        self.assertLess(abs(stop_vx[-1]), 1e-3)
+        # Reset clears delay queues and filter state cleanly
+        r.reset_body_state()
+        _, vel_after_reset = r.body_targets(cmd, np.zeros(7), np.zeros(7), DT, env_idx=0)
+        np.testing.assert_allclose(vel_after_reset[4:], 0.0)
+
+    def test_chassis_sysid_clips_to_official_limits_and_stalls_within_base_lead(self):
+        r = robot(True, body_sysid=True)
+        cmd = {"waist_joint_state": [0.0, 0.0], "lift_joint_state": [0.0], "base_velocity": [5.0, -2.0]}
+        target = np.zeros(7)
+        for _ in range(1500):  # 5 s: reaches full clipped steady state (1.5 m/s, -0.6 * 0.97 rad/s)
+            pos, vel = r.body_targets(cmd, target, target, DT)
+            target = pos.copy()
+        self.assertAlmostEqual(float(np.hypot(vel[4], vel[5])), 1.5, delta=1e-3)
+        self.assertAlmostEqual(float(vel[6]), -0.6 * G1D_BODY_SYSID.angular.gain, delta=1e-3)
+        blocked, _ = r.body_targets(cmd, np.array([0, 0, 0, 0, 0.5, 0.5, -0.5]), np.zeros(7), DT)
+        np.testing.assert_allclose(blocked[4:], [BASE_LEAD[0], BASE_LEAD[1], -BASE_LEAD[2]])
+
+    def test_sysid_toggle_and_actuators_split_waist(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("OFW_G1D_SYSID", None)
+            os.environ.pop("UNITREE_SIM_ALIGN", None)
+            self.assertTrue(resolve_body_sysid())
+            self.assertFalse(resolve_body_sysid({"body_sysid": False}))
+        with mock.patch.dict(os.environ, {"OFW_G1D_SYSID": "0"}, clear=False):
+            self.assertFalse(resolve_body_sysid())
+            self.assertTrue(resolve_body_sysid({"body_sysid": True}))  # YAML overrides env var
+        sysid_act = g1d_spec.actuators(mobile=True, body_sysid=True)
+        self.assertIn("waist_yaw", sysid_act)
+        self.assertIn("waist_pitch", sysid_act)
+        self.assertNotIn("waist", sysid_act)
+        self.assertEqual(sysid_act["waist_yaw"].effort_limit_sim, 30.0)
+        self.assertEqual(sysid_act["waist_yaw"].stiffness, 80.0)
+        self.assertEqual(sysid_act["waist_yaw"].damping, 3.0)
+        self.assertEqual(sysid_act["waist_pitch"].effort_limit_sim, 80.0)
+        self.assertEqual(sysid_act["waist_pitch"].stiffness, 500.0)
+        self.assertEqual(sysid_act["waist_pitch"].damping, 12.0)
+        self.assertEqual(sysid_act["lift"].velocity_limit_sim, 1.0)
+        self.assertEqual(sysid_act["lift"].stiffness, 1e5)
+        ideal_act = g1d_spec.actuators(mobile=True, body_sysid=False)
+        self.assertIn("waist", ideal_act)
+        self.assertEqual(ideal_act["waist"].stiffness, G1D_BODY_IDEAL.waist_yaw_stiffness)
+        self.assertAlmostEqual(ideal_act["lift"].velocity_limit_sim, 0.0765 / 2)
+        # expected_axis_displacement matches AxisResponseSim integration
+        sim = AxisResponseSim(G1D_BODY_SYSID.linear, dt=DT)
+        manual = sum(sim.step(-0.3, DT) * DT for _ in range(600))
+        self.assertAlmostEqual(expected_axis_displacement(-0.3, 2.0, G1D_BODY_SYSID.linear, dt=DT), manual, places=9)
+
+    def test_wbc_arm_drives_cover_all_arm_joints_and_preserve_limits(self):
+        arm_override = g1d_spec.WBC_ARM_DRIVES["arm"]
+        self.assertEqual(set(arm_override), {"stiffness", "damping", "armature"})
+        for field in ("stiffness", "damping", "armature"):
+            mapping = arm_override[field]
+            for jname in g1d_spec.ARM_JOINT_NAMES:
+                matches = [pat for pat in mapping if re.fullmatch(pat, jname)]
+                self.assertEqual(len(matches), 1, (field, jname, matches))
+        base_arm = g1d_spec.actuators(mobile=True)["arm"]
+        wbc_arm = base_arm.replace(**arm_override)
+        self.assertEqual(wbc_arm.joint_names_expr, base_arm.joint_names_expr)
+        self.assertEqual(wbc_arm.effort_limit_sim, base_arm.effort_limit_sim)
+        self.assertEqual(wbc_arm.velocity_limit_sim, base_arm.velocity_limit_sim)
+        for pat, arm_iner in wbc_arm.armature.items():
+            if "wrist_(pitch|yaw)" in pat:
+                self.assertAlmostEqual(wbc_arm.stiffness[pat], 16.7783, places=3)
+                self.assertAlmostEqual(wbc_arm.damping[pat], 1.0681, places=3)
+                self.assertAlmostEqual(arm_iner, 0.00425, places=6)
+            else:
+                self.assertAlmostEqual(wbc_arm.stiffness[pat], 14.2506, places=3)
+                self.assertAlmostEqual(wbc_arm.damping[pat], 0.9072, places=3)
+                self.assertAlmostEqual(arm_iner, 0.003609725, places=9)
 
     def test_mobile_urdf_puts_the_chassis_on_planar_joints(self):
         urdf = mobile_urdf(ET.parse(ROOT / "real2sim/robot/g1d_v4" / V4_URDF).getroot())

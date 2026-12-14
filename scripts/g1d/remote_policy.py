@@ -34,6 +34,105 @@ ENV_KEY = "ROBODOJO_REMOTE_POLICY"  # JSON config for the in-process policy; sur
 RAW_OPEN = 5.4  # Dex1 reading when fully open; sim gripper state and command are 0 closed .. 1 open
 SETTLE = 10  # steps the --init-joints start is held before the episode's frames count
 CAMERAS = {"cam_head": "head_left", "cam_left_wrist": "wrist_left", "cam_right_wrist": "wrist_right"}
+RENDER_MODES = ("chunk", "full")
+_LOCAL_VIDEO_COUNTS: dict[str, int] = {}
+
+
+def _parse_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    s = str(value).strip().lower()
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off", ""):
+        return False
+    raise ValueError(f"invalid boolean value: {value!r}")
+
+
+def _get_obs(env, *, render_cameras: bool = True):
+    """Fetch observation; skip RTX camera rendering inside action chunks when render_cameras=False."""
+    if render_cameras:
+        return env.get_obs()
+    state_only = getattr(env, "get_obs_state_only", None)
+    if callable(state_only):
+        return state_only()
+    get_batch = getattr(env, "get_obs_batch", None)
+    if callable(get_batch):
+        try:
+            return get_batch(env_idx_list=[0], render_cameras=False)[0]
+        except TypeError:
+            pass
+    try:
+        return env.get_obs(render_cameras=False)
+    except TypeError:
+        return env.get_obs()
+
+
+def _resolve_video_plan(env, output: Path, cfg: dict):
+    """Decide whether this episode records video and whether intermediate steps render cameras.
+
+    Returns ``(render_mode, record_this_episode, full_rate_render, video_on_fail, refund_fn)``.
+    """
+    render_mode = str(cfg.get("render_mode") or "chunk").strip().lower()
+    if render_mode not in RENDER_MODES:
+        raise ValueError(f"render_mode must be one of {RENDER_MODES}, got {render_mode!r}")
+    video_on_fail = _parse_bool(cfg.get("video_on_fail", False))
+    raw_limit = cfg.get("video_limit", None)
+    if raw_limit is None:
+        eff_limit = -1 if (render_mode == "full" or video_on_fail) else 0
+    else:
+        eff_limit = int(raw_limit)
+
+    base_record = bool(getattr(env, "_base_record_video", getattr(env, "record_video", False)))
+    queue = getattr(getattr(env, "seed_manager", None), "queue", None)
+    active_item = getattr(env, "active_eval_item", None)
+    item_id = active_item.get("item_id") if isinstance(active_item, dict) else None
+    budget_key = str(output.resolve())
+
+    reserved = False
+    if base_record and eff_limit != 0:
+        if queue is not None and hasattr(queue, "reserve_video_slot"):
+            try:
+                reserved = bool(queue.reserve_video_slot(eff_limit, item_id=item_id))
+            except TypeError:
+                reserved = bool(queue.reserve_video_slot(eff_limit))
+        elif eff_limit < 0:
+            reserved = True
+        else:
+            used = _LOCAL_VIDEO_COUNTS.get(budget_key, 0)
+            if used < eff_limit:
+                _LOCAL_VIDEO_COUNTS[budget_key] = used + 1
+                reserved = True
+
+    def refund():
+        nonlocal reserved
+        if not reserved:
+            return
+        reserved = False
+        if eff_limit <= 0:
+            return
+        if queue is not None and hasattr(queue, "refund_video_slot"):
+            try:
+                queue.refund_video_slot(item_id=item_id)
+            except TypeError:
+                queue.refund_video_slot()
+        else:
+            cur = _LOCAL_VIDEO_COUNTS.get(budget_key, 0)
+            if cur > 0:
+                _LOCAL_VIDEO_COUNTS[budget_key] = cur - 1
+
+    record_this_episode = bool(base_record and reserved)
+    full_rate_render = (render_mode == "full") or (record_this_episode and not video_on_fail and eff_limit > 0)
+
+    if hasattr(env, "record_video"):
+        env.record_video = record_this_episode
+    if hasattr(env, "discard_episode_video"):
+        env.discard_episode_video = False
+    if hasattr(env, "video_fps_override"):
+        # Chunk-keyframe videos render 1 frame per action chunk; encode at ~2 fps so playback is watchable.
+        env.video_fps_override = 2 if (record_this_episode and not full_rate_render) else None
+
+    return render_mode, record_this_episode, full_rate_render, video_on_fail, refund
 
 
 def codec():
@@ -154,89 +253,186 @@ def episode_prompt(env, obs, plugin, prompts, layout_id):
 def run_episode(env, plugin, output, cfg):
     from websockets.sync.client import connect
 
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
     layout_id = env.current_env_seed_map[0]
     sidecar = output / f"episode_{layout_id:06d}.json"
     if plugin is not None:
         env.end_on_success = False  # strict acceptance needs the beans settled after the task check fires
         env.step_lim = plugin.STEP_LIM
-    start = (cfg.get("init_joints") or {}).get(str(layout_id))
-    if start is not None:
-        settle = cfg.get("settle_steps", SETTLE)
-        env.step_lim += settle
-        place_arms(env, arm_keys(env), start, cfg["close_below"], settle)
-    episode = plugin.Episode(env) if plugin is not None else None
-    obs = env.get_obs()
-    task_name = plugin.TASK if plugin is not None else cfg.get("task") or getattr(env, "task_name", "")
-    mode = "datagen_plugin" if plugin is not None else "task_reward"
-    result = dict(task=task_name, acceptance_mode=mode, layout_seed=int(env.eval_seed))
-    if plugin is not None:
-        result["acceptance_version"] = plugin.ACCEPTANCE
-    result.update(layout_id=layout_id, server=cfg["server"], close_below=cfg["close_below"])
-    prompt, source = episode_prompt(env, obs, plugin, cfg.get("prompts"), layout_id)
-    result.update(smooth_sigma=cfg["smooth_sigma"], blend_steps=cfg["blend_steps"], start_joints=start)
-    result.update(prompt=prompt, prompt_source=source)
-    if episode is not None and episode.reject:
-        result.update(accepted=False, reason=episode.reject, **episode.summary())
-        sidecar.write_text(json.dumps(result, indent=2) + "\n")
-        env.success[0], env.end_flag[0] = False, True
-        return
-    keys = arm_keys(env)
-    packb, unpackb = codec()
-    frames, stable, infer = 0, 0, []
-    # joint16 (raw gripper units): state, server row, sent row; fingers: both finger joints of each gripper (m)
-    trace = dict(state=[], raw=[], command=[], chunk=[], fingers=[])
-    last = None
-    with connect(cfg["server"], max_size=None, compression=None, open_timeout=60) as ws:
-        meta = unpackb(ws.recv())
-        while frames < env.step_lim and (plugin is None or stable < plugin.HOLD) and not env.end_flag[0]:
-            t0 = time.monotonic()
-            ws.send(packb(request(env, obs, keys, prompt)))
-            reply = ws.recv()
-            if isinstance(reply, str):
-                raise RuntimeError(f"policy server error:\n{reply}")
-            infer.append(time.monotonic() - t0)
-            raw = np.asarray(unpackb(reply)["actions"], np.float64)
-            for raw_row, row in zip(raw, smooth_chunk(raw, last, cfg["smooth_sigma"], cfg["blend_steps"])):
-                trace["state"].append(joint16(obs, keys))
-                trace["raw"].append(raw_row)
-                trace["command"].append(row)
-                trace["chunk"].append(len(infer) - 1)
-                trace["fingers"].append(finger_joints(env))
-                last = row
-                env.take_action(to_action(row, keys, cfg["close_below"]))
-                obs = env.get_obs()
-                frames += 1
-                stable = (stable + 1 if episode.step() else 0) if episode is not None else 0
-                if frames >= env.step_lim or (plugin is not None and stable >= plugin.HOLD) or env.end_flag[0]:
-                    break
-    if plugin is None and 0 in getattr(env, "unstable_envs", ()):
-        result.update(accepted=False, task_success=False, reason="unstable", frames=frames)
-        sidecar.write_text(json.dumps(result, indent=2) + "\n")
-        return
-    task_ok = bool(env.task_success[0])
-    accepted = (stable >= plugin.HOLD) if plugin is not None else task_ok
-    result.update(
-        accepted=accepted,
-        task_success=task_ok,
-        frames=frames,
-        stable_frames=stable,
-        chunks=len(infer),
-        mean_chunk_seconds=float(np.mean(infer)) if infer else None,
-        policy=meta.get("policy"),
-        action_horizon=meta.get("action_horizon"),
-        **(episode.summary() if episode is not None else {}),
+    render_mode, record_this_episode, full_rate_render, video_on_fail, refund_video = _resolve_video_plan(
+        env, output, cfg
     )
-    sidecar.write_text(json.dumps(result, indent=2) + "\n")
-    np.savez_compressed(sidecar.with_suffix(".npz"), **{k: np.asarray(v) for k, v in trace.items()})
-    env.success[0], env.end_flag[0] = task_ok, True
-    print(f"[remote_policy] layout {layout_id}: task={task_ok} strict={accepted} mode={mode} frames={frames}")
+    try:
+        start = (cfg.get("init_joints") or {}).get(str(layout_id))
+        if start is not None:
+            settle = cfg.get("settle_steps", SETTLE)
+            env.step_lim += settle
+            place_arms(env, arm_keys(env), start, cfg["close_below"], settle)
+        episode = plugin.Episode(env) if plugin is not None else None
+        task_name = plugin.TASK if plugin is not None else cfg.get("task") or getattr(env, "task_name", "")
+        mode = "datagen_plugin" if plugin is not None else "task_reward"
+        result = dict(task=task_name, acceptance_mode=mode, layout_seed=int(env.eval_seed))
+        if plugin is not None:
+            result["acceptance_version"] = plugin.ACCEPTANCE
+        result.update(layout_id=layout_id, server=cfg["server"], close_below=cfg["close_below"])
+        result.update(smooth_sigma=cfg["smooth_sigma"], blend_steps=cfg["blend_steps"], start_joints=start)
+        result.update(render_mode=render_mode)
+        if episode is not None and episode.reject:
+            prompt, source = episode_prompt(env, {}, plugin, cfg.get("prompts"), layout_id)
+            result.update(prompt=prompt, prompt_source=source)
+            if hasattr(env, "discard_episode_video"):
+                env.discard_episode_video = True
+            refund_video()
+            result.update(accepted=False, reason=episode.reject, video_saved=False, **episode.summary())
+            sidecar.write_text(json.dumps(result, indent=2) + "\n")
+            env.success[0], env.end_flag[0] = False, True
+            return
+
+        ep_t0 = time.monotonic()
+        sim_step_s, render_obs_s, rendered_frames = 0.0, 0.0, 0
+        keys = arm_keys(env)
+        packb, unpackb = codec()
+        frames, stable, infer = 0, 0, []
+        # joint16 (raw gripper units): state, server row, sent row; fingers: both finger joints of each gripper (m)
+        trace = dict(state=[], raw=[], command=[], chunk=[], fingers=[])
+        last = None
+        with connect(cfg["server"], max_size=None, compression=None, open_timeout=60) as ws:
+            meta = unpackb(ws.recv())
+            if record_this_episode and not full_rate_render and hasattr(env, "video_fps_override"):
+                collect_freq = getattr(getattr(env, "obs_manager", None), "collect_freq", None)
+                horizon = meta.get("action_horizon") if isinstance(meta, dict) else None
+                try:
+                    if collect_freq and horizon and float(collect_freq) > 0 and float(horizon) > 0:
+                        env.video_fps_override = max(1, int(round(float(collect_freq) / float(horizon))))
+                except (TypeError, ValueError):
+                    pass
+            t_obs = time.monotonic()
+            obs = _get_obs(env, render_cameras=True)
+            render_obs_s += time.monotonic() - t_obs
+            rendered_frames += 1
+            prompt, source = episode_prompt(env, obs, plugin, cfg.get("prompts"), layout_id)
+            result.update(prompt=prompt, prompt_source=source)
+            while frames < env.step_lim and (plugin is None or stable < plugin.HOLD) and not env.end_flag[0]:
+                t0 = time.monotonic()
+                ws.send(packb(request(env, obs, keys, prompt)))
+                reply = ws.recv()
+                if isinstance(reply, str):
+                    raise RuntimeError(f"policy server error:\n{reply}")
+                infer.append(time.monotonic() - t0)
+                raw = np.asarray(unpackb(reply)["actions"], np.float64)
+                chunk_len = len(raw)
+                if chunk_len == 0:
+                    raise RuntimeError("policy server returned an empty action chunk")
+                smoothed = smooth_chunk(raw, last, cfg["smooth_sigma"], cfg["blend_steps"])
+                for step_idx, (raw_row, row) in enumerate(zip(raw, smoothed)):
+                    trace["state"].append(joint16(obs, keys))
+                    trace["raw"].append(raw_row)
+                    trace["command"].append(row)
+                    trace["chunk"].append(len(infer) - 1)
+                    trace["fingers"].append(finger_joints(env))
+                    last = row
+                    t_sim = time.monotonic()
+                    env.take_action(to_action(row, keys, cfg["close_below"]))
+                    frames += 1
+                    stable = (stable + 1 if episode.step() else 0) if episode is not None else 0
+                    sim_step_s += time.monotonic() - t_sim
+                    done = frames >= env.step_lim or (plugin is not None and stable >= plugin.HOLD) or env.end_flag[0]
+                    is_chunk_end = step_idx + 1 == chunk_len
+                    already_rendered_end = bool(
+                        done and getattr(env, "_last_frame_rendered", None) and env._last_frame_rendered[0]
+                    )
+                    if already_rendered_end:
+                        rendered_frames += 1
+                        last_dts = getattr(env, "_last_frame_render_seconds", None)
+                        dt_last = float(last_dts[0]) if last_dts else 0.0
+                        if dt_last > 0:
+                            sim_step_s = max(0.0, sim_step_s - dt_last)
+                            render_obs_s += dt_last
+                    need_render = (
+                        (full_rate_render and not done)
+                        or (is_chunk_end and not done)
+                        or (done and record_this_episode and not already_rendered_end)
+                    )
+                    if not done or need_render:
+                        t_obs = time.monotonic()
+                        obs = _get_obs(env, render_cameras=need_render)
+                        dt_obs = time.monotonic() - t_obs
+                        if need_render:
+                            render_obs_s += dt_obs
+                            rendered_frames += 1
+                        else:
+                            sim_step_s += dt_obs
+                    if done:
+                        break
+        if plugin is None and 0 in getattr(env, "unstable_envs", ()):
+            if hasattr(env, "discard_episode_video"):
+                env.discard_episode_video = True
+            refund_video()
+            result.update(accepted=False, task_success=False, reason="unstable", frames=frames, video_saved=False)
+            sidecar.write_text(json.dumps(result, indent=2) + "\n")
+            return
+        task_ok = bool(env.task_success[0])
+        accepted = (stable >= plugin.HOLD) if plugin is not None else task_ok
+        keep_video = bool(record_this_episode and (not video_on_fail or not accepted))
+        if record_this_episode and not keep_video:
+            if hasattr(env, "discard_episode_video"):
+                env.discard_episode_video = True
+            refund_video()
+        infer_total_s = float(sum(infer))
+        ep_total_s = time.monotonic() - ep_t0
+        n_chunks = len(infer)
+        result.update(
+            accepted=accepted,
+            task_success=task_ok,
+            frames=frames,
+            rendered_frames=rendered_frames,
+            video_saved=keep_video,
+            stable_frames=stable,
+            chunks=n_chunks,
+            mean_chunk_seconds=float(np.mean(infer)) if infer else None,
+            sim_step_seconds=round(sim_step_s, 6),
+            render_obs_seconds=round(render_obs_s, 6),
+            infer_seconds=round(infer_total_s, 6),
+            episode_seconds=round(ep_total_s, 6),
+            mean_sim_step_ms=round(sim_step_s / frames * 1000.0, 3) if frames else None,
+            mean_render_obs_ms=round(render_obs_s / rendered_frames * 1000.0, 3) if rendered_frames else None,
+            mean_infer_chunk_ms=round(infer_total_s / n_chunks * 1000.0, 3) if n_chunks else None,
+            mean_sim_chunk_ms=round((sim_step_s + render_obs_s) / n_chunks * 1000.0, 3) if n_chunks else None,
+            policy=meta.get("policy"),
+            action_horizon=meta.get("action_horizon"),
+            **(episode.summary() if episode is not None else {}),
+        )
+        sidecar.write_text(json.dumps(result, indent=2) + "\n")
+        np.savez_compressed(sidecar.with_suffix(".npz"), **{k: np.asarray(v) for k, v in trace.items()})
+        env.success[0], env.end_flag[0] = task_ok, True
+        print(
+            f"[remote_policy] layout {layout_id}: task={task_ok} strict={accepted} mode={mode} "
+            f"frames={frames} rendered={rendered_frames} render_mode={render_mode}"
+        )
+    except BaseException:
+        if hasattr(env, "discard_episode_video"):
+            env.discard_episode_video = True
+        refund_video()
+        raise
 
 
 def eval_one_episode(TASK_ENV, model_client):
     """Policy entry for main.py --policy_module scripts.g1d.remote_policy."""
     cfg = json.loads(os.environ[ENV_KEY])
-    plugin = importlib.import_module(cfg["plugin"]) if cfg.get("plugin") else None
-    run_episode(TASK_ENV, plugin, Path(cfg["output"]), cfg)
+    item = getattr(TASK_ENV, "active_eval_item", None)
+    if item is not None:
+        output = Path(item["output"])
+        item_plugin = item.get("plugin")
+        if item_plugin and "." not in item_plugin:
+            item_plugin = f"scripts.datagen.plugins.{item_plugin}"
+        plugin = importlib.import_module(item_plugin) if item_plugin else None
+        ep_cfg = {**cfg, "task": item.get("task") or cfg.get("task")}
+    else:
+        output = Path(cfg["output"])
+        plugin = importlib.import_module(cfg["plugin"]) if cfg.get("plugin") else None
+        ep_cfg = cfg
+    run_episode(TASK_ENV, plugin, output, ep_cfg)
 
 
 def main():
@@ -254,6 +450,25 @@ def main():
     parser.add_argument("--smooth-sigma", type=float, default=0.0, help="Gaussian sigma (actions) over each chunk")
     parser.add_argument("--blend-steps", type=int, default=0, help="rows blended from the previous command")
     parser.add_argument(
+        "--render-mode",
+        choices=RENDER_MODES,
+        default="chunk",
+        help="chunk: skip intermediate RTX renders inside action chunks (default); full: render every action step",
+    )
+    parser.add_argument(
+        "--video-limit",
+        type=int,
+        default=None,
+        help="Max MP4 videos to save (0=none, -1=all, N>0=first N episodes; default: 0 in chunk mode, all in full)",
+    )
+    parser.add_argument(
+        "--video-on-fail",
+        nargs="?",
+        const="1",
+        default="0",
+        help="Keep MP4 videos only for failed episodes (flag or 0/1)",
+    )
+    parser.add_argument(
         "--init-joints", type=Path, help="JSON {layout id: [L7, R7] arm joints}: each listed episode starts there"
     )
     parser.add_argument(
@@ -268,28 +483,38 @@ def main():
         "--plugin", help="plugin under scripts/datagen/plugins for the acceptance (default: the task's)"
     )
     args, remaining = parser.parse_known_args()
-    files = layout_files(args.env_cfg, args.seed, args.task)
-    wanted = [int(i) for i in args.layout_ids.split(",") if i.strip()] or range(len(files))
+    eval_queue_path = os.environ.get("OFW_EVAL_QUEUE", "").strip()
     args.output.mkdir(parents=True, exist_ok=True)
-    todo = [i for i in wanted if not (args.output / f"episode_{i:06d}.json").exists()]
-    if not todo:
-        print(f"[remote_policy] nothing left to evaluate in {args.output}")
-        return
+    todo: list[int] = []
+    if not eval_queue_path:
+        files = layout_files(args.env_cfg, args.seed, args.task)
+        wanted = [int(i) for i in args.layout_ids.split(",") if i.strip()] or range(len(files))
+        todo = [i for i in wanted if not (args.output / f"episode_{i:06d}.json").exists()]
+        if not todo:
+            print(f"[remote_policy] nothing left to evaluate in {args.output}")
+            return
     has_plugin = (ROOT / "scripts" / "datagen" / "plugins" / f"{args.task}.py").is_file()
     cfg = dict(
         plugin=plugin_name(args.plugin) if args.plugin else plugin_name(args.task) if has_plugin else None,
         task=args.task,
         output=str(args.output.resolve()),
         server=args.server,
+        render_mode=args.render_mode,
+        video_limit=args.video_limit,
+        video_on_fail=_parse_bool(args.video_on_fail),
     )
     cfg.update(close_below=args.close_below, smooth_sigma=args.smooth_sigma, blend_steps=args.blend_steps)
     cfg.update(init_joints=json.loads(args.init_joints.read_text()) if args.init_joints else None)
     cfg.update(settle_steps=args.settle_steps)
     cfg.update(prompts=json.loads(args.prompts.read_text()) if args.prompts else None)
     os.environ[ENV_KEY] = json.dumps(cfg)
-    os.environ["EVAL_NUM"] = str(len(todo))
+    if not eval_queue_path:
+        os.environ["EVAL_NUM"] = str(len(todo))
     sys.argv = [str(ROOT / "src/eval_client/main.py"), "--env_cfg_type", args.env_cfg, "--task_name", args.task]
-    sys.argv += ["--seed", str(args.seed), "--layout_ids", ",".join(map(str, todo)), *remaining]
+    sys.argv += ["--seed", str(args.seed)]
+    if not eval_queue_path:
+        sys.argv += ["--layout_ids", ",".join(map(str, todo))]
+    sys.argv += [*remaining]
     if "--device_id" not in remaining:
         sys.argv += ["--device_id", "0"]
     sys.argv += ["--policy_name", args.policy_name, "--port", "0", "--policy_module", "scripts.g1d.remote_policy"]

@@ -5,7 +5,7 @@ reference stand, its instruction and target cup, where the real right hand close
 the target (FK of the recorded joints from the fitted base, gripper pad points), and its first-frame arm joints.
 The L0 benchmark layouts and the collection rounds' layouts (prepare_pour_half_layouts.py) are made from it.
 
-Inputs (DSW: /mnt/data/datasets/G1D-自采数据/G1D-PourBeansEps380):
+Inputs (DSW: /data/datasets/G1D-自采数据/G1D-PourBeansEps380):
     states.npz   per frame: ep, fr, s = observation.state (23: arms 14, then grippers at 17 (left), 18 (right));
                  `python scripts/g1d/eps380_episodes.py extract <dataset> states.npz` (needs pyarrow)
     real2sim/tasks/g1d_pour_beans_half_cup/stand.json
@@ -59,6 +59,7 @@ def extract(dataset, out):
 
 def rows(states, tasks_file):
     from real2sim.scene3_pour_pack.motion.kinematics import G1Kinematics
+
     from scripts.scenes.overlay import load_yaml, pose
 
     robot = load_yaml(ROOT / "env_cfg/robot/g1d_lab.yml")["robots"][0]

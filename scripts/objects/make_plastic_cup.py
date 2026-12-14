@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Frosted translucent plastic tumblers (plain rounded lip, no handle) from platform registrations, as `Rigid` assets.
 
-- plastic_cup/00001: Real2Sim platform registration real2sim/objects/Rigid/plastic_cup/00001 (spec.json, by 种政,
+- plastic_cup/00001: Real2Sim platform registration real2sim/objects/Rigid/plastic_cup/00001 (spec.json, by contributor,
   2026-10-28 11:05:02): translucent blue PP cup, 24 g, 开口外径 80.2 mm, 底部直径 54.8 mm, 高度 132.6 mm (measured).
   From the three photos: frosted (matte) sky-blue PP that lets light through, straight tapered wall, plain rounded
   lip, small rounded outer bottom edge, flat inner bottom with a step ring where it meets the wall. Wall thickness

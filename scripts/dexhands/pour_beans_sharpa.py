@@ -7,7 +7,7 @@ radius-adapted thumb-first wrap (from cup_grasp_demo.py), lift via coordinated l
 pour by rolling the source cup about its forearm (+y) axis with closed-loop bean-flow feedback, and place
 both cups back upright on the desk before releasing fingers-first and sliding outward.
 
-Usage (5090 Slurm via bzf-sim, or direct GPU):
+Usage (5090 Slurm via ofw-sim, or direct GPU):
     PYTHONPATH=.:XPolicyLab python scripts/datagen/collect.py \
         --task g1d_pour_beans_plus --plugin g1d_pour_beans_plus_sharpa \
         --env-cfg g1d_shenzhen_lab_sharpa_beans_wb --seed <seed> \
@@ -43,15 +43,18 @@ PALM_CLEAR = -0.002  # m 2 mm flush palm preload for reliable lift across empty/
 HAND_DIM = 22
 THUMB_COUNT = 5
 OPEN_POSE = np.zeros(HAND_DIM, dtype=float)
+# C-shaped pre-grasp cradle for R_REF=0.040 m: thumb already opposed (CMC_FE=1.12) and 4 fingers pre-curved
+# into a natural C-arc with +16 mm (thumb) / +22 mm (fingers) swept corridor clearance when sliding onto the cup.
 PRESHAPE_POSE = np.r_[
-    [0.0, -0.34, 1.39, -0.33, 1.74],
-    [0.0, 0.0, 0.30, 0.20] * 3,
-    [0.0, 0.0, 0.0, 0.30, 0.20],
+    [1.12, -0.34, -0.45, -0.26, 0.21],
+    [0.28, 0.0, 0.45, 0.28] * 3,
+    [0.0, 0.28, 0.0, 0.45, 0.28],
 ]
-# FK-calibrated reference wrap for R_REF=0.040 m (~8 mm inward preload on all 5 fingertips; prevents
-# the -35 mm over-penetration that tilted cups ~40 deg during closing).
+# FK-calibrated cylindrical power-wrap for R_REF=0.040 m: thumb CMC_FE opposes around the cup while MCP_FE/IP stay
+# gently curved so the thumb's inner pad (elastomer medial face, dot=+0.80..0.88) presses flush against the cup wall
+# instead of poking with the fingertip; 4 fingers wrap opposite with ~8 mm uniform preload.
 CLOSED_BASE = np.r_[
-    [0.76, -0.34, 1.22, -0.27, 1.50],
+    [1.48, -0.22, 0.10, 0.34, 0.48],
     [0.70, 0.0, 0.87, 0.57] * 3,
     [0.0, 0.70, 0.0, 0.87, 0.57],
 ]
@@ -67,13 +70,22 @@ HOVER = 0.14  # m vertical hover above approach point (clears distractors)
 
 # Mid-air pour geometry
 MEET_X = 0.015  # m target cup offset from robot centreline (keeps pouring arm well within wrist-roll range)
-MEET_Y = -0.37  # m world y of meet plane (comfortably in front of chest)
+MEET_Y = -0.41  # m world y of meet plane (natural forward reach so both elbows clear chest & reach MEET_X)
 POUR_INWARD_YAW = np.deg2rad(30.0)  # yaw source hand inward at meet to align forearm with wrist-roll axis
-LIP_CLEAR = 0.026  # m source lip height above target rim during pour (extra clearance against rim graze)
-BODY_CLEAR = 0.025  # m minimum vertical clearance of source cup corners above target rim
+TGT_INWARD_YAW = np.deg2rad(30.0)  # yaw target hand inward at meet so wrist stays off limits near MEET_X
+LIP_CLEAR = 0.036  # m source lip height above target rim during pour (clears tall rim graze while keeping tight aim)
+BODY_CLEAR = 0.034  # m minimum vertical clearance of source cup cylindrical envelope above target rim
 LIP_NEAR_FRAC = 0.0  # aim dead-center over target mouth (avoids overshoot on narrow target cups)
 RETURN_LIFT = 0.035  # m extra vertical lift while un-tilting source cup after pour (prevents return rim touch)
 CARRY_SPEED = 0.005  # m per action (0.15 m/s at 30 Hz)
+
+# On-table and mid-air hold preloads: gentle on-table wrap (v18 90% lift rate) avoids tipping/popping on the desk,
+# then mid-air SRC_HOLD_EXTRA / TGT_HOLD_EXTRA locks both cups once clear of the table.
+CLOSED_EXTRA = dict(extra_pip=0.12, extra_dip=0.14, extra_thumb=0.06, extra_mcp=0.0)
+SRC_HOLD_EXTRA = dict(extra_pip=0.34, extra_dip=0.38, extra_thumb=0.18, extra_mcp=0.06)
+TGT_HOLD_EXTRA = dict(extra_pip=0.30, extra_dip=0.34, extra_thumb=0.16, extra_mcp=0.05)
+HOLD_RAMP_STEPS = 25
+MEET_SETTLE_MAX = 30
 
 # Pour tilt control (pure wrist roll about forearm axis)
 DRY_TILT = np.deg2rad(32.0)
@@ -84,8 +96,10 @@ MAX_TILT = np.deg2rad(122.0)  # max commanded delta roll (empties tall cups comp
 MAX_CUP_TILT = np.deg2rad(125.0)  # stop increasing theta once actual cup tilt reaches this angle
 POUR_DONE_SHARE = 0.985  # stop pouring once this share of beans has left source cup
 STALL_MAX = 45  # actions without new beans leaving source at max tilt before returning
-LIP_GAIN = 0.06  # closed-loop lip steering gain (gentle to avoid wrist jerks)
-LIP_SLACK = 0.030  # m max closed-loop lip correction
+LIP_GAIN = 0.14  # closed-loop lateral lip steering gain (tracks in-hand slip over target mouth)
+LIP_GAIN_Z = 0.16  # faster vertical sag recovery so heavy cup sag does not eat rim clearance
+LIP_SLACK = 0.065  # m max closed-loop lateral lip correction
+LIP_SLACK_Z = 0.050  # m max closed-loop upward lip correction
 HANDOVER_STEPS = 20  # smooth blend from meet pose into pour_target(theta)
 
 # Real-speed safety limits (protects 5 N·m wrist torque limit with 1.31 kg Sharpa hand; zero motion violations)
@@ -95,7 +109,7 @@ ARM_VMAX_EMPTY = 0.78  # rad/s while empty-handed (< 0.80 rad/s motion audit thr
 HAND_VMAX = 3.00  # rad/s finger curl/open
 WAIST_VMAX = 0.35  # rad/s
 LIFT_VMAX = 0.075  # m/s (< REAL_LIFT_VMAX = 0.0765 m/s per CONTRACT.md / motion.py)
-WAIST_LIMITS = np.array([[-2.65, 2.65], [-0.04, 1.00]], dtype=float)
+WAIST_LIMITS = np.array([[-2.65, 2.65], [-0.043, 1.00]], dtype=float)
 LIFT_LIMITS = np.array([[0.002, 0.418]], dtype=float)  # strictly inside real [0.0, 0.42] m lift limits
 JOINT_MARGIN = 0.052  # rad margin from soft arm joint limits (> 0.05 rad motion audit threshold)
 
@@ -112,6 +126,18 @@ def level_rotation(cup_rot):
     return Rotation.from_rotvec((axis / sin_a) * angle)
 
 
+def cylinder_envelope(centre, radius, half_h, n_ring=16):
+    """2*n_ring sample points around a cup's cylindrical top & bottom rims (avoids sqrt(2) square-box inflation)."""
+    angles = np.linspace(0.0, 2.0 * np.pi, n_ring, endpoint=False)
+    ring_xy = np.column_stack([radius * np.cos(angles), radius * np.sin(angles)])
+    return np.asarray(centre, dtype=float) + np.vstack(
+        [
+            np.column_stack([ring_xy, np.full(n_ring, -float(half_h))]),
+            np.column_stack([ring_xy, np.full(n_ring, float(half_h))]),
+        ]
+    )
+
+
 def side_grasp(out, radius):
     """Hand rotation (fingers +y, palm inward -out*x, thumb +z) and ee-frame cup-axis grasp point."""
     mirror = np.array([1.0, -1.0, 1.0]) if out > 0 else np.ones(3)
@@ -123,6 +149,42 @@ def side_grasp(out, radius):
     rot = Rotation.from_matrix(world @ np.c_[fingers, palm, thumb].T)
     reach = point + (float(radius) + PALM_CLEAR) * palm
     return rot, reach
+
+
+def adapted_preshape_pose(radius, limits=None):
+    """Radius-adapted C-shaped pre-grasp cradle formed before approaching the cup.
+    Thumb is already opposed (CMC_FE ~ 1.05..1.27) and all 4 fingers are pre-curved into a matching C-arc
+    with >= +11..22 mm swept corridor clearance along +PALM so the hand slides cleanly around the cup before closing."""
+    if np.ndim(radius) == 0:
+        r_t = r_i = r_m = r_r = r_p = float(radius)
+    else:
+        r_t, r_i, r_m, r_r, r_p = [float(x) for x in radius]
+
+    def _f(r):
+        dr = float(np.clip(r - R_REF, -0.018, 0.020))
+        mcp = float(np.clip(0.28 - 8.0 * dr, 0.12, 0.45))
+        pip = float(np.clip(0.45 - 6.0 * dr, 0.30, 0.60))
+        return mcp, pip, 0.28
+
+    dr_t = float(np.clip(r_t - R_REF, -0.018, 0.020))
+    t_cmc_fe = float(np.clip(1.12 - 12.0 * dr_t, 0.72, 1.28))
+    t_mcp_aa = float(np.clip(-0.26 - 18.0 * dr_t, -0.34, 0.12))
+    t_ip = float(np.clip(0.21 - 2.0 * dr_t, 0.18, 0.24))
+    i_m, i_p, i_d = _f(r_i)
+    m_m, m_p, m_d = _f(r_m)
+    r_m2, r_p2, r_d = _f(r_r)
+    p_m, p_p, p_d = _f(r_p)
+    pose = np.r_[
+        [t_cmc_fe, -0.34, -0.45, t_mcp_aa, t_ip],
+        [i_m, 0.0, i_p, i_d],
+        [m_m, 0.0, m_p, m_d],
+        [r_m2, 0.0, r_p2, r_d],
+        [0.0, p_m, 0.0, p_p, p_d],
+    ]
+    if limits is not None:
+        lo, hi = np.asarray(limits, dtype=float).T
+        pose = np.clip(pose, lo + 1e-4, hi - 1e-4)
+    return pose
 
 
 def adapted_closed_pose(radius, limits=None, extra_pip=0.0, extra_dip=0.0, extra_thumb=0.0, extra_mcp=0.0):
@@ -143,13 +205,17 @@ def adapted_closed_pose(radius, limits=None, extra_pip=0.0, extra_dip=0.0, extra
         return mcp, pip, dip
 
     dr_t = float(np.clip(r_t - R_REF, -0.018, 0.020))
-    t_fe = float(np.clip(0.76 - 18.0 * dr_t + extra_thumb, 0.54, 1.35))
+    t_cmc_fe = float(np.clip(1.48 - 4.0 * dr_t + 0.18 * extra_thumb, 1.32, 1.62))
+    t_cmc_aa = float(np.clip(-0.22 - 14.0 * dr_t + 0.35 * extra_thumb, -0.34, 0.34))
+    t_mcp_fe = float(np.clip(0.10 + 0.55 * extra_thumb, -0.20, 0.55))
+    t_mcp_aa = 0.34
+    t_ip = float(np.clip(0.48 - 14.0 * dr_t + 0.65 * extra_thumb, 0.15, 0.95))
     i_m, i_p, i_d = _f(r_i)
     m_m, m_p, m_d = _f(r_m)
     r_m2, r_p2, r_d = _f(r_r)
     p_m, p_p, p_d = _f(r_p)
     pose = np.r_[
-        [t_fe, -0.34, 1.22, -0.27, 1.50],
+        [t_cmc_fe, t_cmc_aa, t_mcp_fe, t_mcp_aa, t_ip],
         [i_m, 0.0, i_p, i_d],
         [m_m, 0.0, m_p, m_d],
         [r_m2, 0.0, r_p2, r_d],
@@ -213,7 +279,7 @@ def compute_waist_grasp_pitch(table_z, far_y):
     """Adaptive torso forward pitch for grasping cups across low/far tables (un-pitched during Phase 2 lift)."""
     low_dz = max(0.0, LIFT_TABLE_REF - float(table_z))
     high_dz = max(0.0, float(table_z) - LIFT_TABLE_REF)
-    pitch_extra = float(np.clip(2.4 * low_dz - 1.0 * high_dz + 1.2 * max(0.0, float(far_y)), -0.10, 0.38))
+    pitch_extra = float(np.clip(2.8 * low_dz - 1.0 * high_dz + 1.4 * max(0.0, float(far_y)), -0.10, 0.55))
     return WAIST_PITCH_GRASP + pitch_extra
 
 
@@ -233,8 +299,8 @@ class WholeBodyLimiter:
         self.arms = arms
         self.q = {k: np.asarray(v, dtype=float).copy() for k, v in init_q.items()}
         self.h = {k: np.asarray(v, dtype=float).copy() for k, v in init_h.items()}
-        self.waist = np.asarray(init_waist, dtype=float).copy()
-        self.lift = np.asarray(init_lift, dtype=float).reshape(1).copy()
+        self.waist = np.clip(np.asarray(init_waist, dtype=float).copy(), WAIST_LIMITS[:, 0], WAIST_LIMITS[:, 1])
+        self.lift = np.clip(np.asarray(init_lift, dtype=float).reshape(1).copy(), LIFT_LIMITS[:, 0], LIFT_LIMITS[:, 1])
         self.arm_lim = {
             k: np.column_stack([lim[:, 0] + JOINT_MARGIN, lim[:, 1] - JOINT_MARGIN]) for k, lim in arm_limits.items()
         }
@@ -282,7 +348,10 @@ class WholeBodyLimiter:
             out = {}
             for a in self.arms:
                 if a.arm_key in q_tgt:
-                    self.q[a.arm_key] = q0[a.arm_key] + (q_tgt[a.arm_key] - q0[a.arm_key]) * frac
+                    self.q[a.arm_key] = np.clip(
+                        q0[a.arm_key] + (q_tgt[a.arm_key] - q0[a.arm_key]) * frac,
+                        *self.arm_lim[a.arm_key].T,
+                    )
                 out[a.arm_key] = self.q[a.arm_key].copy()
                 if a.grip_key in h_tgt:
                     self.h[a.grip_key] = clip_hand(
@@ -290,8 +359,8 @@ class WholeBodyLimiter:
                         self.hand_lim[a.grip_key],
                     )
                 out[a.grip_key] = self.h[a.grip_key].tolist()
-            self.waist = w0 + (w_tgt - w0) * frac
-            self.lift = l0 + (l_tgt - l0) * frac
+            self.waist = np.clip(w0 + (w_tgt - w0) * frac, WAIST_LIMITS[:, 0], WAIST_LIMITS[:, 1])
+            self.lift = np.clip(l0 + (l_tgt - l0) * frac, LIFT_LIMITS[:, 0], LIFT_LIMITS[:, 1])
             out["waist_joint_state"] = self.waist.tolist()
             out["lift_joint_state"] = self.lift.tolist()
             yield out
@@ -307,10 +376,13 @@ def carry_steps(a, b, min_steps=16):
     return max(int(math.ceil(float(np.linalg.norm(np.asarray(b) - np.asarray(a))) / CARRY_SPEED)), min_steps)
 
 
-def sharpa_pour_actions(env):
-    """Yield 61D wholebody actions for G1-D Sharpa Wave pouring all beans from source_cup into target_cup."""
+def sharpa_pour_actions(env, fluid_label="beans", place=True):
+    """Yield 61D wholebody actions for G1-D Sharpa Wave pouring all of `fluid_label` (beans, or water) from
+    source_cup into target_cup. place=False stops with both cups held
+    up upright after the pour and returns the last command ({"q", "h", "waist", "lift"}, the hands' hold poses in "h")
+    for the caller to set them down."""
     lm = env.scene_manager.layout_manager
-    fluid = lm.get_scene_object(0, lm.get_instance_name(0, "beans"))
+    fluid = lm.get_scene_object(0, lm.get_instance_name(0, fluid_label))
     robots = [r for r in env.robot_manager.robot_list if r.type == "target"]
     base_arms = [sd.Arm(env, r) for r in robots]
 
@@ -345,15 +417,12 @@ def sharpa_pour_actions(env):
 
     src_i = cup_info["source_cup"]
     tgt_i = cup_info["target_cup"]
-    side = float(np.sign(src_i["axis_xy"][0]))  # -1 if source on left, +1 if source on right
-    if side == 0.0:
-        side = -1.0 if src_i["axis_xy"][0] <= tgt_i["axis_xy"][0] else 1.0
-
-    # Assign arms by x-side
+    # Assign arms by x-side; derive pour side from the actual source arm so pour direction and inward yaw always match
     src_idx = min(range(len(base_arms)), key=lambda i: abs(base_arms[i].grasp_point()[0] - src_i["axis_xy"][0]))
     tgt_idx = next(i for i in range(len(base_arms)) if i != src_idx)
     src_out = -1.0 if base_arms[src_idx].arm_key.startswith("left") else 1.0
     tgt_out = -1.0 if base_arms[tgt_idx].arm_key.startswith("left") else 1.0
+    side = src_out  # -1 if source held by left arm, +1 if held by right arm
 
     s_hand_rot, s_reach = side_grasp(src_out, src_i["r_grip"])
     t_hand_rot, t_reach = side_grasp(tgt_out, tgt_i["r_grip"])
@@ -366,16 +435,12 @@ def sharpa_pour_actions(env):
     t_radii = finger_radii(tgt_i["cavity"], tgt_i["scale"], tgt_i["grip_up"])
     s_open = clip_hand(OPEN_POSE, src_arm.hand_limits)
     t_open = clip_hand(OPEN_POSE, tgt_arm.hand_limits)
-    s_pre = clip_hand(PRESHAPE_POSE, src_arm.hand_limits)
-    t_pre = clip_hand(PRESHAPE_POSE, tgt_arm.hand_limits)
-    s_closed = adapted_closed_pose(s_radii, src_arm.hand_limits, extra_pip=0.12, extra_dip=0.14, extra_thumb=0.06)
-    t_closed = adapted_closed_pose(t_radii, tgt_arm.hand_limits, extra_pip=0.12, extra_dip=0.14, extra_thumb=0.06)
-    s_hold = adapted_closed_pose(
-        s_radii, src_arm.hand_limits, extra_pip=0.50, extra_dip=0.60, extra_thumb=0.22, extra_mcp=0.10
-    )
-    t_hold = adapted_closed_pose(
-        t_radii, tgt_arm.hand_limits, extra_pip=0.50, extra_dip=0.60, extra_thumb=0.22, extra_mcp=0.10
-    )
+    s_pre = adapted_preshape_pose(s_radii, src_arm.hand_limits)
+    t_pre = adapted_preshape_pose(t_radii, tgt_arm.hand_limits)
+    s_closed = adapted_closed_pose(s_radii, src_arm.hand_limits, **CLOSED_EXTRA)
+    t_closed = adapted_closed_pose(t_radii, tgt_arm.hand_limits, **CLOSED_EXTRA)
+    s_hold = adapted_closed_pose(s_radii, src_arm.hand_limits, **SRC_HOLD_EXTRA)
+    t_hold = adapted_closed_pose(t_radii, tgt_arm.hand_limits, **TGT_HOLD_EXTRA)
     s_thumb = clip_hand(np.r_[s_closed[:THUMB_COUNT], s_pre[THUMB_COUNT:]], src_arm.hand_limits)
     t_thumb = clip_hand(np.r_[t_closed[:THUMB_COUNT], t_pre[THUMB_COUNT:]], tgt_arm.hand_limits)
     # Gentle thumb-first 3-stage wrap on table (avoid over-squeezing while cup rests on desk)
@@ -542,14 +607,14 @@ def sharpa_pour_actions(env):
         )
         > 0.012
         and cur_lift[0] <= 0.001
-        and cur_waist[1] < 0.70
+        and cur_waist[1] < 0.90
     ):
-        for _ in range(18):
+        for _ in range(26):
             s_err = float(np.linalg.norm(src_arm.grasp_point() - s_grip))
             t_err = float(np.linalg.norm(tgt_arm.grasp_point() - t_grip))
-            if max(s_err, t_err) < 0.008 or cur_waist[1] >= 0.70:
+            if max(s_err, t_err) < 0.008 or cur_waist[1] >= 0.90:
                 break
-            w_next = np.array([cur_waist[0], min(cur_waist[1] + 0.015, 0.70)])
+            w_next = np.array([cur_waist[0], min(cur_waist[1] + 0.015, 0.90)])
             yield from emit(
                 ik_smooth(src_arm, s_grip, s_hand_rot),
                 s_pre,
@@ -609,24 +674,40 @@ def sharpa_pour_actions(env):
         print("[sharpa_pour] ABORT: cup failed to lift cleanly after grasp", flush=True)
         return
 
-    # Mid-air firm squeeze: lock both cups securely now that they are clear of the desk
-    for sh, th in zip(interp_hand(s_closed, s_hold, 15), interp_hand(t_closed, t_hold, 15)):
+    # Mid-air firm squeeze: smoothly ramp to role-specific hold poses so light target cups are not ejected
+    for sh, th in zip(
+        interp_hand(s_closed, s_hold, HOLD_RAMP_STEPS) + [s_hold] * 5,
+        interp_hand(t_closed, t_hold, HOLD_RAMP_STEPS) + [t_hold] * 5,
+    ):
         yield from emit(s_q_grasp, sh, t_q_grasp, th, s_loaded=True, t_loaded=True)
     s_pos_lifted, s_rot_lifted = cup_pose("source_cup")
     t_pos_lifted, t_rot_lifted = cup_pose("target_cup")
+    s_dz_hold = float(s_pos_lifted[2] - src_i["pos0"][2])
+    t_dz_hold = float(t_pos_lifted[2] - tgt_i["pos0"][2])
+    s_tilt_hold = float(np.degrees(np.arccos(np.clip(s_rot_lifted.as_matrix()[2, 2], -1.0, 1.0))))
+    t_tilt_hold = float(np.degrees(np.arccos(np.clip(t_rot_lifted.as_matrix()[2, 2], -1.0, 1.0))))
+    if s_dz_hold < 0.04 or t_dz_hold < 0.04 or s_tilt_hold > 45.0 or t_tilt_hold > 45.0:
+        print(
+            f"[sharpa_pour] ABORT: cup lost during mid-air squeeze"
+            f" (src dz={s_dz_hold:+.3f}m tilt={s_tilt_hold:.1f}deg"
+            f" | tgt dz={t_dz_hold:+.3f}m tilt={t_tilt_hold:.1f}deg)",
+            flush=True,
+        )
+        return
 
     # ── Phase 3: Move both cups to mid-air meet pose ──
-    # Measure actual cup pose in hand after lift
+    # Measure actual cup pose in hand after lift + squeeze
     s_grasp_c = s_rot_lifted.inv().apply(src_arm.grasp_point() - s_pos_lifted)
     t_grasp_c = t_rot_lifted.inv().apply(tgt_arm.grasp_point() - t_pos_lifted)
     s_hand_lifted = src_arm.pose()[1]
     t_hand_lifted = tgt_arm.pose()[1]
 
-    # Target cup meet position: auto-level the target cup back to 0 deg upright so its full mouth area
-    # and fill capacity face upward during pouring, and its base lands flat when placed back on the desk.
+    # Target cup meet position: auto-level upright and yaw forearm naturally inward (TGT_INWARD_YAW) so
+    # the wrist stays well off joint limits when crossing close to the torso centreline (MEET_X).
     t_level = level_rotation(t_rot_lifted)
-    t_hand_level = t_level * t_hand_lifted
-    t_rot_level = t_level * t_rot_lifted
+    t_yaw = Rotation.from_euler("z", tgt_out * TGT_INWARD_YAW)
+    t_hand_level = t_yaw * t_level * t_hand_lifted
+    t_rot_level = t_yaw * t_level * t_rot_lifted
     t_air_z = float(tgt_arm.grasp_point()[2])
     t_mouth_local = np.r_[
         np.asarray(tgt_i["cavity"]["axis"], float) * tgt_i["scale"],
@@ -635,10 +716,12 @@ def sharpa_pour_actions(env):
     t_air_axis_xy = np.array([-side * MEET_X, MEET_Y])
     t_air = np.r_[t_air_axis_xy + (t_rot_level.apply(t_grasp_c - tgt_i["axis_local"]))[:2], t_air_z]
 
-    # Source cup pour geometry: yaw hand slightly inward along natural forearm direction so wrist roll stays
-    # far from its +-1.97 rad limit throughout the 90-120 deg pour.
-    s_hand_pour = Rotation.from_euler("z", side * POUR_INWARD_YAW) * s_hand_lifted
-    s_rot_pour = Rotation.from_euler("z", side * POUR_INWARD_YAW) * s_rot_lifted
+    # Source cup pour geometry: auto-level upright before yawing inward along natural forearm direction so
+    # the cup starts vertical at meet and wrist roll stays far from +-1.97 rad throughout the 90-120 deg pour.
+    s_level0 = level_rotation(s_rot_lifted)
+    s_yaw = Rotation.from_euler("z", src_out * POUR_INWARD_YAW)
+    s_hand_pour = s_yaw * s_level0 * s_hand_lifted
+    s_rot_pour = s_yaw * s_level0 * s_rot_lifted
     roll_axis = s_hand_pour.apply(FINGERS)
     roll_axis /= max(float(np.linalg.norm(roll_axis)), 1e-6)
     pour_dir = -side * np.cross(roll_axis, np.array([0.0, 0.0, 1.0]))
@@ -651,9 +734,7 @@ def sharpa_pour_actions(env):
     ]
     b_r = float(max(s_cav["body"]["r"])) * s_sc
     half_h = 0.5 * src_i["height"]
-    corners_c = s_centre + np.array(
-        [[dx, dy, dz] for dx in (-b_r, b_r) for dy in (-b_r, b_r) for dz in (-half_h, half_h)]
-    )
+    corners_c = cylinder_envelope(s_centre, b_r, half_h)
     toward_local = s_rot_pour.inv().apply(pour_dir)[:2]
     toward_local /= max(float(np.linalg.norm(toward_local)), 1e-6)
     lip_c = np.r_[
@@ -674,7 +755,7 @@ def sharpa_pour_actions(env):
     s_air_pos, s_air_rot, _ = pour_target(0.0, t_air_axis_xy, est_t_mouth_z)
     # Source rises straight up to pour height over its own spot before crossing over target rim
     s_cur = src_arm.grasp_point()
-    s_high = np.r_[s_cur[:2], max(s_cur[2], s_air_pos[2] + 0.04)]
+    s_high = np.r_[s_cur[:2], max(s_cur[2], s_air_pos[2] + 0.06)]
     t_cur = tgt_arm.grasp_point()
     n_s1, n_s2 = carry_steps(s_cur, s_high), carry_steps(s_high, s_air_pos)
     n_t = max(carry_steps(t_cur, t_air), n_s1)
@@ -687,6 +768,31 @@ def sharpa_pour_actions(env):
         s_loaded=True,
         t_loaded=True,
     )
+    # Closed-loop meet convergence: keep driving both hands until target reaches MEET_X & source is in position
+    for _ in range(MEET_SETTLE_MAX):
+        s_err = float(np.linalg.norm(src_arm.grasp_point() - s_air_pos))
+        t_err = float(np.linalg.norm(tgt_arm.grasp_point() - t_air))
+        if max(s_err, t_err) < 0.018:
+            break
+        yield from emit(
+            ik_smooth(src_arm, s_air_pos, s_air_rot),
+            s_hold,
+            ik_smooth(tgt_arm, t_air, t_hand_level),
+            t_hold,
+            s_loaded=True,
+            t_loaded=True,
+        )
+    tp_m, tr_m = cup_pose("target_cup")
+    sp_m, _ = cup_pose("source_cup")
+    t_meet_xy_err = float(np.linalg.norm((tp_m + tr_m.apply(tgt_i["axis_local"]))[:2] - t_air_axis_xy))
+    print(
+        f"[sharpa_pour] meet err src={np.linalg.norm(src_arm.grasp_point() - s_air_pos):.3f}m"
+        f" tgt={np.linalg.norm(tgt_arm.grasp_point() - t_air):.3f}m tgt_axis_xy_err={t_meet_xy_err:.3f}m",
+        flush=True,
+    )
+    if sp_m[2] < table_z + 0.05 or tp_m[2] < table_z + 0.05 or t_meet_xy_err > 0.08:
+        print("[sharpa_pour] ABORT: cup dropped or target stalled short of meet", flush=True)
+        return
     # Brief settle at meet
     s_q_meet, t_q_meet = src_arm.q(), tgt_arm.q()
     for _ in range(10):
@@ -727,11 +833,12 @@ def sharpa_pour_actions(env):
         u = min(handover_idx / HANDOVER_STEPS, 1.0)
         ease = 1.0 - smoothstep(u)
         handover_idx = min(handover_idx + 1, HANDOVER_STEPS)
-        if ease == 0.0:
+        if ease < 0.5:
             sp, sr = cup_pose("source_cup")
             lip_now = sp + sr.apply(lip_c)
-            fix = np.clip(fix + LIP_GAIN * (lip_tgt - lip_now), -LIP_SLACK, LIP_SLACK)
-            fix[2] = max(0.0, fix[2])  # never push source cup downward into target rim
+            lip_err = (lip_tgt + ease * handover_off) - lip_now
+            fix[:2] = np.clip(fix[:2] + LIP_GAIN * lip_err[:2], -LIP_SLACK, LIP_SLACK)
+            fix[2] = float(np.clip(fix[2] + LIP_GAIN_Z * lip_err[2], 0.0, LIP_SLACK_Z))
         q_s = ik_smooth(src_arm, h_pos + fix + ease * handover_off, h_rot)
         return emit(q_s, s_hold, t_q_meet, t_hold, s_loaded=True, t_loaded=True)
 
@@ -754,8 +861,12 @@ def sharpa_pour_actions(env):
     stall = 0
     while True:
         sp, sr = cup_pose("source_cup")
+        tp, _ = cup_pose("target_cup")
         if sp[2] < table_z + 0.06:
             print("[sharpa_pour] ABORT: source cup dropped during pour", flush=True)
+            return
+        if tp[2] < tgt_i["pos0"][2] + 0.03:
+            print("[sharpa_pour] ABORT: target cup dropped during pour", flush=True)
             return
         cup_tilt = float(np.arccos(np.clip(sr.as_matrix()[2, 2], -1.0, 1.0)))
         now_out = 1.0 - float(inside("source_cup").mean())
@@ -785,17 +896,23 @@ def sharpa_pour_actions(env):
         extra_z = RETURN_LIFT * smoothstep(min(ret_idx / 12.0, 1.0))
         yield from steer(theta, extra_z=extra_z)
 
+    if not place:
+        return {"q": limiter.q, "h": limiter.h, "waist": limiter.waist, "lift": limiter.lift}
+
     # ── Phase 5: Carry both cups back above start spots, lower onto desk, release & retract ──
     s_pos_now, s_rot_now = cup_pose("source_cup")
     t_pos_now, t_rot_now = cup_pose("target_cup")
-    s_off_xy = (src_arm.grasp_point() - (s_pos_now + s_rot_now.apply(src_i["axis_local"])))[:2]
-    t_off_xy = (tgt_arm.grasp_point() - (t_pos_now + t_rot_now.apply(tgt_i["axis_local"])))[:2]
 
-    # Auto-level source & target cups upright and return to exact LIFT_UP height above start_z
+    # Auto-level both cups upright, un-yaw both hands back to natural desk side-grasp orientation so
+    # carry-back and outward palm retraction stay aligned, and return both to exact LIFT_UP height above start_z.
     s_level = level_rotation(s_rot_now)
-    s_hand_land = s_level * src_arm.pose()[1]
+    s_unyaw = s_yaw.inv() * s_level
+    s_hand_land = s_unyaw * src_arm.pose()[1]
     t_level_now = level_rotation(t_rot_now)
-    t_hand_land = t_level_now * tgt_arm.pose()[1]
+    t_unyaw = t_yaw.inv() * t_level_now
+    t_hand_land = t_unyaw * tgt_arm.pose()[1]
+    s_off_xy = s_unyaw.apply(src_arm.grasp_point() - (s_pos_now + s_rot_now.apply(src_i["axis_local"])))[:2]
+    t_off_xy = t_unyaw.apply(tgt_arm.grasp_point() - (t_pos_now + t_rot_now.apply(tgt_i["axis_local"])))[:2]
     s_over_z = float(src_arm.grasp_point()[2]) - (float(s_pos_now[2]) - (src_i["pos0"][2] + LIFT_UP))
     t_over_z = float(tgt_arm.grasp_point()[2]) - (float(t_pos_now[2]) - (tgt_i["pos0"][2] + LIFT_UP))
     s_over = np.r_[src_i["axis_xy"] + s_off_xy, s_over_z]
@@ -823,28 +940,47 @@ def sharpa_pour_actions(env):
         t_loaded=True,
     )
 
-    # Lower both cups smoothly onto the desk using lift column + waist re-pitch (fixed arm joints -> straight down)
+    # Lower both cups smoothly onto the desk using lift column + waist re-pitch while IK holds both cups level
+    # (fixed arm joints while pitching waist forward tilts both cups by delta-waist and aborts descent mid-air).
     s_pos_ov, _ = cup_pose("source_cup")
     t_pos_ov, _ = cup_pose("target_cup")
     min_above = min(float(s_pos_ov[2] - src_i["pos0"][2]), float(t_pos_ov[2] - tgt_i["pos0"][2]))
+    lift_start = cur_lift.copy()
+    waist_start = cur_waist.copy()
     lift_land = np.array([float(np.clip(cur_lift[0] - max(0.0, min_above - 0.008), 0.0, cur_lift[0]))])
-    s_q_place = src_arm.q()
-    t_q_place = tgt_arm.q()
+    s_pt0 = src_arm.grasp_point().copy()
+    t_pt0 = tgt_arm.grasp_point().copy()
+    s_dz_down = max(0.0, float(s_pos_ov[2] - src_i["pos0"][2]) - 0.006)
+    t_dz_down = max(0.0, float(t_pos_ov[2] - tgt_i["pos0"][2]) - 0.006)
+    s_q_dn, t_q_dn = src_arm.q(), tgt_arm.q()
+    s_landed = False
+    t_landed = False
+    s_hold_pt = s_pt0.copy()
+    t_hold_pt = t_pt0.copy()
     n_down = 42
     for k in range(n_down):
-        s_pos_c, s_rot_c = cup_pose("source_cup")
-        t_pos_c, t_rot_c = cup_pose("target_cup")
+        s_pos_c, _ = cup_pose("source_cup")
+        t_pos_c, _ = cup_pose("target_cup")
         s_ez = float(s_pos_c[2] - src_i["pos0"][2])
         t_ez = float(t_pos_c[2] - tgt_i["pos0"][2])
-        s_td = float(np.degrees(np.arccos(np.clip(s_rot_c.as_matrix()[2, 2], -1.0, 1.0))))
-        t_td = float(np.degrees(np.arccos(np.clip(t_rot_c.as_matrix()[2, 2], -1.0, 1.0))))
-        if min(s_ez, t_ez) <= 0.008 or max(s_td, t_td) > 12.0:
+        if not s_landed and s_ez <= 0.006:
+            s_landed = True
+            s_hold_pt = src_arm.grasp_point().copy()
+        if not t_landed and t_ez <= 0.006:
+            t_landed = True
+            t_hold_pt = tgt_arm.grasp_point().copy()
+        if s_landed and t_landed:
             break
         u = quintic((k + 1) / n_down)
-        lf = lift_pour + u * (lift_land - lift_pour)
-        w = waist_pour + u * (waist_grasp - waist_pour)
-        yield from emit(s_q_place, s_hold, t_q_place, t_hold, waist=w, lift=lf, s_loaded=True, t_loaded=True)
-    # Gentle fine vertical touch-down; pitch waist slightly forward if lift bottomed out at 0 and cups still hover
+        lf = lift_start + u * (lift_land - lift_start)
+        w = waist_start + u * (waist_grasp - waist_start)
+        # Keep solving IK for both arms after one cup lands so continuing lift/waist motion never crushes/tilts it.
+        s_des = s_hold_pt if s_landed else s_pt0 - np.array([0.0, 0.0, u * s_dz_down])
+        t_des = t_hold_pt if t_landed else t_pt0 - np.array([0.0, 0.0, u * t_dz_down])
+        s_q_dn = ik_smooth(src_arm, s_des, s_hand_land)
+        t_q_dn = ik_smooth(tgt_arm, t_des, t_hand_land)
+        yield from emit(s_q_dn, s_hold, t_q_dn, t_hold, waist=w, lift=lf, s_loaded=True, t_loaded=True)
+    # Gentle fine vertical touch-down: never release a cup mid-air on tilt; re-level actively while descending
     s_land_pt = src_arm.grasp_point().copy()
     t_land_pt = tgt_arm.grasp_point().copy()
     s_q_dn, t_q_dn = src_arm.q(), tgt_arm.q()
@@ -852,35 +988,41 @@ def sharpa_pour_actions(env):
     _, t_rot_dn = cup_pose("target_cup")
     s_hand_land = level_rotation(s_rot_dn) * src_arm.pose()[1]
     t_hand_land = level_rotation(t_rot_dn) * tgt_arm.pose()[1]
-    for _ in range(65):
+    for _ in range(90):
         s_pos_d, s_rot_d = cup_pose("source_cup")
         t_pos_d, t_rot_d = cup_pose("target_cup")
         s_err_z = float(s_pos_d[2] - src_i["pos0"][2])
         t_err_z = float(t_pos_d[2] - tgt_i["pos0"][2])
         s_tilt_d = float(np.degrees(np.arccos(np.clip(s_rot_d.as_matrix()[2, 2], -1.0, 1.0))))
         t_tilt_d = float(np.degrees(np.arccos(np.clip(t_rot_d.as_matrix()[2, 2], -1.0, 1.0))))
-        s_move = s_err_z > 0.004 and s_tilt_d < 14.0
-        t_move = t_err_z > 0.004 and t_tilt_d < 14.0
+        s_move = s_err_z > 0.004
+        t_move = t_err_z > 0.004
         if not s_move and not t_move:
             break
+        if s_move and s_tilt_d > 6.0:
+            s_hand_land = level_rotation(s_rot_d) * src_arm.pose()[1]
+        if t_move and t_tilt_d > 6.0:
+            t_hand_land = level_rotation(t_rot_d) * tgt_arm.pose()[1]
         w_cmd = None
-        if cur_lift[0] <= 0.001 and cur_waist[1] < 0.68:
+        if cur_lift[0] <= 0.001 and cur_waist[1] < 0.88:
             s_stalled = s_move and (float(src_arm.grasp_point()[2]) > s_land_pt[2] + 0.005)
             t_stalled = t_move and (float(tgt_arm.grasp_point()[2]) > t_land_pt[2] + 0.005)
-            if (s_stalled or t_stalled) and min(s_err_z, t_err_z) > 0.008:
-                w_cmd = np.array([cur_waist[0], min(cur_waist[1] + 0.005, 0.68)])
+            if s_stalled or t_stalled:
+                w_cmd = np.array([cur_waist[0], min(cur_waist[1] + 0.008, 0.88)])
         if s_move:
             s_land_pt[2] -= min(0.002, s_err_z - 0.002)
-            s_q_dn = ik_smooth(src_arm, s_land_pt, s_hand_land)
         if t_move:
             t_land_pt[2] -= min(0.002, t_err_z - 0.002)
+        if s_move or w_cmd is not None:
+            s_q_dn = ik_smooth(src_arm, s_land_pt, s_hand_land)
+        if t_move or w_cmd is not None:
             t_q_dn = ik_smooth(tgt_arm, t_land_pt, t_hand_land)
         yield from emit(s_q_dn, s_hold, t_q_dn, t_hold, waist=w_cmd, s_loaded=True, t_loaded=True)
 
-    # Release: 4 fingers open first (22 steps), then thumb opens (16 steps)
+    # Release: 4 fingers open first (22 steps), then thumb opens (16 steps), then brief settle before retract
     s_q_rel, t_q_rel = src_arm.q(), tgt_arm.q()
-    s_rel_seq = interp_hand(s_hold, s_thumb, 22) + interp_hand(s_thumb, s_pre, 16)
-    t_rel_seq = interp_hand(t_hold, t_thumb, 22) + interp_hand(t_thumb, t_pre, 16)
+    s_rel_seq = interp_hand(s_hold, s_thumb, 22) + interp_hand(s_thumb, s_pre, 16) + [s_pre] * 5
+    t_rel_seq = interp_hand(t_hold, t_thumb, 22) + interp_hand(t_thumb, t_pre, 16) + [t_pre] * 5
     for sh, th in zip(s_rel_seq, t_rel_seq):
         yield from emit(s_q_rel, sh, t_q_rel, th, s_loaded=False, t_loaded=False)
 

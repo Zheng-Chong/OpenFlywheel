@@ -1,9 +1,7 @@
+from env.robot_manager.robot_config._g1d_common import native_contact_links
 from env.robot_manager.robot_config._g1d_dexhands import get_config
 
-NATIVE_CONTACT_LINKS = {
-    side: [side + "_" + finger + "_elastomer" for finger in ("thumb", "index", "middle", "ring", "pinky")]
-    for side in ("left", "right")
-}
+NATIVE_CONTACT_LINKS = native_contact_links("g1d_sharpa_wave")
 
 
 def get_robot_config():

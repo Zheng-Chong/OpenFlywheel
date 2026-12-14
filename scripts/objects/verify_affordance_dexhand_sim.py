@@ -19,8 +19,8 @@ Results are written back idempotently into `affordance.json["grasps"]["sharpa_wa
 
 Usage:
     python scripts/objects/verify_affordance_dexhand_sim.py path/to/affordance.json --dry-run
-    bzf-sim python scripts/objects/verify_affordance_dexhand_sim.py path/to/affordance.json --asset obj.usdz --isaac
-    bzf-sim python scripts/objects/verify_affordance_dexhand_sim.py --manifest manifest.json --isaac --save-vis-dir vis/
+    ofw-sim python scripts/objects/verify_affordance_dexhand_sim.py path/to/affordance.json --asset obj.usdz --isaac
+    ofw-sim python scripts/objects/verify_affordance_dexhand_sim.py --manifest manifest.json --isaac --save-vis-dir vis/
 """
 
 from __future__ import annotations
@@ -47,37 +47,39 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.objects import affordance as aff  # noqa: E402
+from scripts.objects.dexhand_spec import (  # noqa: E402
+    DEXHAND_REGISTRY,
+    SHARPA_WAVE_SPEC,
+    DexHandSpec,
+    get_dexhand_spec,
+    list_dexhand_specs,
+)
 from scripts.objects.verify_affordance_sim import (  # noqa: E402
+    _locked_merge_write_affordance,
+    _locked_merge_write_manifest,
     compute_relative_slip,
     quat_wxyz_to_rot,
     rot_to_quat_wxyz,
 )
 
-SHARPA_GRIPPER_KEY = "sharpa_wave"
-SHARPA_ROBOT_DIR = ROOT / "real2sim" / "robot" / "g1d_sharpa_wave"
-SHARPA_URDF_PATH = SHARPA_ROBOT_DIR / "robot.urdf"
-SHARPA_CONTRACT_PATH = SHARPA_ROBOT_DIR / "model_contract.json"
-SHARPA_VENDOR_DYNAMICS_PATH = SHARPA_ROBOT_DIR / "vendor_dynamics.json"
+SHARPA_GRIPPER_KEY = SHARPA_WAVE_SPEC.name
+SHARPA_ROBOT_DIR = SHARPA_WAVE_SPEC.robot_dir
+SHARPA_URDF_PATH = SHARPA_WAVE_SPEC.urdf_path
+SHARPA_CONTRACT_PATH = SHARPA_WAVE_SPEC.contract_path
+SHARPA_VENDOR_DYNAMICS_PATH = SHARPA_WAVE_SPEC.vendor_dynamics_path
 
 WUJI_GRIPPER_KEY = "wuji_hand2_1"
-WUJI_ROBOT_DIR = ROOT / "real2sim" / "robot" / "g1d_wuji_hand2_1"
+WUJI_ROBOT_DIR = get_dexhand_spec(WUJI_GRIPPER_KEY).robot_dir
 
-FINGER_NAMES: tuple[str, ...] = ("thumb", "index", "middle", "ring", "pinky")
-LEFT_CONTACT_LINKS: tuple[str, ...] = tuple(f"left_{f}_elastomer" for f in FINGER_NAMES)
-WUJI_LEFT_CONTACT_LINKS: tuple[str, ...] = (
-    "l_thumb_distal",
-    "l_index_finger_distal",
-    "l_middle_finger_distal",
-    "l_ring_finger_distal",
-    "l_pinky_distal",
-)
+FINGER_NAMES: tuple[str, ...] = SHARPA_WAVE_SPEC.fingers
+LEFT_CONTACT_LINKS: tuple[str, ...] = SHARPA_WAVE_SPEC.contact_links("left")
+WUJI_LEFT_CONTACT_LINKS: tuple[str, ...] = get_dexhand_spec(WUJI_GRIPPER_KEY).contact_links("left")
 VIRTUAL_WRIST_JOINTS: tuple[str, ...] = ("vw_tx", "vw_ty", "vw_tz", "vw_rx", "vw_ry", "vw_rz")
 
 
 @dataclass(frozen=True)
 class DexHandSimSpec:
-    """Hand-specific paths, link names, and DOF for Stage 2 Isaac Sim verification."""
+    """Compatibility view of ``DexHandSpec`` for Stage 2 Isaac Sim verification."""
 
     gripper_key: str
     robot_name: str
@@ -91,48 +93,72 @@ class DexHandSimSpec:
     cache_tag: str
 
     def resolved_robot_dir(self) -> Path:
-        """Prefer repo `real2sim/robot/<name>` if STL meshes exist, else shared Assets/Robots/<name>."""
-        candidates = [
-            self.robot_dir,
-            ROOT / "Assets" / "Robots" / self.robot_name,
-            Path("/data/robodojo-assets/Assets/Robots") / self.robot_name,
-        ]
-        for cand in candidates:
-            urdf = cand / "robot.urdf"
-            meshes = cand / "meshes"
-            if urdf.is_file() and meshes.is_dir():
-                stls = list(meshes.rglob("*.STL")) + list(meshes.rglob("*.stl"))
-                if stls and stls[0].stat().st_size > 256:
-                    return cand
-        return self.robot_dir
+        """Prefer shared Assets/Robots/<name> when meshes exist, else repo real2sim/robot/<name>."""
+        return get_dexhand_spec(self.gripper_key).resolved_robot_dir(require_meshes=True)
 
 
-HAND_SPECS: dict[str, DexHandSimSpec] = {
-    SHARPA_GRIPPER_KEY: DexHandSimSpec(
-        gripper_key=SHARPA_GRIPPER_KEY,
-        robot_name="g1d_sharpa_wave",
-        robot_dir=SHARPA_ROBOT_DIR,
-        root_link="left_hand_flange",
-        left_prefix="left_",
-        contact_links=LEFT_CONTACT_LINKS,
-        dof=aff.SHARPA_WAVE_DOF,
-        default_thumb_first=5,
-        standalone_name="sharpa_wave_left_standalone",
-        cache_tag="left_sharpa_wave",
-    ),
-    WUJI_GRIPPER_KEY: DexHandSimSpec(
-        gripper_key=WUJI_GRIPPER_KEY,
-        robot_name="g1d_wuji_hand2_1",
-        robot_dir=WUJI_ROBOT_DIR,
-        root_link="l_mount",
-        left_prefix="l_",
-        contact_links=WUJI_LEFT_CONTACT_LINKS,
-        dof=aff.WUJI_HAND2_1_DOF,
-        default_thumb_first=4,
-        standalone_name="wuji_hand2_1_left_standalone",
-        cache_tag="left_wuji_hand2_1",
-    ),
-}
+def _sim_spec_from_dexhand(spec: DexHandSpec) -> DexHandSimSpec:
+    return DexHandSimSpec(
+        gripper_key=spec.name,
+        robot_name=spec.robot_model,
+        robot_dir=spec.robot_dir,
+        root_link=spec.ee_frame("left"),
+        left_prefix=spec.side_prefixes["left"],
+        contact_links=spec.contact_links("left"),
+        dof=spec.dof,
+        default_thumb_first=spec.thumb_joint_count,
+        standalone_name=f"{spec.name}_left_standalone",
+        cache_tag=f"left_{spec.name}",
+    )
+
+
+class _CompatHandSpecs(dict):
+    """Dynamic compatibility dictionary mapping gripper keys to ``DexHandSimSpec``."""
+
+    def _sync(self) -> None:
+        active = dict(DEXHAND_REGISTRY.items())
+        for stale in [k for k in super().keys() if k not in active]:
+            super().__delitem__(stale)
+        for name, spec in active.items():
+            if not super().__contains__(name):
+                super().__setitem__(name, _sim_spec_from_dexhand(spec))
+
+    def __len__(self) -> int:
+        self._sync()
+        return super().__len__()
+
+    def __iter__(self):  # type: ignore[override]
+        self._sync()
+        return super().__iter__()
+
+    def __contains__(self, key: object) -> bool:
+        self._sync()
+        return super().__contains__(key)
+
+    def __getitem__(self, key: str) -> DexHandSimSpec:
+        self._sync()
+        return super().__getitem__(key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        self._sync()
+        return super().get(key, default)
+
+    def keys(self):  # type: ignore[override]
+        self._sync()
+        return super().keys()
+
+    def values(self):  # type: ignore[override]
+        self._sync()
+        return super().values()
+
+    def items(self):  # type: ignore[override]
+        self._sync()
+        return super().items()
+
+
+HAND_SPECS: dict[str, DexHandSimSpec] = _CompatHandSpecs(
+    {name: _sim_spec_from_dexhand(spec) for name, spec in DEXHAND_REGISTRY.items()}
+)
 
 DEFAULT_DT = 1.0 / 240.0
 DEFAULT_APPROACH_DIST_M = 0.07
@@ -186,19 +212,25 @@ class DexHandVerificationResult:
 
 
 def build_left_hand_urdf(
-    source_urdf: Path | str = SHARPA_URDF_PATH,
+    source_urdf: Path | str | None = None,
     out_urdf: Path | str | None = None,
     *,
-    root_link: str = "left_hand_flange",
-    standalone_name: str = "sharpa_wave_left_standalone",
-    cache_tag: str = "left_sharpa_wave",
+    hand: str | DexHandSpec = SHARPA_GRIPPER_KEY,
+    root_link: str | None = None,
+    standalone_name: str | None = None,
+    cache_tag: str | None = None,
 ) -> Path:
     """Extract a standalone left dexterous-hand URDF with a 6-DoF virtual wrist root.
 
     Preserves all left-hand links, joints, inertial tensors, and STL meshes
     (rewritten to absolute paths so URDF import works from any working directory).
+    Supports any registered ``DexHandSpec`` (e.g. ``sharpa_wave``, ``wuji_hand2_2``).
     """
-    src_path = Path(source_urdf).resolve()
+    spec = get_dexhand_spec(hand) if isinstance(hand, str) else hand
+    src_path = Path(source_urdf).resolve() if source_urdf is not None else spec.urdf_path.resolve()
+    ee_root = root_link or spec.ee_frame("left")
+    robot_name = standalone_name or f"{spec.name}_left_standalone"
+    tag = cache_tag or f"left_{spec.name}"
     src_dir = src_path.parent
     tree = ET.parse(src_path)
     root = tree.getroot()
@@ -210,14 +242,14 @@ def build_left_hand_urdf(
             by_parent.setdefault(parent_el.get("link", ""), []).append(joint)
 
     link_by_name = {el.get("name", ""): el for el in root.findall("link")}
-    if root_link not in link_by_name:
-        raise ValueError(f"`{root_link}` not found in {src_path}")
+    if ee_root not in link_by_name:
+        raise ValueError(f"`{ee_root}` not found in {src_path}")
 
-    # BFS from root_link to collect all left-hand links & joints
-    kept_links: list[str] = [root_link]
+    # BFS from ee_root to collect all left-hand links & joints
+    kept_links: list[str] = [ee_root]
     kept_joints: list[ET.Element] = []
-    queue = [root_link]
-    seen = {root_link}
+    queue = [ee_root]
+    seen = {ee_root}
     while queue:
         cur = queue.pop(0)
         for j in by_parent.get(cur, ()):
@@ -231,7 +263,7 @@ def build_left_hand_urdf(
                 kept_links.append(cname)
                 queue.append(cname)
 
-    out_root = ET.Element("robot", {"name": standalone_name})
+    out_root = ET.Element("robot", {"name": robot_name})
 
     def _add_dummy_link(name: str) -> None:
         lk = ET.SubElement(out_root, "link", {"name": name})
@@ -242,7 +274,7 @@ def build_left_hand_urdf(
             iner, "inertia", {"ixx": "1e-5", "ixy": "0", "ixz": "0", "iyy": "1e-5", "iyz": "0", "izz": "1e-5"}
         )
 
-    # 6-DoF virtual wrist chain: virtual_wrist_base -> tx -> ty -> tz -> rx -> ry -> rz -> root_link
+    # 6-DoF virtual wrist chain: virtual_wrist_base -> tx -> ty -> tz -> rx -> ry -> rz -> ee_root
     vw_links = ["virtual_wrist_base", "vw_tx_link", "vw_ty_link", "vw_tz_link", "vw_rx_link", "vw_ry_link"]
     for lname in vw_links:
         _add_dummy_link(lname)
@@ -253,7 +285,7 @@ def build_left_hand_urdf(
         ("vw_tz", "prismatic", "vw_ty_link", "vw_tz_link", "0 0 1", "-0.6", "0.6", "500.0", "5.0"),
         ("vw_rx", "revolute", "vw_tz_link", "vw_rx_link", "1 0 0", "-1.0", "1.0", "200.0", "10.0"),
         ("vw_ry", "revolute", "vw_rx_link", "vw_ry_link", "0 1 0", "-1.0", "1.0", "200.0", "10.0"),
-        ("vw_rz", "revolute", "vw_ry_link", root_link, "0 0 1", "-1.0", "1.0", "200.0", "10.0"),
+        ("vw_rz", "revolute", "vw_ry_link", ee_root, "0 0 1", "-1.0", "1.0", "200.0", "10.0"),
     ]
     for jname, jtype, parent_n, child_n, axis_xyz, lo, hi, eff, vel in vw_specs:
         jel = ET.SubElement(out_root, "joint", {"name": jname, "type": jtype})
@@ -278,9 +310,9 @@ def build_left_hand_urdf(
     xml_bytes = ET.tostring(out_root, encoding="utf-8", xml_declaration=True)
     if out_urdf is None:
         digest = hashlib.sha256(xml_bytes).hexdigest()[:12]
-        cache_dir = Path(tempfile.gettempdir()) / f"bzf_{cache_tag}_urdf"
+        cache_dir = Path(tempfile.gettempdir()) / f"ofw_{tag}_urdf"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        out_path = cache_dir / f"{cache_tag}_{digest}.urdf"
+        out_path = cache_dir / f"{tag}_{digest}.urdf"
     else:
         out_path = Path(out_urdf)
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -333,25 +365,27 @@ def interpolate_close_qpos(
 def evaluate_contact_forces(
     finger_forces_n: dict[str, float],
     grasp_type: str,
+    *,
+    fingers: tuple[str, ...] = FINGER_NAMES,
 ) -> tuple[bool, str, int, float, float]:
-    """Check PhysX elastomer opposing contact force gate for a grasp type.
+    """Check PhysX tactile opposing contact force gate for a grasp type.
 
     Returns `(contact_ok, reason, contact_fingers_n, thumb_force_n, opposing_force_n)`.
     """
-    forces = {f: float(finger_forces_n.get(f, 0.0)) for f in FINGER_NAMES}
+    forces = {f: float(finger_forces_n.get(f, 0.0)) for f in fingers}
     if not all(math.isfinite(v) for v in forces.values()):
         return False, "unstable_contact_nan", 0, 0.0, 0.0
 
-    thumb_f = forces["thumb"]
-    opposing_sum = sum(forces[f] for f in ("index", "middle", "ring", "pinky"))
+    thumb_f = forces.get("thumb", 0.0)
+    opposing_fingers = tuple(f for f in fingers if f != "thumb")
+    opposing_sum = sum(forces[f] for f in opposing_fingers)
 
     if grasp_type == "tripod_pinch":
         thumb_thr = 0.25
         opp_thr = 0.25
-        active_n = int(thumb_f > thumb_thr) + sum(
-            1 for f in ("index", "middle", "ring", "pinky") if forces[f] > opp_thr
-        )
-        opp_pinch_n = sum(1 for f in ("index", "middle") if forces[f] > opp_thr)
+        active_n = int(thumb_f > thumb_thr) + sum(1 for f in opposing_fingers if forces[f] > opp_thr)
+        pinch_opp = tuple(f for f in ("index", "middle") if f in forces) or opposing_fingers
+        opp_pinch_n = sum(1 for f in pinch_opp if forces[f] > opp_thr)
         if thumb_f <= thumb_thr:
             return False, "insufficient_thumb_contact", active_n, thumb_f, opposing_sum
         if opp_pinch_n < 1:
@@ -362,8 +396,8 @@ def evaluate_contact_forces(
         # Hook grasps carry gravity load primarily on hooked index/middle/ring fingers;
         # accept either thumb brace (>0.20 N) + >=2 fingers (>0.20 N) or a strong multi-finger hook
         # (>=2 fingers >0.30 N and total opposing load >1.0 N).
-        opp_hook_n = sum(1 for f in ("index", "middle", "ring", "pinky") if forces[f] > 0.20)
-        opp_strong_n = sum(1 for f in ("index", "middle", "ring", "pinky") if forces[f] > 0.30)
+        opp_hook_n = sum(1 for f in opposing_fingers if forces[f] > 0.20)
+        opp_strong_n = sum(1 for f in opposing_fingers if forces[f] > 0.30)
         active_n = int(thumb_f > 0.20) + opp_hook_n
         if opp_hook_n < 2:
             return False, "insufficient_opposing_contact", active_n, thumb_f, opposing_sum
@@ -374,7 +408,7 @@ def evaluate_contact_forces(
     # power_cylindrical / power_spherical
     thumb_thr = 0.30
     opp_thr = 0.20
-    opp_active_n = sum(1 for f in ("index", "middle", "ring", "pinky") if forces[f] > opp_thr)
+    opp_active_n = sum(1 for f in opposing_fingers if forces[f] > opp_thr)
     active_n = int(thumb_f > thumb_thr) + opp_active_n
     if thumb_f <= thumb_thr:
         return False, "insufficient_thumb_contact", active_n, thumb_f, opposing_sum
@@ -438,10 +472,11 @@ def score_dexhand_trial(
     max_lin_vel_mps: float = DEFAULT_MAX_LIN_VEL_MPS,
     max_ang_vel_rps: float = DEFAULT_MAX_ANG_VEL_RPS,
     tacmap_active_pixels: int | None = None,
+    fingers: tuple[str, ...] = FINGER_NAMES,
 ) -> DexHandVerificationResult:
-    """Evaluate a completed Sharpa Wave physics trial against dual kinematics + tactile gates."""
-    forces = {f: float(finger_forces_n.get(f, 0.0)) for f in FINGER_NAMES}
-    contact_ok, contact_reason, contact_n, thumb_f, opp_f = evaluate_contact_forces(forces, grasp_type)
+    """Evaluate a completed dexterous-hand physics trial against dual kinematics + tactile gates."""
+    forces = {f: float(finger_forces_n.get(f, 0.0)) for f in fingers}
+    contact_ok, contact_reason, contact_n, thumb_f, opp_f = evaluate_contact_forces(forces, grasp_type, fingers=fingers)
 
     if not (
         math.isfinite(lift_height_m)
@@ -558,7 +593,7 @@ def score_dexhand_trial(
     lift_q = min(1.0, max(0.0, lift_height_m / max(target_lift_m, 1e-6)))
     slip_pos_q = max(0.0, 1.0 - slip_m / max(max_slip_m, 1e-6))
     slip_rot_q = max(0.0, 1.0 - slip_deg / max(max_slip_deg, 1e-6))
-    denom_fingers = 3.0 if grasp_type == "tripod_pinch" else 5.0
+    denom_fingers = 3.0 if grasp_type == "tripod_pinch" else float(max(1, len(fingers)))
     finger_q = min(1.0, contact_n / denom_fingers)
     balance_q = (2.0 * min(thumb_f, opp_f)) / max(thumb_f + opp_f, 1e-6)
     sim_score = 0.5 + 0.5 * (0.25 * lift_q + 0.25 * slip_pos_q + 0.20 * slip_rot_q + 0.15 * finger_q + 0.15 * balance_q)
@@ -588,21 +623,38 @@ def compute_world_wrist_waypoints(
     lift_height_m: float = DEFAULT_LIFT_HEIGHT_M,
 ) -> tuple[bool, str, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Compute `(ok, reason, p_pre, p_grasp, r_grasp, p_lift)` in world frame for `left_hand_flange`."""
+    obj_p = np.asarray(obj_pos, dtype=np.float64).reshape(3)
+    obj_r = np.asarray(obj_rot, dtype=np.float64).reshape(3, 3)
     p_loc = np.asarray(grasp["wrist_position"], dtype=np.float64).reshape(3)
-    r_loc = quat_wxyz_to_rot(grasp["wrist_quaternion_wxyz"]).as_matrix()
+    q_loc = np.asarray(grasp["wrist_quaternion_wxyz"], dtype=np.float64).reshape(4)
     app_loc = np.asarray(grasp["approach_dir"], dtype=np.float64).reshape(3)
+    if (
+        not np.all(np.isfinite(obj_p))
+        or not np.all(np.isfinite(obj_r))
+        or not np.all(np.isfinite(p_loc))
+        or not np.all(np.isfinite(q_loc))
+        or not np.all(np.isfinite(app_loc))
+        or not math.isfinite(float(approach_dist_m))
+        or not math.isfinite(float(lift_height_m))
+    ):
+        return False, "non_finite_input", np.zeros(3), np.zeros(3), np.eye(3), np.zeros(3)
+    if float(np.linalg.norm(q_loc)) < 1e-8:
+        return False, "invalid_quaternion", np.zeros(3), np.zeros(3), np.eye(3), np.zeros(3)
+    r_loc = quat_wxyz_to_rot(q_loc).as_matrix()
     app_norm = float(np.linalg.norm(app_loc))
     if app_norm < 1e-8:
         return False, "invalid_approach_dir", np.zeros(3), np.zeros(3), np.eye(3), np.zeros(3)
-    app_w = obj_rot @ (app_loc / app_norm)
+    app_w = obj_r @ (app_loc / app_norm)
 
     if float(app_w[2]) > 0.25:
         return False, "upward_approach", np.zeros(3), np.zeros(3), np.eye(3), np.zeros(3)
 
-    p_grasp = obj_pos + obj_rot @ p_loc
-    r_grasp = obj_rot @ r_loc
+    p_grasp = obj_p + obj_r @ p_loc
+    r_grasp = obj_r @ r_loc
     p_pre = p_grasp - float(approach_dist_m) * app_w
     p_lift = p_grasp + np.array([0.0, 0.0, float(lift_height_m)], dtype=np.float64)
+    if not (np.all(np.isfinite(p_pre)) and np.all(np.isfinite(p_grasp)) and np.all(np.isfinite(p_lift))):
+        return False, "non_finite_waypoint", np.zeros(3), np.zeros(3), np.eye(3), np.zeros(3)
     return True, "ok", p_pre, p_grasp, r_grasp, p_lift
 
 
@@ -623,11 +675,40 @@ class DexHandGraspVerifier(Protocol):
     ) -> list[DexHandVerificationResult]: ...
 
 
+def resolve_left_hand_links_and_exclusions(
+    contract: dict[str, Any],
+    left_urdf: Path | str,
+    left_dyn: dict[str, Any] | None = None,
+) -> tuple[set[str], list[tuple[str, str]], ET.Element]:
+    """Resolve left-hand link set and collision exclusion pairs from URDF + optional vendor_dynamics."""
+    source_xml = ET.parse(left_urdf).getroot()
+    urdf_left_links = {el.get("name", "") for el in source_xml.findall("link") if el.get("name")}
+    dyn_bodies = (left_dyn or {}).get("rigid_bodies") or {}
+    left_links = set(dyn_bodies.keys()) if dyn_bodies else urdf_left_links
+    exclusions = [
+        (str(pair[0]), str(pair[1]))
+        for pair in contract.get("collision_exclusions", ())
+        if isinstance(pair, list | tuple) and len(pair) == 2 and pair[0] in left_links and pair[1] in left_links
+    ]
+    return left_links, exclusions, source_xml
+
+
 class DryRunDexHandVerifier:
     """CPU-only dry-run verifier for testing the Stage 2 writeback & manifest pipeline."""
 
-    def __init__(self, score_threshold: float = 0.50):
+    def __init__(
+        self,
+        score_threshold: float = 0.50,
+        hand: str | DexHandSpec | None = None,
+        *,
+        max_penetration_mm: float = 4.5,
+    ):
         self.score_threshold = float(score_threshold)
+        self.max_penetration_mm = float(max_penetration_mm)
+        if hand is None:
+            self.spec: DexHandSpec | None = None
+        else:
+            self.spec = get_dexhand_spec(hand) if isinstance(hand, str) else hand
 
     def verify_batch(
         self,
@@ -637,22 +718,143 @@ class DryRunDexHandVerifier:
         asset_id: str = "",
     ) -> list[DexHandVerificationResult]:
         out: list[DexHandVerificationResult] = []
-        for g in grasps:
-            geom_score = float(g.get("geom_score", g.get("score", 0.0)))
+        limits_cache: dict[tuple[str, str], tuple[tuple[float, ...], tuple[float, ...]]] = {}
+        pose_tol = 1e-3
+        for idx, g in enumerate(grasps):
+            gid = str(g.get("id") or f"g{idx:03d}")
+            spec = self.spec
+            if spec is None and isinstance(g.get("hand_type"), str):
+                try:
+                    spec = get_dexhand_spec(str(g["hand_type"]))
+                except KeyError:
+                    spec = None
+            fingers = spec.fingers if spec is not None else FINGER_NAMES
+            raw_score = g.get("geom_score", g.get("score", 0.0))
+            geom_score = (
+                float(raw_score)
+                if isinstance(raw_score, int | float) and not isinstance(raw_score, bool)
+                else float("nan")
+            )
             gtype = str(g.get("grasp_type", "power_cylindrical"))
-            passed = geom_score >= self.score_threshold
+
+            # Validate all present pose vectors (finiteness, spec.dof, and contract joint limits)
+            pose_ok = True
+            side = str(g.get("hand_side", "left"))
+            if side not in ("left", "right"):
+                pose_ok = False
+            lowers: tuple[float, ...] | None = None
+            uppers: tuple[float, ...] | None = None
+            if pose_ok and spec is not None:
+                lkey = (spec.name, side)
+                if lkey not in limits_cache:
+                    try:
+                        _, lo_t, hi_t = spec.load_joint_limits(side=side)
+                        limits_cache[lkey] = (lo_t, hi_t)
+                    except (FileNotFoundError, KeyError):
+                        cpath = spec.resolved_robot_dir(require_meshes=False) / "model_contract.json"
+                        if cpath.is_file():
+                            raw_c = json.loads(cpath.read_text(encoding="utf-8"))
+                            hands_cfg = raw_c.get("hands") if isinstance(raw_c, dict) else None
+                            hcfg = hands_cfg.get(side) if isinstance(hands_cfg, dict) else None
+                            if isinstance(hcfg, dict) and "joints" in hcfg and "limits" in hcfg:
+                                jnames = tuple(str(j) for j in hcfg["joints"])
+                                lims = hcfg["limits"]
+                                eff = hcfg.get("effective_active_limits") if spec.mimic_source_priority else None
+                                lo_t = tuple(float((eff[j] if eff and j in eff else lims[j])["lower"]) for j in jnames)
+                                hi_t = tuple(float((eff[j] if eff and j in eff else lims[j])["upper"]) for j in jnames)
+                                limits_cache[lkey] = (lo_t, hi_t)
+                            else:
+                                limits_cache[lkey] = (
+                                    tuple(-math.inf for _ in range(spec.dof)),
+                                    tuple(math.inf for _ in range(spec.dof)),
+                                )
+                        else:
+                            limits_cache[lkey] = (
+                                tuple(-math.inf for _ in range(spec.dof)),
+                                tuple(math.inf for _ in range(spec.dof)),
+                            )
+                lowers, uppers = limits_cache[lkey]
+
+            def _is_fnum(val: Any) -> bool:
+                return isinstance(val, int | float) and not isinstance(val, bool) and math.isfinite(float(val))
+
+            def _is_fvec(val: Any, length: int) -> bool:
+                if isinstance(val, np.ndarray):
+                    return (
+                        val.ndim == 1
+                        and val.shape[0] == length
+                        and val.dtype != np.bool_
+                        and bool(np.all(np.isfinite(val)))
+                    )
+                return isinstance(val, list | tuple) and len(val) == length and all(_is_fnum(v) for v in val)
+
+            if pose_ok and "width" in g:
+                if not _is_fnum(g["width"]) or float(g["width"]) <= 0.0:
+                    pose_ok = False
+            for vec_key in ("wrist_position", "position"):
+                if pose_ok and vec_key in g and not _is_fvec(g[vec_key], 3):
+                    pose_ok = False
+            for quat_key in ("wrist_quaternion_wxyz", "quaternion_wxyz"):
+                if pose_ok and quat_key in g:
+                    if not _is_fvec(g[quat_key], 4):
+                        pose_ok = False
+                    else:
+                        q_vals = [float(v) for v in g[quat_key]]
+                        if math.sqrt(sum(v * v for v in q_vals)) <= 1e-8:
+                            pose_ok = False
+
+            for qk in ("preshape_qpos", "target_qpos", "qpos_pre", "qpos_grasp", "qpos_squeeze"):
+                if qk not in g:
+                    continue
+                q_val = g[qk]
+                if not isinstance(q_val, list | tuple) or not all(
+                    isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(float(v)) for v in q_val
+                ):
+                    pose_ok = False
+                    break
+                if pose_ok and spec is not None:
+                    if len(q_val) != spec.dof:
+                        pose_ok = False
+                        break
+                    assert lowers is not None and uppers is not None
+                    if any(
+                        float(v) < float(lo) - pose_tol or float(v) > float(hi) + pose_tol
+                        for v, lo, hi in zip(q_val, lowers, uppers)
+                    ):
+                        pose_ok = False
+                        break
+
+            # Validate Stage 1 penetration_mm gate when metrics are supplied
+            pen_ok = True
+            metrics_dict = g.get("metrics")
+            if isinstance(metrics_dict, dict) and "penetration_mm" in metrics_dict:
+                pen_raw = metrics_dict["penetration_mm"]
+                if (
+                    not isinstance(pen_raw, int | float)
+                    or isinstance(pen_raw, bool)
+                    or not math.isfinite(float(pen_raw))
+                    or float(pen_raw) > self.max_penetration_mm
+                ):
+                    pen_ok = False
+
+            passed = pose_ok and pen_ok and math.isfinite(geom_score) and (geom_score >= self.score_threshold)
             if passed:
                 if gtype == "tripod_pinch":
-                    forces = {"thumb": 1.4, "index": 1.2, "middle": 0.9, "ring": 0.0, "pinky": 0.0}
+                    forces = {
+                        f: (1.4 if f == "thumb" else (1.2 if f == "index" else (0.9 if f == "middle" else 0.0)))
+                        for f in fingers
+                    }
                 else:
-                    forces = {"thumb": 2.8, "index": 1.6, "middle": 1.5, "ring": 1.1, "pinky": 0.7}
+                    defaults = {"thumb": 2.8, "index": 1.6, "middle": 1.5, "ring": 1.1, "pinky": 0.7}
+                    forces = {f: defaults.get(f, 1.0) for f in fingers}
                 res = score_dexhand_trial(
-                    str(g["id"]),
+                    gid,
                     gtype,
                     lift_height_m=0.145,
                     slip_m=0.005,
                     slip_deg=2.2,
                     finger_forces_n=forces,
+                    fingers=fingers,
                 )
                 out.append(
                     DexHandVerificationResult(
@@ -670,9 +872,15 @@ class DryRunDexHandVerifier:
                     )
                 )
             else:
+                if not pose_ok:
+                    fail_reason = "dry_run_invalid_3pose"
+                elif not pen_ok:
+                    fail_reason = "dry_run_excessive_penetration"
+                else:
+                    fail_reason = "dry_run_below_threshold"
                 out.append(
                     DexHandVerificationResult(
-                        grasp_id=str(g["id"]),
+                        grasp_id=gid,
                         passed=False,
                         sim_score=0.0,
                         lift_height_m=0.0,
@@ -681,25 +889,20 @@ class DryRunDexHandVerifier:
                         contact_fingers_n=0,
                         thumb_force_n=0.0,
                         opposing_force_n=0.0,
-                        finger_forces_n={f: 0.0 for f in FINGER_NAMES},
-                        reason="dry_run_below_threshold",
+                        finger_forces_n={f: 0.0 for f in fingers},
+                        reason=fail_reason,
                     )
                 )
         return out
 
 
 class IsaacSimDexHandVerifier:
-    """Isaac Sim 5.1 headless physics + tactile verifier for Sharpa Wave (runs via `bzf-sim`).
-
-    Spawns lightweight standalone left Sharpa Wave articulations (IdealPD actuators, preserved
-    `vendor_dynamics.json` gains/armature and `collision_exclusions`, 6-DoF virtual wrist) at
-    `dt = 1/240 s`, executes `approach -> thumb_first close -> lift -> shake`, and enforces
-    kinematics + PhysX `left_*_elastomer` opposing contact force gates.
-    """
+    """Isaac Sim 5.1 headless physics + tactile verifier for dexterous hands (runs via `ofw-sim`)."""
 
     def __init__(
         self,
         *,
+        hand: str | DexHandSpec | None = None,
         dt: float = DEFAULT_DT,
         device: str = "cuda:0",
         spacing: float = 0.85,
@@ -708,6 +911,7 @@ class IsaacSimDexHandVerifier:
         approach_steps: int = 96,
         max_approach_disp_m: float = DEFAULT_MAX_APPROACH_DISP_M,
         close_steps: int = 168,
+        squeeze_steps: int = 48,
         close_hold_steps: int = 72,
         lift_height_m: float = DEFAULT_LIFT_HEIGHT_M,
         lift_steps: int = 120,
@@ -720,11 +924,15 @@ class IsaacSimDexHandVerifier:
         max_slip_deg: float = DEFAULT_MAX_SLIP_DEG,
         max_parallel: int = 28,
         save_vis_dir: Path | str | None = None,
-        gripper_type: str = SHARPA_GRIPPER_KEY,
+        gripper_type: str | None = None,
     ):
-        if gripper_type not in HAND_SPECS:
-            raise ValueError(f"Unsupported gripper_type={gripper_type!r}; expected one of {sorted(HAND_SPECS)}")
-        self.spec = HAND_SPECS[gripper_type]
+        resolved_hand = hand if hand is not None else (gripper_type if gripper_type is not None else SHARPA_GRIPPER_KEY)
+        try:
+            self.spec: DexHandSpec = (
+                get_dexhand_spec(resolved_hand) if isinstance(resolved_hand, str) else resolved_hand
+            )
+        except KeyError as exc:
+            raise ValueError(f"Unsupported hand={resolved_hand!r}; registered: {list(list_dexhand_specs())}") from exc
         self.dt = float(dt)
         self.device = str(device)
         self.spacing = float(spacing)
@@ -733,6 +941,7 @@ class IsaacSimDexHandVerifier:
         self.approach_steps = int(approach_steps)
         self.max_approach_disp_m = float(max_approach_disp_m)
         self.close_steps = int(close_steps)
+        self.squeeze_steps = int(squeeze_steps)
         self.close_hold_steps = int(close_hold_steps)
         self.lift_height_m = float(lift_height_m)
         self.lift_steps = int(lift_steps)
@@ -749,9 +958,14 @@ class IsaacSimDexHandVerifier:
         self._app: Any = None
         self._sim: Any = None
         self._left_urdf_path: Path | None = None
-        self._robot_dir = self.spec.resolved_robot_dir()
+        self._robot_dir = self.spec.resolved_robot_dir(require_meshes=True)
         self._contract = json.loads((self._robot_dir / "model_contract.json").read_text(encoding="utf-8"))
-        self._vendor_dynamics = json.loads((self._robot_dir / "vendor_dynamics.json").read_text(encoding="utf-8"))
+        vd_path = self._robot_dir / "vendor_dynamics.json"
+        self._vendor_dynamics = (
+            json.loads(vd_path.read_text(encoding="utf-8"))
+            if vd_path.is_file()
+            else {"left": {"rigid_bodies": {}, "joints": {}}}
+        )
         self._left_joints: tuple[str, ...] = tuple(self._contract["hands"]["left"]["joints"])
         self._left_limits: dict[str, dict[str, float]] = self._contract["hands"]["left"]["limits"]
         self._lower = np.array([float(self._left_limits[j]["lower"]) for j in self._left_joints], dtype=np.float64)
@@ -764,15 +978,13 @@ class IsaacSimDexHandVerifier:
             from isaaclab.app import AppLauncher  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "IsaacSimDexHandVerifier requires Isaac Sim + IsaacLab (run via `bzf-sim` on 5090 Slurm)."
+                "IsaacSimDexHandVerifier requires Isaac Sim + IsaacLab (run via `ofw-sim` on 5090 Slurm)."
             ) from exc
         launcher = AppLauncher(headless=True, enable_cameras=self.save_vis_dir is not None)
         self._app = launcher.app
         self._left_urdf_path = build_left_hand_urdf(
             self._robot_dir / "robot.urdf",
-            root_link=self.spec.root_link,
-            standalone_name=self.spec.standalone_name,
-            cache_tag=self.spec.cache_tag,
+            hand=self.spec,
         )
 
     def close(self) -> None:
@@ -823,13 +1035,7 @@ class IsaacSimDexHandVerifier:
         left_urdf = self._left_urdf_path
         contract = self._contract
         left_dyn = self._vendor_dynamics["left"]
-        left_links = set(left_dyn["rigid_bodies"].keys())
-        left_exclusions = [
-            (a, b)
-            for a, b in contract["collision_exclusions"]
-            if a.startswith(self.spec.left_prefix) and b.startswith(self.spec.left_prefix)
-        ]
-        source_xml = ET.parse(left_urdf).getroot()
+        left_links, left_exclusions, source_xml = resolve_left_hand_links_and_exclusions(contract, left_urdf, left_dyn)
 
         @sim_utils.clone
         def _spawn_left_hand(p_path: str, cfg: Any, *args: Any, **kwargs: Any) -> Any:
@@ -876,7 +1082,7 @@ class IsaacSimDexHandVerifier:
 
             # Preserve vendor query-frame masses so URDF import does not assign 1 kg fallbacks
             for lname, attrs in left_dyn["rigid_bodies"].items():
-                if not lname.endswith(("_tip", "_fingertip", "_wrist_imu_frame")):
+                if not lname.endswith(("_tip", "_fingertip", "_tip_sensor_frame", "_wrist_imu_frame")):
                     continue
                 body = prim.GetChild(lname)
                 if not body:
@@ -955,10 +1161,10 @@ class IsaacSimDexHandVerifier:
                     effort_limit_sim=200.0,
                     velocity_limit_sim=10.0,
                 ),
-                "dexhand": (IdealPDActuatorCfg if "sharpa" in self.spec.gripper_key else ImplicitActuatorCfg)(
+                "dexhand": (IdealPDActuatorCfg if self.spec.actuator_type == "ideal_pd" else ImplicitActuatorCfg)(
                     joint_names_expr=list(self._left_joints),
-                    stiffness=None,
-                    damping=None,
+                    stiffness=None if left_dyn.get("joints") else 15.0,
+                    damping=None if left_dyn.get("joints") else 1.5,
                     effort_limit=None,
                     effort_limit_sim={j: float(self._left_limits[j]["effort"]) for j in self._left_joints},
                     velocity_limit=None,
@@ -1094,7 +1300,7 @@ class IsaacSimDexHandVerifier:
             hand = Articulation(self._build_hand_articulation_cfg(hand_path, park_pos))
 
             sensors: dict[str, Any] = {}
-            for finger, link_name in zip(FINGER_NAMES, self.spec.contact_links):
+            for finger, link_name in zip(self.spec.fingers, self.spec.contact_links("left")):
                 sensors[finger] = ContactSensor(
                     ContactSensorCfg(
                         prim_path=f"{hand_path}/{link_name}",
@@ -1105,20 +1311,34 @@ class IsaacSimDexHandVerifier:
                 )
 
             close_sched = g.get("close_schedule") or {}
+            q_pre_src = g["qpos_pre"] if "qpos_pre" in g else g["preshape_qpos"]
+            q_grasp_src = (
+                g["qpos_grasp"]
+                if "qpos_grasp" in g
+                else (g["qpos_squeeze"] if "qpos_squeeze" in g else g["target_qpos"])
+            )
+            q_squeeze_src = (
+                g["qpos_squeeze"] if "qpos_squeeze" in g else (g["target_qpos"] if "target_qpos" in g else q_grasp_src)
+            )
+            q_pre_val = np.asarray(q_pre_src, dtype=np.float64).reshape(self.spec.dof)
+            q_grasp_val = np.asarray(q_grasp_src, dtype=np.float64).reshape(self.spec.dof)
+            q_squeeze_val = np.asarray(q_squeeze_src, dtype=np.float64).reshape(self.spec.dof)
             trials.append(
                 {
                     "idx": idx,
                     "asset_id": asset_id,
                     "grasp": g,
-                    "grasp_id": str(g.get("id", f"dh{idx:03d}")),
+                    "grasp_id": str(g.get("id", f"{self.spec.id_prefix}{idx:03d}")),
                     "grasp_type": str(g.get("grasp_type", "power_cylindrical")),
                     "origin": origin,
                     "obj": obj,
                     "hand": hand,
                     "sensors": sensors,
-                    "preshape_q": np.asarray(g["preshape_qpos"], dtype=np.float64).reshape(self.spec.dof),
-                    "target_q": np.asarray(g["target_qpos"], dtype=np.float64).reshape(self.spec.dof),
-                    "thumb_first": int(close_sched.get("thumb_first_joints", self.spec.default_thumb_first)),
+                    "preshape_q": q_pre_val,
+                    "grasp_q": q_grasp_val,
+                    "squeeze_q": q_squeeze_val,
+                    "target_q": q_grasp_val,
+                    "thumb_first": int(close_sched.get("thumb_first_joints", self.spec.thumb_joint_count)),
                     "thumb_lead": float(close_sched.get("thumb_lead_ratio", 0.35)),
                     "active": True,
                     "result": None,
@@ -1143,7 +1363,7 @@ class IsaacSimDexHandVerifier:
             jnames = list(hand.joint_names)
             t["vw_idx"] = [jnames.index(j) for j in VIRTUAL_WRIST_JOINTS]
             t["hand_idx"] = [jnames.index(j) for j in self._left_joints]
-            t["flange_body_idx"] = hand.body_names.index(self.spec.root_link)
+            t["flange_body_idx"] = hand.body_names.index(self.spec.ee_frame("left"))
             q_init = hand.data.default_joint_pos.clone()
             q_init[0, t["hand_idx"]] = torch.tensor(t["preshape_q"], dtype=torch.float32, device=self._sim.device)
             hand.write_joint_state_to_sim(q_init, torch.zeros_like(q_init))
@@ -1250,9 +1470,10 @@ class IsaacSimDexHandVerifier:
                     lift_height_m=0.0,
                     slip_m=disp,
                     slip_deg=0.0,
-                    finger_forces_n={f: 0.0 for f in FINGER_NAMES},
+                    finger_forces_n={f: 0.0 for f in self.spec.fingers},
                     approach_disp_m=disp,
                     max_approach_disp_m=self.max_approach_disp_m,
+                    fingers=self.spec.fingers,
                 )
                 continue
             still_active.append(t)
@@ -1260,14 +1481,14 @@ class IsaacSimDexHandVerifier:
         if not active_trials:
             return [t["result"] for t in trials]
 
-        # Phase 3: Close fingers per close_schedule (thumb_first -> wrap) + 0.3 s hold
+        # Phase 3a: Close fingers per close_schedule (qpos_pre -> qpos_grasp)
         for step in range(1, self.close_steps + 1):
             prog = step / float(self.close_steps)
             cmds = {}
             for t in active_trials:
                 q_t = interpolate_close_qpos(
                     t["preshape_q"],
-                    t["target_q"],
+                    t["grasp_q"],
                     prog,
                     thumb_first_joints=t["thumb_first"],
                     thumb_lead_ratio=t["thumb_lead"],
@@ -1277,8 +1498,17 @@ class IsaacSimDexHandVerifier:
                 cmds[t["idx"]] = (t["dp_grasp_loc"], zero_rot, q_t)
             _step_all(cmds)
 
+        # Phase 3b: Squeeze phase (qpos_grasp -> qpos_squeeze) + hold
+        for step in range(1, self.squeeze_steps + 1):
+            alpha = step / float(max(1, self.squeeze_steps))
+            cmds = {}
+            for t in active_trials:
+                q_sq = np.clip((1.0 - alpha) * t["grasp_q"] + alpha * t["squeeze_q"], self._lower, self._upper)
+                cmds[t["idx"]] = (t["dp_grasp_loc"], zero_rot, q_sq)
+            _step_all(cmds)
+
         for _ in range(self.close_hold_steps):
-            cmds = {t["idx"]: (t["dp_grasp_loc"], zero_rot, t["target_q"]) for t in active_trials}
+            cmds = {t["idx"]: (t["dp_grasp_loc"], zero_rot, t["squeeze_q"]) for t in active_trials}
             _step_all(cmds)
 
         # Record post-close relative pose between flange and object
@@ -1292,20 +1522,24 @@ class IsaacSimDexHandVerifier:
             t["fl_pos_close"] = p_fl_c
             t["fl_rot_close"] = quat_wxyz_to_rot(q_fl_c).as_matrix() if _is_valid_quat(q_fl_c) else t["r_grasp"]
 
-        # Phase 4a: Lift vertically +lift_height_m
+        # Phase 4a: Lift vertically +lift_height_m holding squeeze_q
         for step in range(1, self.lift_steps + 1):
             alpha = step / float(self.lift_steps)
             cmds = {}
             for t in active_trials:
                 dp = (1.0 - alpha) * t["dp_grasp_loc"] + alpha * t["dp_lift_loc"]
-                cmds[t["idx"]] = (dp, zero_rot, t["target_q"])
+                cmds[t["idx"]] = (dp, zero_rot, t["squeeze_q"])
             _step_all(cmds)
 
-        # Phase 4b: Sinusoidal translation + rotational shake (+/-0.02 m, +/-8 deg)
+        # Phase 4b: Multi-axis sinusoidal translation + rotational shake (+/-0.02 m, +/-8 deg)
         for step in range(1, self.shake_steps + 1):
             phase = 2.0 * math.pi * step / float(self.shake_steps)
             off_w = np.array(
-                [self.shake_amp_m * math.sin(phase), 0.5 * self.shake_amp_m * math.sin(phase), 0.0],
+                [
+                    self.shake_amp_m * math.sin(phase),
+                    0.5 * self.shake_amp_m * math.sin(2.0 * phase),
+                    0.35 * self.shake_amp_m * math.sin(phase),
+                ],
                 dtype=np.float64,
             )
             dr = np.array(
@@ -1315,16 +1549,16 @@ class IsaacSimDexHandVerifier:
             cmds = {}
             for t in active_trials:
                 dp_off = t["r_grasp"].T @ off_w
-                cmds[t["idx"]] = (t["dp_lift_loc"] + dp_off, dr, t["target_q"])
+                cmds[t["idx"]] = (t["dp_lift_loc"] + dp_off, dr, t["squeeze_q"])
             _step_all(cmds)
 
-        # Phase 4c: Return to p_lift and hold 0.5 s while sampling filtered PhysX elastomer forces
+        # Phase 4c: Return to p_lift and hold 0.5 s while sampling filtered PhysX tactile forces
         force_samples: dict[int, dict[str, list[float]]] = {
-            t["idx"]: {f: [] for f in FINGER_NAMES} for t in active_trials
+            t["idx"]: {f: [] for f in self.spec.fingers} for t in active_trials
         }
         sample_start = max(0, self.final_hold_steps - 48)
         for step in range(self.final_hold_steps):
-            cmds = {t["idx"]: (t["dp_lift_loc"], zero_rot, t["target_q"]) for t in active_trials}
+            cmds = {t["idx"]: (t["dp_lift_loc"], zero_rot, t["squeeze_q"]) for t in active_trials}
             _step_all(cmds)
             if step >= sample_start and (step % 4 == 0):
                 for t in active_trials:
@@ -1388,6 +1622,7 @@ class IsaacSimDexHandVerifier:
                 max_slip_deg=self.max_slip_deg,
                 obj_lin_vel_mps=obj_lin_vel_mps,
                 obj_ang_vel_rps=obj_ang_vel_rps,
+                fingers=self.spec.fingers,
             )
 
         # Optional visual verification snapshot: save best passed (or highest-lift) trial per asset across all chunks
@@ -1482,8 +1717,19 @@ def apply_dexhand_verification(
         if res is None:
             out_list.append(g)
             continue
-        geom_score = float(g.get("geom_score", g.get("score", 0.0)))
-        sim_score = float(max(0.0, min(1.0, res.sim_score)))
+        raw_geom = g.get("geom_score", g.get("score", 0.0))
+        geom_score = (
+            float(raw_geom)
+            if isinstance(raw_geom, int | float) and not isinstance(raw_geom, bool) and math.isfinite(float(raw_geom))
+            else 0.0
+        )
+        raw_sim = res.sim_score
+        sim_val = (
+            float(raw_sim)
+            if isinstance(raw_sim, int | float) and not isinstance(raw_sim, bool) and math.isfinite(float(raw_sim))
+            else 0.0
+        )
+        sim_score = float(max(0.0, min(1.0, sim_val)))
         g["geom_score"] = round(geom_score, 4)
         g["verified"] = bool(res.passed)
         g["sim_score"] = round(sim_score, 4)
@@ -1495,7 +1741,13 @@ def apply_dexhand_verification(
         if not drop_failed or res.passed:
             out_list.append(g)
 
-    out_list.sort(key=lambda item: (bool(item.get("verified")), float(item.get("score", 0.0))), reverse=True)
+    def _sort_score(item: dict[str, Any]) -> float:
+        val = item.get("score", 0.0)
+        if isinstance(val, int | float) and not isinstance(val, bool) and math.isfinite(float(val)):
+            return float(val)
+        return 0.0
+
+    out_list.sort(key=lambda item: (bool(item.get("verified")), _sort_score(item)), reverse=True)
     grasps_map[gripper_type] = out_list
     return updated
 
@@ -1519,9 +1771,7 @@ def verify_dexhand_affordance_file(
         drop_failed=drop_failed,
     )
     dest = Path(output_path) if output_path is not None else Path(affordance_path)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return updated
+    return _locked_merge_write_affordance(dest, gripper_type, updated)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1531,7 +1781,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--asset", type=Path, default=None, help="Path to object USD/dir (single-file mode)")
     parser.add_argument("--output", "-o", type=Path, default=None, help="Output path (defaults to in-place)")
     parser.add_argument(
-        "--gripper", default=SHARPA_GRIPPER_KEY, help="Gripper key inside grasps (default: sharpa_wave)"
+        "--gripper",
+        default=SHARPA_GRIPPER_KEY,
+        help=f"Gripper key inside grasps (default: sharpa_wave; registered: {', '.join(list_dexhand_specs())})",
     )
     parser.add_argument("--drop-failed", action="store_true", help="Remove failed grasps from output")
     parser.add_argument(
@@ -1553,13 +1805,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("Provide either `affordance` path or `--manifest` path.")
 
     verifier: DexHandGraspVerifier = (
-        DryRunDexHandVerifier()
+        DryRunDexHandVerifier(hand=args.gripper)
         if args.dry_run
         else IsaacSimDexHandVerifier(
+            hand=args.gripper,
             device=args.device,
             max_parallel=args.max_parallel,
             save_vis_dir=args.save_vis_dir,
-            gripper_type=args.gripper,
         )
     )
 
@@ -1615,11 +1867,12 @@ def main(argv: list[str] | None = None) -> int:
                     gripper_type=args.gripper,
                     drop_failed=args.drop_failed,
                 )
-                aff_path.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                updated = _locked_merge_write_affordance(aff_path, args.gripper, updated)
                 glist = updated.get("grasps", {}).get(args.gripper, [])
                 passed = sum(1 for g in glist if g.get("verified"))
-                entry["sim_verified_sharpa"] = passed
-                entry["sim_total_sharpa"] = len(glist)
+                suffix = "sharpa" if args.gripper == SHARPA_GRIPPER_KEY else args.gripper
+                entry[f"sim_verified_{suffix}"] = passed
+                entry[f"sim_total_{suffix}"] = len(glist)
                 total_passed += passed
                 total_grasps += len(glist)
                 if passed > 0:
@@ -1634,7 +1887,12 @@ def main(argv: list[str] | None = None) -> int:
                     flush=True,
                 )
 
-            args.manifest.write_text(json.dumps(all_entries, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            suffix = "sharpa" if args.gripper == SHARPA_GRIPPER_KEY else args.gripper
+            _locked_merge_write_manifest(
+                args.manifest,
+                all_entries,
+                (f"sim_verified_{suffix}", f"sim_total_{suffix}"),
+            )
             print(
                 f"[verify-dexhand batch] assets_with_verified={total_verified_assets}/{len(valid_items)} "
                 f"grasps_passed={total_passed}/{total_grasps}",

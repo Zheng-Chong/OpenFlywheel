@@ -17,7 +17,7 @@ from env.robot_manager.robot_config import g1d_spec
 
 # robot_name in env_cfg/robot/*.yml -> RobotSpec factory. Robots missing here only run on the Isaac Sim backends.
 ROBOT_SPECS = {
-    "g1d": partial(g1d_spec.get_robot_spec, mobile=False),
+    "g1d": partial(g1d_spec.get_robot_spec, mobile=True),
     "g1d_mobile": partial(g1d_spec.get_robot_spec, mobile=True),
 }
 

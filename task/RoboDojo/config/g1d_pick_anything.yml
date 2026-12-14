@@ -16,8 +16,8 @@ Rigid:
         name: soda_can
         index: [0]
       -
-        name: sand3d_packaging
-        index: [152]
+        name: simready_food_beverage_boxedDrink_e01
+        index: [0]
       -
         name: wood_block_cube
         index: [1]
@@ -39,8 +39,8 @@ Rigid:
         name: soda_can
         index: [1]
       -
-        name: sand3d_packaging
-        index: [208]
+        name: simready_food_processed_boxedFood_b01
+        index: [0]
       -
         name: wood_block_cube
         index: [2]

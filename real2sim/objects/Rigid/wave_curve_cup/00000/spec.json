@@ -13,7 +13,7 @@
     "color": true,
     "material": true
   },
-  "updated_by": "杨开元",
+  "updated_by": "contributor",
   "updated_at": "2026-10-29 21:25:39",
   "dimension_policy": "measured",
   "mass_policy": "measured",
@@ -25,7 +25,7 @@
   "modeling_confirmation": {
     "version": "real-object-v3",
     "revision": "4245652bc6c6f64f2d6ae929ce1efd467418b31e21bef4c2001a1550168abcbe",
-    "by": "杨开元",
+    "by": "contributor",
     "at": 1793280339.9708045
   }
 }

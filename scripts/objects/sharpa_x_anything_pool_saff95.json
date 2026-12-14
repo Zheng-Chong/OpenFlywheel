@@ -52,10 +52,10 @@
   },
   "receptacles": "place_anything_receptacles_r96.json",
   "release": 96,
-  "count": 1564,
+  "count": 1559,
   "primitive_counts": {
-    "power_cylindrical": 856,
-    "tripod_pinch": 651,
+    "power_cylindrical": 853,
+    "tripod_pinch": 650,
     "power_spherical": 57
   },
   "objects": [
@@ -4088,19 +4088,6 @@
       ],
       "mass": 0.22,
       "primitive": "power_cylindrical"
-    },
-    {
-      "cat": "hima_store_teacup",
-      "idx": 0,
-      "family": "cup",
-      "name": "teacup",
-      "size": [
-        0.0794,
-        0.0987,
-        0.05
-      ],
-      "mass": 0.18,
-      "primitive": "power_spherical"
     },
     {
       "cat": "j",
@@ -12748,58 +12735,6 @@
       "primitive": "tripod_pinch"
     },
     {
-      "cat": "sand3d_digital_multimeter_with_tilt_stand_and_rotary_se",
-      "idx": 0,
-      "family": "tool",
-      "name": "multimeter",
-      "size": [
-        0.122,
-        0.0835,
-        0.185
-      ],
-      "mass": 0.3026,
-      "primitive": "power_cylindrical"
-    },
-    {
-      "cat": "sand3d_fidget_toy",
-      "idx": 0,
-      "family": "toy",
-      "name": "fidget cube",
-      "size": [
-        0.062,
-        0.062,
-        0.0635
-      ],
-      "mass": 0.0558,
-      "primitive": "power_cylindrical"
-    },
-    {
-      "cat": "sand3d_pump_bottle",
-      "idx": 0,
-      "family": "container",
-      "name": "pump bottle",
-      "size": [
-        0.113,
-        0.094,
-        0.216
-      ],
-      "mass": 0.3025,
-      "primitive": "power_cylindrical"
-    },
-    {
-      "cat": "sand3d_remote",
-      "idx": 0,
-      "family": "electronics",
-      "name": "remote control",
-      "size": [
-        0.048,
-        0.188,
-        0.0256
-      ],
-      "mass": 0.0384,
-      "primitive": "tripod_pinch"
-    },
-    {
       "cat": "simready_bandage_medical_a01",
       "idx": 0,
       "family": "medical",
@@ -20391,5 +20326,6 @@
       "mass": 0.15,
       "primitive": "power_cylindrical"
     }
-  ]
+  ],
+  "exclude_sand3d": true
 }

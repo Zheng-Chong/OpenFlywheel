@@ -41,6 +41,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.dexhands import kinematics as dex_kin  # noqa: E402
 from scripts.objects import affordance as aff, affordance_dexhand as dex_aff  # noqa: E402
+from scripts.objects.dexhand_spec import get_dexhand_spec  # noqa: E402
 
 WUJI_GRIPPER_KEY = "wuji_hand2_1"
 WUJI_URDF_PATH = ROOT / "real2sim" / "robot" / "g1d_wuji_hand2_1" / "robot.urdf"
@@ -76,22 +77,23 @@ _FINGER_DISTAL_SUFFIX: dict[str, str] = {
 _TUCK_FINGER = (1.35, 0.0, 1.65, 1.25)
 
 # FK-optimized wide-opening tripod_pinch template (|MCP_ABD| <= 0.04 rad):
-#   - Open pad-to-pad clearance: ~91.5 mm (>= 75 mm)
-#   - Closed pad-to-pad gap:     ~2.1 mm (monotonic interpolation 2.1..91.5 mm)
+#   - Open pad-to-pad clearance: ~91.3 mm (>= 80 mm)
+#   - Closed pad-to-pad gap:     ~2.8 mm (monotonic interpolation 2.8..91.3 mm)
+#   - Monotonic positive closing on all flexion joints (no DIP reverse-extension)
 TRIPOD_PINCH_CLOSED_Q = np.array(
     [
-        1.124,
-        -0.7067,
-        0.0,
-        0.0,
-        1.5215,
+        1.291,
+        -0.4531,
+        -0.3,
+        -0.3,
+        1.3543,
         -0.04,
         0.0,
+        0.45,
+        1.3546,
+        0.04,
         0.0,
-        1.5119,
-        -0.04,
-        0.0,
-        0.0,
+        0.45,
         *_TUCK_FINGER,
         *_TUCK_FINGER,
     ],
@@ -99,18 +101,18 @@ TRIPOD_PINCH_CLOSED_Q = np.array(
 )
 TRIPOD_PINCH_OPEN_Q = np.array(
     [
-        0.8305,
-        -0.9567,
-        0.0,
-        0.0,
-        0.7989,
+        1.0936,
+        -0.7684,
+        -0.6,
+        -0.3894,
+        1.0043,
         0.04,
         0.0,
-        0.6713,
-        0.8046,
-        0.04,
-        0.0027,
-        0.6723,
+        0.0,
+        1.0046,
+        -0.04,
+        0.0,
+        0.0,
         *_TUCK_FINGER,
         *_TUCK_FINGER,
     ],
@@ -169,6 +171,7 @@ class WujiHandKinematics:
     ) -> None:
         self.urdf_path = Path(urdf_path) if urdf_path is not None else WUJI_URDF_PATH
         self.contract_path = Path(contract_path) if contract_path is not None else WUJI_CONTRACT_PATH
+        self.spec = get_dexhand_spec(WUJI_GRIPPER_KEY)
         self._root = ET.parse(self.urdf_path).getroot()
 
         self.joints: dict[str, tuple[str, ...]] = {}
@@ -242,8 +245,11 @@ class WujiHandKinematics:
         *,
         side: str = "left",
         enforce_mcp_abd: bool = True,
+        enforce_mcp_aa: bool | None = None,
     ) -> np.ndarray:
         """Clip 20-DoF joint vector to model_contract.json limits (and optional |MCP_ABD| <= 0.04)."""
+        if enforce_mcp_aa is not None:
+            enforce_mcp_abd = bool(enforce_mcp_aa)
         q = np.asarray(qpos, dtype=np.float64).copy()
         if q.shape != (WUJI_DOF,):
             raise ValueError(f"Expected qpos shape ({WUJI_DOF},), got {q.shape}")
@@ -454,16 +460,20 @@ def mirror_grasp_left_to_right(
     cls_r = R_sem_r[:, 1]
     thm_r = R_sem_r[:, 2]
 
+    q_pre_src = grasp_left["qpos_pre"] if "qpos_pre" in grasp_left else grasp_left["preshape_qpos"]
+    q_tgt_src = grasp_left["qpos_squeeze"] if "qpos_squeeze" in grasp_left else grasp_left["target_qpos"]
     q_pre_r = kin.clip_qpos(
-        RIGHT_JOINT_SIGNS * np.asarray(grasp_left["preshape_qpos"], dtype=np.float64),
+        RIGHT_JOINT_SIGNS * np.asarray(q_pre_src, dtype=np.float64),
         side="right",
         enforce_mcp_abd=True,
     )
     q_tgt_r = kin.clip_qpos(
-        RIGHT_JOINT_SIGNS * np.asarray(grasp_left["target_qpos"], dtype=np.float64),
+        RIGHT_JOINT_SIGNS * np.asarray(q_tgt_src, dtype=np.float64),
         side="right",
         enforce_mcp_abd=True,
     )
+    q_pre_list = [round(float(v), 4) for v in q_pre_r]
+    q_tgt_list = [round(float(v), 4) for v in q_tgt_r]
 
     out["position"] = [round(float(v), 5) for v in pos_r]
     out["quaternion_wxyz"] = [round(float(v), 5) for v in _rot_to_quat_wxyz(R_sem_r)]
@@ -472,8 +482,31 @@ def mirror_grasp_left_to_right(
     out["approach_dir"] = [round(float(v), 5) for v in (app_r / max(float(np.linalg.norm(app_r)), 1e-12))]
     out["closing_axis"] = [round(float(v), 5) for v in (cls_r / max(float(np.linalg.norm(cls_r)), 1e-12))]
     out["thumb_dir"] = [round(float(v), 5) for v in (thm_r / max(float(np.linalg.norm(thm_r)), 1e-12))]
-    out["preshape_qpos"] = [round(float(v), 4) for v in q_pre_r]
-    out["target_qpos"] = [round(float(v), 4) for v in q_tgt_r]
+    if "preshape_qpos" in grasp_left or "qpos_pre" not in grasp_left:
+        out["preshape_qpos"] = list(q_pre_list)
+    if "target_qpos" in grasp_left or "qpos_squeeze" not in grasp_left:
+        out["target_qpos"] = list(q_tgt_list)
+    if "qpos_pre" in out:
+        out["qpos_pre"] = list(q_pre_list)
+    if "qpos_grasp" in out and out["qpos_grasp"] is not None:
+        q_gr_r = kin.clip_qpos(
+            RIGHT_JOINT_SIGNS * np.asarray(out["qpos_grasp"], dtype=np.float64),
+            side="right",
+            enforce_mcp_abd=True,
+        )
+        out["qpos_grasp"] = [round(float(v), 4) for v in q_gr_r]
+    if "qpos_squeeze" in out:
+        out["qpos_squeeze"] = list(q_tgt_list)
+    if isinstance(out.get("contact_points_local"), list):
+        out["contact_points_local"] = [
+            [round(float(v), 5) for v in (c + M_obj @ (np.asarray(pt, dtype=np.float64) - c))]
+            for pt in out["contact_points_local"]
+        ]
+    if isinstance(out.get("contact_normals_local"), list):
+        out["contact_normals_local"] = [
+            [round(float(v), 5) for v in (M_obj @ np.asarray(nrm, dtype=np.float64))]
+            for nrm in out["contact_normals_local"]
+        ]
     return out
 
 
@@ -1062,46 +1095,23 @@ def generate_wuji_hand2_1_grasps(
     max_grasps: int = 24,
     n_surface_samples: int = 400,
     seed: int = 0,
-    kin: WujiHandKinematics | None = None,
+    kin: WujiHandKinematics | dex_aff.DexHandKinematics | None = None,
     handle_points: np.ndarray | None = None,
     mass_kg: float | None = None,
 ) -> list[dict[str, Any]]:
     """Generate collision-free, contract-compliant Wuji Hand 2.1 grasps for a mesh."""
-    kin = kin or get_wuji_kinematics()
-    tris, tri_normals, areas, tri_centers = aff.triangle_geometry(vertices, faces)
-    if len(tris) == 0:
-        return []
-
-    bounds_min = vertices.min(axis=0)
-    bounds_max = vertices.max(axis=0)
-    com = (tri_centers * areas[:, None]).sum(axis=0) / areas.sum()
-
-    signed_vol_proxy = float(np.sum(areas * np.einsum("ij,ij->i", tri_centers - com, tri_normals)))
-    if signed_vol_proxy < -1e-12:
-        tri_normals = -tri_normals
-
-    rng = np.random.default_rng(seed)
-    pts, nrms, _ = aff.sample_surface_points(tris, tri_normals, areas, n_surface_samples, rng)
-
-    power_raw: list[dict[str, Any]] = []
-    power_raw.extend(_generate_power_cylindrical(pts, bounds_min, bounds_max, com, kin))
-    power_raw.extend(_generate_power_spherical(pts, bounds_min, bounds_max, com, kin))
-    power_raw.extend(_generate_handle_hook(pts, bounds_min, bounds_max, com, kin, handle_pts=handle_points))
-    pinch_raw = _generate_tripod_pinch(pts, nrms, bounds_min, bounds_max, com, kin, rng)
-    pinch_raw.extend(_generate_elongated_tripod_pinch(pts, bounds_min, bounds_max, com, kin))
-
-    has_palm_wrap = any(g["grasp_type"] in ("power_cylindrical", "handle_hook") for g in power_raw)
-    if mass_kg is not None and mass_kg > HEAVY_OBJECT_MASS_KG and has_palm_wrap:
-        filtered_pinch: list[dict[str, Any]] = []
-        for g in pinch_raw:
-            if g.get("part_tag") in ("rim", "lid", "cap"):
-                g_adj = dict(g)
-                g_adj["score"] = round(float(g["score"]) * 0.7, 4)
-                filtered_pinch.append(g_adj)
-        pinch_raw = filtered_pinch
-
-    raw = power_raw + pinch_raw
-    return dex_aff.bucketed_nms_dexhand(raw, max_grasps=max_grasps)
+    dex_kin_arg = kin if isinstance(kin, dex_aff.DexHandKinematics) else None
+    return dex_aff.generate_dexhand_grasps(
+        vertices,
+        faces,
+        hand=WUJI_GRIPPER_KEY,
+        max_grasps=max_grasps,
+        n_surface_samples=n_surface_samples,
+        seed=seed,
+        kin=dex_kin_arg,
+        handle_points=handle_points,
+        mass_kg=mass_kg,
+    )
 
 
 def annotate_mesh_wuji_hand2_1(

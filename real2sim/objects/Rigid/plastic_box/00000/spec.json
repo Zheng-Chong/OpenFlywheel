@@ -15,7 +15,7 @@
     "size": true,
     "shape": true
   },
-  "updated_by": "徐鹤鸣",
+  "updated_by": "contributor",
   "updated_at": "2026-10-28 12:45:09",
   "reference_source": "实物照片",
   "dimension_policy": "measured",
@@ -26,7 +26,7 @@
   "modeling_confirmation": {
     "version": "real-object-v1",
     "revision": "d2d8e8f89fe7b43ffa9fb6fdb2aa2488a97c79b9ac903d77d2764019d38e731f",
-    "by": "徐鹤鸣",
+    "by": "contributor",
     "at": 1793162709.3021355
   }
 }

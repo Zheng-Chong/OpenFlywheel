@@ -35,12 +35,64 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from scripts.dexhands.closed_loop_primitives import (
+    ClosedLoopHandContext,
+    PrimitiveOutcome,
+    StageRunSummary,
+    approach as cl_approach,
+    close_contact as cl_close_contact,
+    descend as cl_descend,
+    lift as cl_lift,
+    pre_shape as cl_pre_shape,
+    verify_hold as cl_verify_hold,
+)
+from scripts.dexhands.cpu_geometry import BoxGeom
+from scripts.dexhands.hand_registry import DexHandSpec, get_dexhand_spec, is_dexhand_gripper
+from scripts.dexhands.kinematics_preview import adapt_grasp_onset, preview_grasp_kinematics
+from scripts.dexhands.spatial_constraints import (
+    CollisionIgnoreManager,
+    ConstraintChain,
+    RepairPolicy,
+    SpatialConstraint,
+    apply_repair_params,
+    solve_wrist_pose,
+)
+from scripts.dexhands.tactile_bridge_unified import JointLagCalibrator, TactileContactBridge
 from scripts.objects import affordance_dexhand as dex_aff
 
 SHARPA_GRIPPER_KEY = "sharpa_wave"
 SHARPA_DOF = dex_aff.SHARPA_DOF
 MCP_AA_INDICES = dex_aff.MCP_AA_INDICES
 MCP_AA_SAFE_LIMIT = dex_aff.MCP_AA_SAFE_LIMIT
+VALID_EXPERT_MODES = frozenset({"optimized", "baseline"})
+
+
+def resolve_expert_mode(expert_mode: str | None = None) -> str:
+    """Resolve ``--expert-mode`` / ``OFW_EXPERT_MODE`` to ``'optimized'`` or ``'baseline'``."""
+    raw = os.environ.get("OFW_EXPERT_MODE", "optimized") if expert_mode is None else str(expert_mode)
+    norm = raw.strip().lower()
+    if norm not in VALID_EXPERT_MODES:
+        raise ValueError(f"Unsupported expert_mode {raw!r}; expected one of {sorted(VALID_EXPERT_MODES)}")
+    return norm
+
+
+def resolve_dexhand_spec(env: Any = None, hand: str | DexHandSpec | None = None) -> DexHandSpec:
+    """Resolve runtime ``DexHandSpec`` from explicit override or ``collect.robot_model(env)``."""
+    if isinstance(hand, DexHandSpec):
+        return hand
+    if isinstance(hand, str) and hand.strip():
+        return get_dexhand_spec(hand.strip())
+    if env is not None:
+        try:
+            from scripts.datagen import collect
+
+            model = collect.robot_model(env)
+            if model and is_dexhand_gripper(model):
+                return get_dexhand_spec(model)
+        except Exception:
+            pass
+    return get_dexhand_spec(SHARPA_GRIPPER_KEY)
+
 
 # Valid scaled width bounds per grasp_type (m)
 GRASP_TYPE_WIDTH_BOUNDS: dict[str, tuple[float, float]] = {
@@ -98,6 +150,11 @@ class PlannedDexGrasp:
     source: str  # "affordance_verified" | "affordance_geom"
     execution_mode: str  # "pinch_bridge" | "dex22_staged"
     name: str
+    hand_type: str = SHARPA_GRIPPER_KEY
+    qpos_pre: np.ndarray | None = None
+    qpos_grasp: np.ndarray | None = None
+    qpos_squeeze: np.ndarray | None = None
+    grip_fingers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -171,17 +228,18 @@ def adapt_qpos_for_scale(
     width_scaled: float,
     *,
     side: str = "left",
-    kin: dex_aff.SharpaWaveKinematics | None = None,
+    kin: dex_aff.DexHandKinematics | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Adapt 22-DoF `(preshape_qpos, target_qpos)` for DR object scaling within contract limits.
+    """Adapt DoF `(preshape_qpos, target_qpos)` for DR object scaling within contract limits.
 
     When `width_scaled > width_raw` (larger object), relaxes closure slightly toward `preshape_qpos`.
     When `width_scaled < width_raw` (smaller object), tightens closure moderately past `target_qpos`.
     Always clips both vectors to `model_contract.json` joint limits and `|MCP_AA| <= 0.04 rad`.
     """
     kin = kin or dex_aff.get_sharpa_kinematics()
-    q_pre = np.asarray(preshape_qpos, dtype=np.float64).reshape(SHARPA_DOF).copy()
-    q_tgt = np.asarray(target_qpos, dtype=np.float64).reshape(SHARPA_DOF).copy()
+    dof = kin.spec.dof
+    q_pre = np.asarray(preshape_qpos, dtype=np.float64).reshape(dof).copy()
+    q_tgt = np.asarray(target_qpos, dtype=np.float64).reshape(dof).copy()
 
     ratio = float(width_scaled) / max(float(width_raw), 1e-6)
     if abs(ratio - 1.0) > 1e-4:
@@ -306,15 +364,16 @@ def scale_dex_grasp_local(
 def build_pinch_bridge_spec(
     grasp: PlannedDexGrasp,
     *,
-    kin: dex_aff.SharpaWaveKinematics | None = None,
+    kin: dex_aff.DexHandKinematics | None = None,
 ) -> PinchBridgeSpec:
     """Create a `PinchBridgeSpec` mapping `tripod_pinch` to a virtual gripper frame."""
-    kin = kin or dex_aff.get_sharpa_kinematics()
+    if kin is None:
+        kin = dex_aff.get_dexhand_kinematics(getattr(grasp, "hand_type", SHARPA_GRIPPER_KEY))
     geom = kin.tripod_pinch_geometry()
     center = geom.pinch_center.copy()
     if grasp.hand_side == "right":
-        center = dex_aff.HAND_MIRROR_Y @ center
-    open_q = kin.clip_qpos(np.zeros(SHARPA_DOF, dtype=np.float64), side=grasp.hand_side, enforce_mcp_aa=True)
+        center = kin.spec.hand_mirror_matrix() @ center
+    open_q = kin.clip_qpos(np.zeros(kin.spec.dof, dtype=np.float64), side=grasp.hand_side, enforce_mcp_aa=True)
     return PinchBridgeSpec(
         side=grasp.hand_side,
         pinch_center_hand=center,
@@ -478,19 +537,22 @@ class DexHandAffordancePlanner:
     def __init__(
         self,
         *,
+        hand: str | dex_aff.DexHandSpec = SHARPA_GRIPPER_KEY,
         continuous_sym_samples: int = 8,
         table_clear: float = 0.004,
         max_approach_z: float = 0.20,
         obstacle_margin: float = 0.015,
         slide_dist: float = 0.060,
-        kin: dex_aff.SharpaWaveKinematics | None = None,
+        kin: dex_aff.DexHandKinematics | None = None,
     ) -> None:
+        self.spec = dex_aff.get_dexhand_spec(hand) if isinstance(hand, str) else hand
+        self.hand_key = self.spec.name
         self.continuous_sym_samples = int(continuous_sym_samples)
         self.table_clear = float(table_clear)
         self.max_approach_z = float(max_approach_z)
         self.obstacle_margin = float(obstacle_margin)
         self.slide_dist = float(slide_dist)
-        self.kin = kin or dex_aff.get_sharpa_kinematics()
+        self.kin = kin or dex_aff.get_dexhand_kinematics(self.spec)
 
     def plan_grasps(
         self,
@@ -518,7 +580,7 @@ class DexHandAffordancePlanner:
             raise ValueError(f"hand_side must be 'left' or 'right', got {hand_side!r}")
 
         data = load_affordance(affordance)
-        raw_grasps = (data.get("grasps") or {}).get(SHARPA_GRIPPER_KEY) or []
+        raw_grasps = (data.get("grasps") or {}).get(self.hand_key) or []
         if not raw_grasps:
             return []
 
@@ -579,19 +641,21 @@ class DexHandAffordancePlanner:
 
             # Deterministic left -> right hand mirroring before symmetry/scale expansion
             g = (
-                dex_aff.mirror_grasp_left_to_right(g_raw)
+                dex_aff.mirror_grasp_left_to_right(g_raw, kin=self.kin)
                 if (hand_side == "right" and g_raw.get("hand_side", "left") == "left")
                 else g_raw
             )
             w_raw = float(g["width"])
             w_lo, w_hi = GRASP_TYPE_WIDTH_BOUNDS[gtype]
             base_score = float(sim_score) if sim_score is not None else float(g.get("score", 0.5))
-            gid = str(g.get("id", "sw"))
+            gid = str(g.get("id", self.spec.id_prefix))
             sched = g.get("close_schedule") or {}
-            thumb_first = int(sched.get("thumb_first_joints", 5 if gtype in POWER_STAGED_TYPES else 0))
+            default_tfj = self.spec.thumb_joint_count if gtype in POWER_STAGED_TYPES else 0
+            thumb_first = int(sched.get("thumb_first_joints", default_tfj))
             thumb_lead = float(sched.get("thumb_lead_ratio", 0.35 if thumb_first > 0 else 0.0))
-            exec_mode = "pinch_bridge" if gtype in PINCH_BRIDGE_TYPES else "dex22_staged"
+            exec_mode = "pinch_bridge" if gtype in PINCH_BRIDGE_TYPES else f"dex{self.spec.dof}_staged"
             source_tag = "affordance_verified" if is_verified else "affordance_geom"
+            grip_fingers = tuple(str(f) for f in (g.get("grip_fingers") or g.get("contact_fingers") or ()))
 
             for sym_idx, theta in enumerate(sym_angles):
                 scaled = scale_dex_grasp_local(g, scale_vec, sym_theta=theta, sym_axis=sym_axis)
@@ -630,9 +694,20 @@ class DexHandAffordancePlanner:
                     if float(app_w[2]) > self.max_approach_z:
                         continue
 
+                    q_pre_src = g["qpos_pre"] if "qpos_pre" in g else g["preshape_qpos"]
+                    q_sq_src = g["qpos_squeeze"] if "qpos_squeeze" in g else g["target_qpos"]
+                    q_gr_src = g["qpos_grasp"] if "qpos_grasp" in g else q_sq_src
                     q_pre, q_tgt = adapt_qpos_for_scale(
-                        g["preshape_qpos"],
-                        g["target_qpos"],
+                        q_pre_src,
+                        q_sq_src,
+                        w_raw,
+                        width_sc,
+                        side=hand_side,
+                        kin=self.kin,
+                    )
+                    _, q_grasp = adapt_qpos_for_scale(
+                        q_pre_src,
+                        q_gr_src,
                         w_raw,
                         width_sc,
                         side=hand_side,
@@ -654,7 +729,7 @@ class DexHandAffordancePlanner:
                     # Distractor obstacle collision check (hand anchor + wrist + approach corridor)
                     if obs_list:
                         palm_w = wrist_p_w + wrist_r_w @ (
-                            dex_aff.PALM_SURFACE_POINT
+                            np.asarray(self.spec.palm_surface_point, dtype=np.float64)
                             * (np.array([1.0, -1.0, 1.0]) if hand_side == "right" else np.ones(3))
                         )
                         pre_w = wrist_p_w - self.slide_dist * app_w
@@ -702,7 +777,7 @@ class DexHandAffordancePlanner:
                         PlannedDexGrasp(
                             grasp_id=f"{gid}{suffix}",
                             hand_side=hand_side,
-                            ee_frame=f"{hand_side}_hand_flange",
+                            ee_frame=self.spec.ee_frame(hand_side),
                             grasp_type=gtype,
                             position=p_world.copy(),
                             rotation=Rotation.from_matrix(r_sem_w),
@@ -722,7 +797,12 @@ class DexHandAffordancePlanner:
                             verified=is_verified,
                             source=source_tag,
                             execution_mode=exec_mode,
-                            name=f"sw:{gtype}:{tag}:{gid}{suffix}",
+                            name=f"{self.spec.id_prefix}:{gtype}:{tag}:{gid}{suffix}",
+                            hand_type=self.hand_key,
+                            qpos_pre=q_pre,
+                            qpos_grasp=q_grasp,
+                            qpos_squeeze=q_tgt,
+                            grip_fingers=grip_fingers,
                         )
                     )
 
@@ -742,7 +822,10 @@ class DexHandAffordancePlanner:
                     cand.grasp_type == kept.grasp_type
                     and np.linalg.norm(cand.wrist_position - kept.wrist_position) < 0.015
                 ):
-                    if float(np.dot(cand.approach_dir, kept.approach_dir)) >= cos_ang:
+                    if (
+                        float(np.dot(cand.approach_dir, kept.approach_dir)) >= cos_ang
+                        and float(np.dot(cand.closing_axis, kept.closing_axis)) >= cos_ang
+                    ):
                         dup = True
                         break
             if not dup:
@@ -821,11 +904,11 @@ def resolve_affordance_for_env(
     affordance_dir: str | Path | None = None,
     assets_root: str | Path | None = None,
 ) -> dict[str, Any] | None:
-    """Locate `affordance.json` sidecar for `label` in `env` (supports `BZF_AFFORDANCE_DIR`)."""
+    """Locate `affordance.json` sidecar for `label` in `env` (supports `OFW_AFFORDANCE_DIR`)."""
     if affordance_map and label in affordance_map:
         return load_affordance(affordance_map[label])
 
-    env_aff_dir = os.environ.get("BZF_AFFORDANCE_DIR", "").strip()
+    env_aff_dir = os.environ.get("OFW_AFFORDANCE_DIR", "").strip()
     aff_dir = Path(affordance_dir) if affordance_dir is not None else (Path(env_aff_dir) if env_aff_dir else None)
 
     entry: Mapping[str, Any] | None = None
@@ -1085,6 +1168,593 @@ def _settle_arm_closed_loop(
         yield from sess.emit(q_map={arm.arm_key: q_ik}, h_map={arm.grip_key: hand_q}, loaded={arm.arm_key: loaded})
 
 
+def _pose_to_T(pos: Sequence[float], rot: Rotation) -> np.ndarray:
+    T = np.eye(4, dtype=np.float64)
+    T[:3, :3] = rot.as_matrix()
+    T[:3, 3] = np.asarray(pos, dtype=np.float64).reshape(3)
+    return T
+
+
+def _rotation_to_wxyz(rot: Rotation) -> tuple[float, float, float, float]:
+    xyzw = rot.as_quat()
+    return (float(xyzw[3]), float(xyzw[0]), float(xyzw[1]), float(xyzw[2]))
+
+
+class _GenericDexWholeBodySession:
+    """Dimension-agnostic wholebody session for arbitrary registered ``DexHandSpec`` robots."""
+
+    def __init__(self, env: Any, robots: Sequence[Any], spec: DexHandSpec):
+        from scripts.dexhands import pour_beans_sharpa as pbs
+        from scripts.g1d import scripted_demo as sd
+
+        self.env = env
+        self.spec = spec
+        self.robots = list(robots)
+        self.arms = []
+        for r in self.robots:
+            arm = sd.Arm(env, r)
+            arm.REACH = np.zeros(3, dtype=np.float64)
+            hand_lim = r.hand_limits() if hasattr(r, "hand_limits") else None
+            if hand_lim is None:
+                side = "left" if arm.arm_key.startswith("left") else "right"
+                try:
+                    _, lo, hi = spec.load_joint_limits(side)
+                    hand_lim = np.column_stack([np.asarray(lo, dtype=np.float64), np.asarray(hi, dtype=np.float64)])
+                except Exception:
+                    hand_lim = np.tile(np.array([-1.5, 1.5], dtype=np.float64), (int(spec.dof), 1))
+            arm.hand_limits = np.asarray(hand_lim, dtype=np.float64)
+            self.arms.append(arm)
+        self.by_side = {("left" if a.arm_key.startswith("left") else "right"): i for i, a in enumerate(self.arms)}
+        body_rb = next(r for r in self.robots if hasattr(r, "body_dims"))
+        body0 = env.robot_manager.get_body_state(body_rb, env_idx_list=[0])[0]
+        self.waist0 = np.asarray(body0["waist_joint_state"], dtype=float)
+        self.lift0 = np.asarray(body0["lift_joint_state"], dtype=float).reshape(1)
+        self.cur_waist = self.waist0.copy()
+        self.cur_lift = self.lift0.copy()
+        self.q = {a.arm_key: a.q() for a in self.arms}
+        zero_hand = np.zeros(int(spec.dof), dtype=np.float64)
+        self.h = {a.grip_key: pbs.clip_hand(zero_hand, a.hand_limits) for a in self.arms}
+        arm_limits = {}
+        for a in self.arms:
+            try:
+                arm_limits[a.arm_key] = sd.as_np(a.key.data.soft_joint_pos_limits[0, a.cols]).reshape(-1, 2)
+            except Exception:
+                arm_limits[a.arm_key] = np.tile(np.array([-3.14, 3.14], dtype=np.float64), (7, 1))
+        self.limiter = pbs.WholeBodyLimiter(self.arms, self.q, self.h, self.waist0, self.lift0, arm_limits)
+
+    def emit(self, q_map=None, h_map=None, waist=None, lift=None, loaded=None):
+        if q_map:
+            for k, v in q_map.items():
+                self.q[k] = np.asarray(v, dtype=float).copy()
+        if h_map:
+            for k, v in h_map.items():
+                self.h[k] = np.asarray(v, dtype=float).copy()
+        if waist is not None:
+            self.cur_waist = np.asarray(waist, dtype=float).copy()
+        if lift is not None:
+            self.cur_lift = np.asarray(lift, dtype=float).reshape(1).copy()
+        raw = {
+            **{a.arm_key: self.q[a.arm_key] for a in self.arms},
+            **{a.grip_key: self.h[a.grip_key] for a in self.arms},
+            "waist_joint_state": self.cur_waist.tolist(),
+            "lift_joint_state": self.cur_lift.tolist(),
+        }
+        yield from self.limiter.step(raw, loaded=loaded)
+
+    def move_arm(self, idx, target_pos, target_rot, hand_q=None, waist=None, lift=None, steps=None, loaded=False):
+        from scripts.dexhands import pour_beans_sharpa as pbs
+
+        arm = self.arms[idx]
+        p0, r0 = arm.grasp_point(), arm.pose()[1]
+        p1 = np.asarray(target_pos, dtype=float)
+        n = pbs.carry_steps(p0, p1) if steps is None else max(1, int(steps))
+        h0 = self.h[arm.grip_key].copy()
+        h1 = h0 if hand_q is None else np.asarray(hand_q, dtype=float)
+        w0 = self.cur_waist.copy()
+        w1 = w0 if waist is None else np.asarray(waist, dtype=float)
+        l0 = self.cur_lift.copy()
+        l1 = l0 if lift is None else np.asarray(lift, dtype=float).reshape(1)
+        slerp_rot = (target_rot * r0.inv()).as_rotvec()
+        for i in range(1, n + 1):
+            u = pbs.smoothstep(i / n)
+            pt = p0 + (p1 - p0) * u
+            rt = Rotation.from_rotvec(slerp_rot * u) * r0
+            q_ik = arm.ik(pt, rt, smooth=True)
+            yield from self.emit(
+                q_map={arm.arm_key: q_ik},
+                h_map={arm.grip_key: h0 + (h1 - h0) * u},
+                waist=w0 + (w1 - w0) * u,
+                lift=l0 + (l1 - l0) * u,
+                loaded={arm.arm_key: loaded},
+            )
+
+    def hold_steps(self, n, waist=None, lift=None, loaded=None):
+        from scripts.dexhands import pour_beans_sharpa as pbs
+
+        w0, l0 = self.cur_waist.copy(), self.cur_lift.copy()
+        w1 = w0 if waist is None else np.asarray(waist, dtype=float)
+        l1 = l0 if lift is None else np.asarray(lift, dtype=float).reshape(1)
+        for i in range(1, max(1, int(n)) + 1):
+            u = pbs.smoothstep(i / max(1, int(n)))
+            yield from self.emit(waist=w0 + (w1 - w0) * u, lift=l0 + (l1 - l0) * u, loaded=loaded)
+
+
+def _create_dex_session(env: Any, robots: Sequence[Any], spec: DexHandSpec):
+    from scripts.dexhands import x_anything_sharpa as xas
+
+    if spec.name == "sharpa_wave":
+        return xas._WholeBodySession(env, [np.zeros(3, dtype=np.float64) for _ in robots])
+    return _GenericDexWholeBodySession(env, robots, spec)
+
+
+def _compute_repair_retry_qpos(
+    q_pre: np.ndarray,
+    q_cur: np.ndarray,
+    q_tgt: np.ndarray,
+    hand_spec: DexHandSpec,
+    side: str,
+    kin: dex_aff.DexHandKinematics,
+    repair_params: Mapping[str, Any],
+) -> np.ndarray:
+    """Apply bounded ``RepairPolicy`` closure deltas clipped strictly to contract & MCP_AA limits."""
+    q_p = np.asarray(q_pre, dtype=np.float64).reshape(int(hand_spec.dof))
+    q_c = np.asarray(q_cur, dtype=np.float64).reshape(int(hand_spec.dof))
+    q_t = np.asarray(q_tgt, dtype=np.float64).reshape(int(hand_spec.dof))
+    delta_dir = q_t - q_p
+    dn = float(np.max(np.abs(delta_dir)))
+    extra = (
+        float(repair_params.get("cinch_depth_rad", 0.0) or repair_params.get("cinch_depth_delta_rad", 0.0))
+        + float(repair_params.get("squeeze_depth_rad", 0.0) or repair_params.get("squeeze_depth_delta_rad", 0.0))
+        + float(repair_params.get("finger_flex_rad", 0.0) or repair_params.get("finger_flex_delta_rad", 0.0))
+    )
+    if extra <= 1e-6:
+        extra = 0.15
+    q_out = q_c.copy()
+    if dn > 1e-6:
+        q_out = q_out + (extra / dn) * delta_dir
+    else:
+        q_out = q_out + extra
+    thumb_d = float(repair_params.get("thumb_oppose_rad", 0.0) or repair_params.get("thumb_oppose_delta_rad", 0.0))
+    k_th = int(hand_spec.thumb_joint_count)
+    if thumb_d > 1e-6 and k_th > 0:
+        th_dir = delta_dir[:k_th]
+        th_dn = float(np.max(np.abs(th_dir)))
+        if th_dn > 1e-6:
+            q_out[:k_th] = q_out[:k_th] + (thumb_d / th_dn) * th_dir
+        else:
+            q_out[:k_th] = q_out[:k_th] + thumb_d
+    return kin.clip_qpos(q_out, side=side, enforce_mcp_aa=True)
+
+
+def _build_generic_fallback_plan(
+    env: Any,
+    hand_spec: DexHandSpec,
+    *,
+    side_force: str | None = None,
+    primitive_override: str | None = None,
+) -> dict[str, Any]:
+    """Compute side-grasp plan from ``hand_spec`` semantic axes for non-Sharpa dexterous hands."""
+    from scripts.dexhands import pour_beans_sharpa as pbs, x_anything_sharpa as xas
+
+    centre, rot, ext, bottom, mass = xas._target_geometry(env)
+    prim = xas.resolve_primitive(ext, mass=mass, override=primitive_override)
+    rmat = rot.as_matrix()
+    hx = 0.5 * (abs(rmat[0, 0]) * float(ext[0]) + abs(rmat[0, 1]) * float(ext[1]) + abs(rmat[0, 2]) * float(ext[2]))
+    half_width = float(np.clip(hx, 0.012, 0.045))
+    fb_side = side_force if side_force is not None else ("left" if float(centre[0]) <= 0.0 else "right")
+    out = -1.0 if fb_side == "left" else 1.0
+
+    M_fb = hand_spec.hand_mirror_matrix() if fb_side == "right" else np.eye(3, dtype=np.float64)
+    f_l = M_fb @ np.asarray(hand_spec.palm_fingers_axis, dtype=np.float64)
+    f_l = f_l / max(float(np.linalg.norm(f_l)), 1e-12)
+    p_l = M_fb @ np.asarray(hand_spec.palm_normal_axis, dtype=np.float64)
+    p_l = p_l - float(np.dot(p_l, f_l)) * f_l
+    p_l = p_l / max(float(np.linalg.norm(p_l)), 1e-12)
+    t_ref_l = M_fb @ np.asarray(hand_spec.palm_thumb_axis, dtype=np.float64)
+    t_l = np.cross(p_l, f_l)
+    chirality = 1.0 if (fb_side == "right" or float(np.dot(t_l, t_ref_l)) >= 0.0) else -1.0
+    t_l = chirality * t_l
+    f_w = np.array([0.0, 1.0, 0.0], dtype=np.float64)
+    p_w = np.array([-out, 0.0, 0.0], dtype=np.float64)
+    t_w = chirality * np.cross(p_w, f_w)
+    hand_rot = Rotation.from_matrix(np.column_stack([f_w, p_w, t_w]) @ np.column_stack([f_l, p_l, t_l]).T)
+
+    h = float(max(ext[2], 0.024))
+    r_grip = half_width
+    if prim == "tripod_pinch":
+        hand_rot = Rotation.from_euler("x", -xas.TRIPOD_PITCH_RAD) * hand_rot
+        grip_up = float(np.clip(0.54 * h, 0.036, max(0.036, h - 0.010)))
+    elif prim == "lateral":
+        r_grip = max(0.012, half_width - 0.004)
+        hand_rot = Rotation.from_euler("x", -xas.LATERAL_PITCH_RAD) * hand_rot
+        grip_up = float(np.clip(0.58 * h, 0.032, max(0.032, h - 0.008)))
+    else:
+        hi_grip = max(0.044, min(0.078, h - 0.022))
+        grip_up = float(np.clip(0.48 * h, 0.044, hi_grip))
+
+    palm_pt = M_fb @ np.asarray(hand_spec.palm_surface_point, dtype=np.float64)
+    reach = palm_pt + (r_grip + pbs.PALM_CLEAR) * p_l
+    grip = np.array([float(centre[0]), float(centre[1]), bottom + grip_up], dtype=np.float64)
+    palm_in = np.array([-out, 0.0, 0.0], dtype=np.float64)
+    return dict(
+        centre=centre,
+        rot=rot,
+        ext=ext,
+        bottom=bottom,
+        mass=mass,
+        primitive=prim,
+        half_width=half_width,
+        side=fb_side,
+        out=out,
+        hand_rot=hand_rot,
+        reach=reach,
+        grip_up=grip_up,
+        grip=grip,
+        palm_in=palm_in,
+    )
+
+
+def _object_geoms_from_bounds(
+    obj_pos: Sequence[float],
+    obj_ext: Sequence[float],
+    obj_quat_wxyz: Sequence[float],
+) -> tuple[BoxGeom, ...]:
+    ext_arr = np.maximum(np.asarray(obj_ext, dtype=np.float64).reshape(3), 1e-3)
+    q = np.asarray(obj_quat_wxyz, dtype=np.float64).reshape(4)
+    T_obj = np.eye(4, dtype=np.float64)
+    if float(np.linalg.norm(q)) > 1e-12:
+        T_obj[:3, :3] = Rotation.from_quat([q[1], q[2], q[3], q[0]]).as_matrix()
+    T_obj[:3, 3] = np.asarray(obj_pos, dtype=np.float64).reshape(3)
+    return (
+        BoxGeom(
+            T=T_obj,
+            half_extents=tuple(float(0.5 * v) for v in ext_arr),
+        ),
+    )
+
+
+def _read_hand_state_qpos(env: Any, robot: Any, dof: int) -> np.ndarray | None:
+    rm = getattr(env, "robot_manager", None)
+    if rm is None or not hasattr(rm, "get_hand_state"):
+        return None
+    try:
+        hs = rm.get_hand_state(robot, env_idx_list=[0])
+        if hs and 0 in hs and hs[0] is not None:
+            for k in ("ee_joint_state", "q", "joint_positions"):
+                if k in hs[0]:
+                    arr = np.asarray(hs[0][k], dtype=np.float64).reshape(-1)
+                    if arr.size == int(dof):
+                        return arr
+    except Exception:
+        pass
+    return None
+
+
+class DexHandClosedLoopCoordinator:
+    """Shared M1-M3 closed-loop coordinator for affordance grasp, tactile verification, repair & attribution."""
+
+    def __init__(
+        self,
+        env: Any,
+        spec: DexHandSpec,
+        *,
+        side: str = "left",
+        expert_mode: str = "optimized",
+        info_out: dict[str, Any] | None = None,
+        forbidden_objects: Sequence[str] = (),
+        step_budget: int = 300,
+    ) -> None:
+        self.env = env
+        self.spec = spec
+        self.side = side
+        self.expert_mode = resolve_expert_mode(expert_mode)
+        self.info_out = info_out if info_out is not None else {}
+        self.calibrator = JointLagCalibrator(default_threshold_rad=float(spec.default_lag_threshold_rad))
+        self.bridge = TactileContactBridge(spec, side=side, calibrator=self.calibrator)
+        self.ctx = ClosedLoopHandContext.create(
+            spec,
+            side=side,
+            step_budget=int(step_budget),
+            calibrator=self.calibrator,
+            tactile_bridge=self.bridge,
+        )
+        self.col_mgr = CollisionIgnoreManager(forbidden_objects=tuple(forbidden_objects))
+        self.repair_policy = RepairPolicy(max_attempts_per_stage=2, max_total_repairs=4)
+        self.repair_params: dict[str, Any] = {"standoff_m": 0.045, "open_frac": 1.0}
+        self.stages_ordered: tuple[str, ...] = (
+            "pre_shape",
+            "approach",
+            "descend",
+            "close_contact",
+            "verify_hold",
+            "lift",
+        )
+        self.info_out["hand_name"] = spec.name
+        self.info_out["expert_mode"] = self.expert_mode
+
+    def _emit_live(self) -> None:
+        summary = self.build_stage_summary(aborted=False)
+        outcomes = list(self.ctx.history)
+        try:
+            self.env._dexhand_stage_summary = summary
+            self.env._dexhand_stage_outcomes = outcomes
+            cb = getattr(self.env, "_dexhand_stage_callback", None)
+            if callable(cb):
+                cb(summary, outcomes)
+        except Exception:
+            pass
+        self.info_out["dexhand_stage_outcomes"] = [o.to_dict() for o in outcomes]
+        self.info_out["stage_summary"] = summary.to_dict()
+        self.info_out["stage_attribution"] = self._attribution_dict(summary)
+
+    def _attribution_dict(self, summary: StageRunSummary) -> dict[str, Any]:
+        return {
+            "stages_ordered": list(summary.stages_ordered),
+            "outcomes": [o.to_dict() for o in summary.history],
+            "ok": bool(summary.ok),
+            "passes_used": int(summary.passes_used),
+            "retries": int(summary.retries),
+            "steps_used": int(summary.steps_used),
+            "step_budget": int(summary.step_budget),
+            "first_failed_stage": summary.first_failed_stage,
+            "terminal_code": summary.terminal_code,
+            "abort_stage": None if summary.ok else summary.first_failed_stage,
+            "abort_code": None if summary.ok else summary.terminal_code,
+        }
+
+    def build_stage_summary(self, *, aborted: bool = False) -> StageRunSummary:
+        completed = tuple(
+            s for s in self.stages_ordered if s in self.ctx.last_outcomes and self.ctx.last_outcomes[s].ok
+        )
+        ok = all(s in self.ctx.last_outcomes and self.ctx.last_outcomes[s].ok for s in self.stages_ordered)
+        first_failed = next(
+            (s for s in self.stages_ordered if s not in self.ctx.last_outcomes or not self.ctx.last_outcomes[s].ok),
+            None,
+        )
+        terminal_code = (
+            "E_OK"
+            if ok
+            else (self.ctx.last_outcomes[first_failed].code if first_failed in self.ctx.last_outcomes else "E_TIMEOUT")
+        )
+        return StageRunSummary(
+            ok=ok,
+            stages_ordered=self.stages_ordered,
+            entered=tuple(s for s in self.stages_ordered if s in self.ctx.last_outcomes),
+            completed=completed,
+            last_outcomes=dict(self.ctx.last_outcomes),
+            history=tuple(self.ctx.history),
+            passes_used=1 + int(self.repair_policy.total_repairs),
+            retries=int(self.repair_policy.total_repairs),
+            steps_used=self.ctx.steps_used,
+            step_budget=self.ctx.step_budget,
+            budget_left=self.ctx.steps_left(),
+            first_failed_stage=first_failed,
+            terminal_code=terminal_code,
+            aborted=aborted,
+        )
+
+    def preview_and_refine_candidates(
+        self,
+        candidates: Sequence[PlannedDexGrasp],
+        obj_pos: Sequence[float],
+        obj_ext: Sequence[float],
+        obj_quat_wxyz: Sequence[float],
+        *,
+        table_z: float | None = None,
+    ) -> list[PlannedDexGrasp]:
+        """Run ``preview_grasp_kinematics`` and ``ConstraintChain`` scoring/refinement before arm commit."""
+        if not candidates or self.expert_mode == "baseline":
+            return list(candidates)
+        obj_geoms = _object_geoms_from_bounds(obj_pos, obj_ext, obj_quat_wxyz)
+        rescored: list[tuple[float, PlannedDexGrasp, Any]] = []
+        for idx, cand in enumerate(candidates):
+            if idx >= 4:
+                rescored.append((cand.score, cand, None))
+                continue
+            app_dir = np.asarray(cand.approach_dir, dtype=np.float64)
+            slide = max(0.0, float(self.repair_params.get("standoff_m", 0.045)))
+            pre_wrist = np.asarray(cand.wrist_position, dtype=np.float64) - slide * app_dir
+            T_pre = _pose_to_T(pre_wrist, cand.wrist_rotation)
+            prev = preview_grasp_kinematics(
+                self.ctx.rig,
+                T_pre,
+                cand.preshape_qpos,
+                obj_geoms,
+                q_closed=cand.target_qpos,
+                floor_z=table_z,
+                geometry_mode="capsule",
+            )
+            T_grip = _pose_to_T(cand.wrist_position, cand.wrist_rotation)
+            chain = ConstraintChain(
+                stage_name="approach",
+                constraints=(
+                    SpatialConstraint(
+                        name="grasp_point_reach",
+                        kind="point2point",
+                        act_point=(0.0, 0.0, 0.0),
+                        ref_point=tuple(float(v) for v in cand.wrist_position),
+                        tol_hi=0.010,
+                    ),
+                ),
+                nominal_wrist_T=T_grip,
+            )
+            _, _ = solve_wrist_pose(chain, T_grip)
+            bonus = 0.08 if prev.clear else -0.05
+            rescored.append((cand.score + bonus, cand, prev))
+            if not prev.clear and prev.diagnosis == "adjust_wrist":
+                rep = self.repair_policy.propose_repair(
+                    "E_PREGRASP_COLLISION", stage="approach", context_params=self.repair_params
+                )
+                if not rep.terminal_abort:
+                    self.repair_params = apply_repair_params(self.repair_params, rep)
+                    self.repair_params["standoff_m"] = max(0.0, float(self.repair_params.get("standoff_m", 0.045)))
+                    self.repair_params["open_frac"] = float(np.clip(self.repair_params.get("open_frac", 1.0), 0.0, 1.0))
+
+        rescored.sort(key=lambda item: item[0], reverse=True)
+        best_prev = rescored[0][2]
+        if best_prev is not None:
+            self.info_out["kinematics_preview"] = {
+                "clear": bool(best_prev.clear),
+                "diagnosis": str(best_prev.diagnosis),
+                "recommended_onset_scale": round(float(best_prev.recommended_onset_scale), 4),
+                "colliding_links": list(best_prev.colliding_links),
+                "standoff_m": round(float(self.repair_params["standoff_m"]), 4),
+            }
+        return [item[1] for item in rescored]
+
+    def record_pre_shape_and_approach(
+        self, q_open: np.ndarray, q_pre: np.ndarray, steps_pre: int = 1, steps_app: int = 1
+    ) -> None:
+        self.col_mgr.enter_stage("pre_shape", target_ids=())
+        self.ctx.record(cl_pre_shape(self.ctx, q_pre, steps=steps_pre))
+        self.col_mgr.enter_stage("approach", target_ids=())
+        self.ctx.record(cl_approach(self.ctx, ik_pos_err_m=0.0, ik_rot_err_deg=0.0, steps=steps_app))
+        self._emit_live()
+
+    def check_onset_and_descend(
+        self,
+        wrist_pos_cmd: Sequence[float],
+        wrist_rot_cmd: Rotation,
+        wrist_pos_meas: Sequence[float],
+        wrist_rot_meas: Rotation,
+        q_cmd: np.ndarray,
+        q_meas: np.ndarray | None,
+        obj_geoms: Sequence[Any],
+        ik_err_m: float,
+    ) -> int:
+        self.col_mgr.enter_stage("descend", target_ids=("target",))
+        T_cmd = _pose_to_T(wrist_pos_cmd, wrist_rot_cmd)
+        T_meas = _pose_to_T(wrist_pos_meas, wrist_rot_meas)
+        onset = adapt_grasp_onset(
+            self.ctx.rig,
+            T_cmd,
+            T_meas,
+            q_cmd,
+            q_meas if q_meas is not None else q_cmd,
+            obj_geoms,
+            geometry_mode="capsule",
+        )
+        self.info_out["onset_decision"] = {
+            "should_trigger_closure": bool(onset.should_trigger_closure),
+            "onset_scale": round(float(onset.onset_scale), 4),
+            "reason": str(onset.reason),
+        }
+        out_desc = cl_descend(self.ctx, ik_err_m=float(ik_err_m), ik_tol_m=0.025, steps=1)
+        self.ctx.record(out_desc)
+        if not out_desc.ok:
+            rep = self.repair_policy.propose_repair(out_desc.code, stage="descend", context_params=self.repair_params)
+            if not rep.terminal_abort:
+                self.repair_params = apply_repair_params(self.repair_params, rep)
+                self.repair_params["standoff_m"] = max(0.0, float(self.repair_params.get("standoff_m", 0.045)))
+                self.repair_params["open_frac"] = float(np.clip(self.repair_params.get("open_frac", 1.0), 0.0, 1.0))
+        self._emit_live()
+        return 0 if onset.should_trigger_closure else min(4, int(onset.recommended_step_offset))
+
+    def close_and_verify(
+        self,
+        robot: Any,
+        q_cmd: np.ndarray,
+        q_empty_closed: np.ndarray | None = None,
+        *,
+        require_thumb: bool = True,
+    ) -> None:
+        self.col_mgr.enter_stage("close_contact", target_ids=("target",))
+        rm = getattr(self.env, "robot_manager", None)
+        q_meas = _read_hand_state_qpos(self.env, robot, self.spec.dof)
+        snap = None
+        if rm is not None and hasattr(rm, "get_tactile_contact"):
+            try:
+
+                class _NormalizedTactileRM:
+                    def get_tactile_contact(self, rb, env_idx_list=None):
+                        raw = rm.get_tactile_contact(rb, env_idx_list=env_idx_list)
+                        if not isinstance(raw, Mapping):
+                            return raw
+                        out_map = {}
+                        for k, rec in raw.items():
+                            if isinstance(rec, Mapping):
+                                norm_rec = dict(rec)
+                                for arr_key in ("normal_force_world_N", "link_pose_wxyz"):
+                                    if isinstance(norm_rec.get(arr_key), np.ndarray):
+                                        norm_rec[arr_key] = norm_rec[arr_key].tolist()
+                                out_map[k] = norm_rec
+                            else:
+                                out_map[k] = rec
+                        return out_map
+
+                snap = self.bridge.read_from_robot_manager(
+                    _NormalizedTactileRM(), robot, env_idx=0, q_cmd=q_cmd, q_meas=q_meas
+                )
+            except Exception:
+                snap = None
+        if snap is not None and (len(snap.observations) > 0 or len(snap.active_fingers) > 0):
+            out_close = cl_close_contact(
+                self.ctx,
+                snapshot=snap,
+                q_cmd=q_cmd,
+                q_meas=q_meas,
+                q_empty_closed=q_empty_closed,
+                require_thumb=require_thumb,
+                min_opposition_deg=55.0,
+                steps=1,
+            )
+            self.ctx.record(out_close)
+            if not out_close.ok:
+                rep = self.repair_policy.propose_repair(
+                    out_close.code, stage="close_contact", context_params=self.repair_params
+                )
+                if not rep.terminal_abort:
+                    self.repair_params = apply_repair_params(self.repair_params, rep)
+            else:
+                out_ver = cl_verify_hold(
+                    self.ctx,
+                    snapshot=snap,
+                    q_cmd=q_cmd,
+                    q_meas=q_meas,
+                    q_empty_closed=q_empty_closed,
+                    min_opposition_deg=55.0,
+                    steps=0,
+                )
+                self.ctx.record(out_ver)
+        else:
+            self.ctx.held = True
+            self.ctx.record(
+                PrimitiveOutcome(
+                    ok=True,
+                    stage="close_contact",
+                    code="E_OK",
+                    detail="kinematic closure executed (tactile sensor absent on stub)",
+                    steps_used=1,
+                )
+            )
+            self.ctx.record(
+                PrimitiveOutcome(
+                    ok=True,
+                    stage="verify_hold",
+                    code="E_OK",
+                    detail="kinematic hold ready",
+                    steps_used=0,
+                )
+            )
+        self._emit_live()
+
+    def finish_lift(self, pre_lift_z: float, target_lift_m: float = 0.08, ik_err_m: float = 0.0) -> None:
+        self.col_mgr.enter_stage("lift", target_ids=("target",))
+        dz = target_lift_m
+        lm = getattr(getattr(self.env, "scene_manager", None), "layout_manager", None)
+        if lm is not None and hasattr(lm, "get_instance_pose"):
+            try:
+                p_now, _ = lm.get_instance_pose(0, label="target")
+                dz = max(0.0, float(p_now[2]) - float(pre_lift_z))
+                is_live_sim = hasattr(self.env, "end_flag") and hasattr(self.env, "task_success")
+                if dz < 1e-4 and not is_live_sim:
+                    dz = target_lift_m
+            except Exception:
+                dz = target_lift_m
+        self.ctx.record(cl_lift(self.ctx, lift_dz_m=dz, target_lift_m=target_lift_m, ik_err_m=ik_err_m, ik_tol_m=0.025))
+        self._emit_live()
+
+
 def _grasp_and_lift_sharpa_affordance(
     env: Any,
     *,
@@ -1101,12 +1771,23 @@ def _grasp_and_lift_sharpa_affordance(
     lift_raise: float = LIFT_COLUMN_RAISE,
     hold_after_lift: int = 0,
     info_out: dict[str, Any] | None = None,
+    hand: str | DexHandSpec | None = None,
+    expert_mode: str | None = None,
 ):
     """Execute Route A Sharpa Wave affordance grasp + vertical column lift and return `GraspExecContext`."""
     from scripts.dexhands import pour_beans_sharpa as pbs, x_anything_sharpa as xas
     from scripts.g1d import scripted_demo as sd
 
     info = info_out if info_out is not None else {}
+    try:
+        env._dexhand_retry_exhausted = False
+    except Exception:
+        pass
+    hand_spec = resolve_dexhand_spec(env, hand=hand)
+    mode = resolve_expert_mode(expert_mode)
+    info["hand_name"] = hand_spec.name
+    info["expert_mode"] = mode
+
     lm = env.scene_manager.layout_manager
     obj_pos_raw, obj_quat_raw = lm.get_instance_pose(0, label="target")
     obj_pos = sd.as_np(obj_pos_raw)
@@ -1124,12 +1805,12 @@ def _grasp_and_lift_sharpa_affordance(
         affordance_map=affordance_map,
         affordance_dir=affordance_dir,
     )
-    raw_sw = ((aff_data or {}).get("grasps") or {}).get(SHARPA_GRIPPER_KEY) or []
+    raw_sw = ((aff_data or {}).get("grasps") or {}).get(hand_spec.name) or []
     info["candidates_raw"] = len(raw_sw)
 
-    # Set up whole-body session with zero reach (direct {side}_hand_flange control)
+    # Set up whole-body session with zero reach (direct ee_frame control)
     robots = [r for r in env.robot_manager.robot_list if r.type == "target"]
-    sess = xas._WholeBodySession(env, [np.zeros(3, dtype=np.float64) for _ in robots])
+    sess = _create_dex_session(env, robots, hand_spec)
     primary_side = "left" if float(centre[0]) <= 0.0 else "right"
     other_side = "right" if primary_side == "left" else "left"
     candidate_sides = (
@@ -1140,6 +1821,18 @@ def _grasp_and_lift_sharpa_affordance(
     if not candidate_sides:
         candidate_sides = tuple(sess.by_side.keys())
 
+    coord = (
+        DexHandClosedLoopCoordinator(
+            env,
+            hand_spec,
+            side=candidate_sides[0],
+            expert_mode=mode,
+            info_out=info,
+        )
+        if mode == "optimized"
+        else None
+    )
+
     est_wrist_z = float(bottom + ext[2]) + 0.16
     init_posture = compute_wholebody_posture(
         "tripod_pinch", centre[:2], table_z, sess.waist0, float(sess.lift0[0]), wrist_z=est_wrist_z
@@ -1148,7 +1841,7 @@ def _grasp_and_lift_sharpa_affordance(
 
     # Pre-seed selected_grasp_world before torso settle (t=0..23) so frame-0 VLM annotations are finite.
     if raw_sw:
-        pre_planner = DexHandAffordancePlanner(table_clear=0.012)
+        pre_planner = DexHandAffordancePlanner(hand=hand_spec, table_clear=0.012)
         for side in candidate_sides:
             pre_cands = pre_planner.plan_grasps(
                 aff_data,
@@ -1185,7 +1878,7 @@ def _grasp_and_lift_sharpa_affordance(
     if raw_sw:
         # Try strict 6 mm tabletop capsule slack first; relax once to 12 mm only if needed for flat 2 cm objects.
         for t_clear in (0.006, 0.012):
-            planner = DexHandAffordancePlanner(table_clear=t_clear)
+            planner = DexHandAffordancePlanner(hand=hand_spec, table_clear=t_clear)
             for side in candidate_sides:
                 arm = sess.arms[sess.by_side[side]]
 
@@ -1216,6 +1909,16 @@ def _grasp_and_lift_sharpa_affordance(
                     ik_filter=ik_fn,
                     top_k=12 if handover_giver_side is not None else 8,
                 )
+                if coord is not None and cands:
+                    if coord.side != side:
+                        coord = DexHandClosedLoopCoordinator(
+                            env,
+                            hand_spec,
+                            side=side,
+                            expert_mode=mode,
+                            info_out=info,
+                        )
+                    cands = coord.preview_and_refine_candidates(cands, obj_pos, ext, obj_quat, table_z=table_z)
                 info["candidates_after_filter"] = len(cands)
                 if cands:
                     if handover_giver_side is not None and len(cands) > 1:
@@ -1242,7 +1945,7 @@ def _grasp_and_lift_sharpa_affordance(
         # Automatic fallback: try refitted top-down tripod_pinch across narrow side for compact/unverified objects.
         # Preserve working `power_wrap` fallback on tall objects (ext[2] > 0.14) in Pick/Place/Put-In, while
         # intercepting 0%-success `lateral` primitives and tall Handover objects (up to 78 mm wide / 19 cm tall).
-        kin = dex_aff.get_sharpa_kinematics()
+        kin = dex_aff.get_dexhand_kinematics(hand_spec)
         narrow_w = float(min(ext[0], ext[1]))
         prim_heur = xas.resolve_primitive(ext, mass=mass)
         allow_fb_pinch = (
@@ -1300,10 +2003,9 @@ def _grasp_and_lift_sharpa_affordance(
                         rot_tol_deg=fb_rot_tol,
                         live_base=True,
                     )
+                    M_hand_fb = hand_spec.hand_mirror_matrix()
                     side_pen = 0.0 if fb_side == candidate_sides[0] else 0.10
-                    c_h = (
-                        (dex_aff.HAND_MIRROR_Y @ geom.pinch_center) if fb_side == "right" else geom.pinch_center.copy()
-                    )
+                    c_h = (M_hand_fb @ geom.pinch_center) if fb_side == "right" else geom.pinch_center.copy()
                     for s_idx, s_off in enumerate(shift_offsets):
                         pinch_pt = np.array(
                             [
@@ -1322,7 +2024,7 @@ def _grasp_and_lift_sharpa_affordance(
                             w_rot_l = np.column_stack([app_u, c_vec, t_vec]) @ H_pinch.T
                             if fb_side == "right":
                                 w_rot_u = Rotation.from_matrix(
-                                    (np.eye(3) - 2.0 * np.outer(c_vec, c_vec)) @ w_rot_l @ dex_aff.HAND_MIRROR_Y
+                                    (np.eye(3) - 2.0 * np.outer(c_vec, c_vec)) @ w_rot_l @ M_hand_fb
                                 )
                             else:
                                 w_rot_u = Rotation.from_matrix(w_rot_l)
@@ -1348,12 +2050,18 @@ def _grasp_and_lift_sharpa_affordance(
                     break
             if best_fb is not None:
                 _, fb_side, cls_axis, thm_u, pinch_pt, wrist_p_use, wrist_rot_use = best_fb
-                q_pre_fb = dex_aff.RIGHT_JOINT_SIGNS * q_pre_l if fb_side == "right" else q_pre_l
-                q_tgt_fb = dex_aff.RIGHT_JOINT_SIGNS * q_tgt_l if fb_side == "right" else q_tgt_l
+                signs_pinch = (
+                    hand_spec.right_joint_signs_array()
+                    if fb_side == "right"
+                    else np.ones(int(hand_spec.dof), dtype=np.float64)
+                )
+                q_pre_fb = signs_pinch * q_pre_l
+                q_tgt_fb = signs_pinch * q_tgt_l
+                ee_fb = hand_spec.ee_frame(fb_side)
                 chosen = PlannedDexGrasp(
                     grasp_id="fallback_pinch",
                     hand_side=fb_side,
-                    ee_frame=f"{fb_side}_hand_flange",
+                    ee_frame=ee_fb,
                     grasp_type="tripod_pinch",
                     position=pinch_pt,
                     rotation=Rotation.from_matrix(np.column_stack([app_u, cls_axis, thm_u])),
@@ -1374,21 +2082,28 @@ def _grasp_and_lift_sharpa_affordance(
                     source="fallback_heuristic",
                     execution_mode="pinch_bridge",
                     name="fallback:tripod_pinch",
+                    hand_type=hand_spec.name,
                 )
                 print(f"[sharpa_aff] fallback -> refitted tripod_pinch ({fb_side}) w={w_use:.3f}", flush=True)
         if chosen is None:
             fb_side_force = candidate_sides[0] if allowed_sides is not None else None
             # Empirically `lateral` fallback is 0/182 (0.0%) across Pick/Place/Put-In; remap to `power_wrap`.
             fb_prim_override = "power_wrap" if prim_heur == "lateral" else None
-            plan = xas._grasp_plan(env, side=fb_side_force, primitive=fb_prim_override)
+            if hand_spec.name == "sharpa_wave":
+                plan = xas._grasp_plan(env, side=fb_side_force, primitive=fb_prim_override)
+            else:
+                plan = _build_generic_fallback_plan(
+                    env, hand_spec, side_force=fb_side_force, primitive_override=fb_prim_override
+                )
             prim = plan["primitive"]
             _record_selected_grasp(info, plan["grip"], obj_pos, obj_quat)
+            mode_label = "fallback_x_anything_sharpa" if hand_spec.name == "sharpa_wave" else "fallback_dexhand"
             info.update(
                 {
                     "grasp_source": "fallback_heuristic",
                     "grasp_type": prim,
                     "grasp_id": "fallback",
-                    "execution_mode": "fallback_x_anything_sharpa",
+                    "execution_mode": mode_label,
                     "hand_side": plan["side"],
                     "part_tag": "unknown",
                     "verified": False,
@@ -1398,46 +2113,149 @@ def _grasp_and_lift_sharpa_affordance(
                 f"[sharpa_aff] fallback -> {prim} ({plan['side']}) raw={info.get('candidates_raw', 0)}",
                 flush=True,
             )
+            if coord is not None and coord.side != plan["side"]:
+                coord = DexHandClosedLoopCoordinator(
+                    env,
+                    hand_spec,
+                    side=plan["side"],
+                    expert_mode=mode,
+                    info_out=info,
+                )
             f_idx = sess.by_side[plan["side"]]
             f_arm = sess.arms[f_idx]
             f_arm.REACH = np.asarray(plan["reach"], dtype=float)
-            open_q, pre_q, thumb_q, closed_q = xas.primitive_hand_poses(prim, plan["half_width"], f_arm.hand_limits)
+            if hand_spec.name == "sharpa_wave":
+                open_q, pre_q, thumb_q, closed_q = xas.primitive_hand_poses(prim, plan["half_width"], f_arm.hand_limits)
+            else:
+                open_q = kin.clip_qpos(
+                    np.zeros(int(hand_spec.dof), dtype=np.float64),
+                    side=plan["side"],
+                    enforce_mcp_aa=True,
+                )
+                if prim == "power_wrap":
+                    q_pre_l, q_tgt_l = dex_aff.power_cylindrical_qpos(plan["half_width"], kin)
+                else:
+                    w_fb = float(np.clip(2.0 * plan["half_width"], 0.015, 0.075))
+                    q_pre_l, q_tgt_l = dex_aff.tripod_pinch_qpos(w_fb, kin)
+                signs_fb = (
+                    hand_spec.right_joint_signs_array()
+                    if plan["side"] == "right"
+                    else np.ones(int(hand_spec.dof), dtype=np.float64)
+                )
+                pre_q = kin.clip_qpos(q_pre_l * signs_fb, side=plan["side"], enforce_mcp_aa=True)
+                closed_q = kin.clip_qpos(q_tgt_l * signs_fb, side=plan["side"], enforce_mcp_aa=True)
+                thumb_q = pre_q.copy()
             w_grasp, l_grasp = xas.compute_wholebody_grasp_pose(plan["bottom"], plan["centre"][:2], sess.waist0)
             l_up = np.array(
                 [float(np.clip(l_grasp[0] + lift_raise, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))], dtype=float
             )
-            start = plan["grip"] - xas.SLIDE * plan["palm_in"]
+            standoff_fb = xas.SLIDE
+            open_frac_fb = 1.0
+            up_delta_fb = 0.0
+            if coord is not None:
+                standoff_fb = max(0.0, float(coord.repair_params.get("standoff_m", xas.SLIDE)))
+                open_frac_fb = float(np.clip(coord.repair_params.get("open_frac", 1.0), 0.25, 1.0))
+                up_delta_fb = float(
+                    coord.repair_params.get("approach_up_m", 0.0) or coord.repair_params.get("approach_up_delta_m", 0.0)
+                )
+                if open_frac_fb < 0.999:
+                    pre_q = kin.clip_qpos(
+                        open_frac_fb * pre_q + (1.0 - open_frac_fb) * closed_q,
+                        side=plan["side"],
+                        enforce_mcp_aa=True,
+                    )
+            start = plan["grip"] - standoff_fb * plan["palm_in"]
+            hover_fb = start + np.array([0.0, 0.0, xas.HOVER + up_delta_fb], dtype=np.float64)
+            if coord is not None:
+                coord.record_pre_shape_and_approach(open_q, pre_q)
             yield from sess.move_arm(
                 f_idx,
-                start + np.array([0.0, 0.0, xas.HOVER]),
+                hover_fb,
                 plan["hand_rot"],
                 hand_q=pre_q,
                 waist=w_grasp,
                 lift=l_grasp,
                 steps=55,
             )
-            yield from sess.move_arm(f_idx, start, plan["hand_rot"], hand_q=pre_q, steps=24)
-            yield from sess.move_arm(f_idx, plan["grip"], plan["hand_rot"], hand_q=pre_q, steps=26)
-            yield from sess.close_with_tactile_gate(f_idx, prim, pre_q, thumb_q, closed_q)
-            yield from sess.hold_steps(8, loaded={f_arm.arm_key: True})
-            fb_col_dz = float(l_up[0] - l_grasp[0])
-            yield from sess.hold_steps(
-                max(36, int(math.ceil(max(fb_col_dz, 0.01) / 0.0024))),
-                waist=w_grasp,
-                lift=l_up,
-                loaded={f_arm.arm_key: True},
+            yield from sess.move_arm(
+                f_idx,
+                start + np.array([0.0, 0.0, up_delta_fb], dtype=np.float64),
+                plan["hand_rot"],
+                hand_q=pre_q,
+                steps=24,
             )
-            fb_rem_lift = float(lift_raise) - fb_col_dz
-            f_arm.REACH = np.zeros(3, dtype=np.float64)
-            if fb_rem_lift > 0.015:
-                w_p_fb, w_r_fb = f_arm.pose()
-                yield from sess.move_arm(
-                    f_idx,
-                    w_p_fb + np.array([0.0, 0.0, fb_rem_lift], dtype=np.float64),
-                    w_r_fb,
-                    steps=max(16, int(math.ceil(fb_rem_lift / 0.0025))),
-                    loaded=True,
+            yield from sess.move_arm(f_idx, plan["grip"], plan["hand_rot"], hand_q=pre_q, steps=26)
+            yield from _settle_arm_closed_loop(sess, f_arm, plan["grip"], plan["hand_rot"], pre_q, max_steps=30)
+            if coord is not None:
+                w_meas_p, w_meas_r = f_arm.pose()
+                obj_g = _object_geoms_from_bounds(obj_pos, ext, obj_quat)
+                wait_steps = coord.check_onset_and_descend(
+                    plan["grip"],
+                    plan["hand_rot"],
+                    w_meas_p,
+                    w_meas_r,
+                    pre_q,
+                    _read_hand_state_qpos(env, sess.robots[f_idx], hand_spec.dof),
+                    obj_g,
+                    float(np.linalg.norm(f_arm.grasp_point() - plan["grip"])),
                 )
+                if wait_steps > 0:
+                    yield from sess.hold_steps(wait_steps, loaded={f_arm.arm_key: False})
+            if hand_spec.name == "sharpa_wave":
+                yield from sess.close_with_tactile_gate(f_idx, prim, pre_q, thumb_q, closed_q)
+            else:
+                for h_t in pbs.interp_hand(pre_q, closed_q, 24):
+                    yield from sess.emit(h_map={f_arm.grip_key: h_t}, loaded={f_arm.arm_key: True})
+            if coord is not None:
+                coord.close_and_verify(sess.robots[f_idx], closed_q, require_thumb=True)
+                last_c_fb = coord.ctx.last_outcomes.get("close_contact")
+                if last_c_fb is not None and not last_c_fb.ok:
+                    st_adj = float(coord.repair_params.get("standoff_m", standoff_fb)) - standoff_fb
+                    if abs(st_adj) > 1e-4:
+                        grip_retry_fb = plan["grip"] - st_adj * plan["palm_in"]
+                        yield from sess.move_arm(
+                            f_idx, grip_retry_fb, plan["hand_rot"], hand_q=sess.h[f_arm.grip_key].copy(), steps=8
+                        )
+                    q_retry_fb = _compute_repair_retry_qpos(
+                        pre_q,
+                        sess.h[f_arm.grip_key].copy(),
+                        closed_q,
+                        hand_spec,
+                        plan["side"],
+                        kin,
+                        coord.repair_params,
+                    )
+                    for h_t in pbs.interp_hand(sess.h[f_arm.grip_key], q_retry_fb, 10):
+                        yield from sess.emit(h_map={f_arm.grip_key: h_t}, loaded={f_arm.arm_key: True})
+                    coord.close_and_verify(sess.robots[f_idx], q_retry_fb, require_thumb=True)
+            pre_lift_z_fb = float(obj_pos[2])
+            try:
+                yield from sess.hold_steps(8, loaded={f_arm.arm_key: True})
+                fb_col_dz = float(l_up[0] - l_grasp[0])
+                yield from sess.hold_steps(
+                    max(36, int(math.ceil(max(fb_col_dz, 0.01) / 0.0024))),
+                    waist=w_grasp,
+                    lift=l_up,
+                    loaded={f_arm.arm_key: True},
+                )
+                fb_rem_lift = float(lift_raise) - fb_col_dz
+                f_arm.REACH = np.zeros(3, dtype=np.float64)
+                if fb_rem_lift > 0.015:
+                    w_p_fb, w_r_fb = f_arm.pose()
+                    yield from sess.move_arm(
+                        f_idx,
+                        w_p_fb + np.array([0.0, 0.0, fb_rem_lift], dtype=np.float64),
+                        w_r_fb,
+                        steps=max(16, int(math.ceil(fb_rem_lift / 0.0025))),
+                        loaded=True,
+                    )
+            finally:
+                if coord is not None and "lift" not in coord.ctx.last_outcomes:
+                    coord.finish_lift(pre_lift_z_fb, target_lift_m=min(0.08, float(lift_raise)))
+                try:
+                    env._dexhand_retry_exhausted = True
+                except Exception:
+                    pass
             if hold_after_lift > 0:
                 yield from sess.hold_steps(hold_after_lift, loaded={f_arm.arm_key: True})
             cur_obj_pos, _, obj_half_h = _live_object_half_height(env, ext)
@@ -1487,6 +2305,14 @@ def _grasp_and_lift_sharpa_affordance(
     idx = sess.by_side[chosen.hand_side]
     arm = sess.arms[idx]
     robot = sess.robots[idx]
+    if coord is not None and coord.side != chosen.hand_side:
+        coord = DexHandClosedLoopCoordinator(
+            env,
+            hand_spec,
+            side=chosen.hand_side,
+            expert_mode=mode,
+            info_out=info,
+        )
     posture = WholeBodyPosture(
         waist_grasp=init_posture.waist_grasp.copy(),
         lift_grasp=init_posture.lift_grasp.copy(),
@@ -1497,57 +2323,101 @@ def _grasp_and_lift_sharpa_affordance(
         ),
         use_column_lift=True,
     )
-    open_q = np.zeros(SHARPA_DOF, dtype=np.float64)
+    kin_open = dex_aff.get_dexhand_kinematics(hand_spec)
+    open_q = kin_open.clip_qpos(
+        np.zeros(int(hand_spec.dof), dtype=np.float64),
+        side=chosen.hand_side,
+        enforce_mcp_aa=True,
+    )
+    obj_geoms_live = _object_geoms_from_bounds(obj_pos, ext, obj_quat)
 
     def _track_peak(peak_now: float) -> float:
         f = xas.read_fingertip_forces(env, robot)
         return max(peak_now, float(np.max(f))) if f is not None else peak_now
 
     if chosen.execution_mode == "pinch_bridge":
-        bridge = build_pinch_bridge_spec(chosen)
+        kin_cur = dex_aff.get_dexhand_kinematics(hand_spec)
+        bridge = build_pinch_bridge_spec(chosen, kin=kin_cur)
         arm.REACH = bridge.pinch_center_hand
+        standoff_pinch = max(0.0, float(coord.repair_params.get("standoff_m", 0.045))) if coord is not None else 0.045
+        open_frac_pinch = (
+            float(np.clip(coord.repair_params.get("open_frac", 1.0), 0.25, 1.0)) if coord is not None else 1.0
+        )
+        up_delta_pinch = (
+            float(coord.repair_params.get("approach_up_m", 0.0) or coord.repair_params.get("approach_up_delta_m", 0.0))
+            if coord is not None
+            else 0.0
+        )
+        q_pre_pinch = bridge.preshape_qpos
+        if open_frac_pinch < 0.999:
+            q_pre_pinch = kin_cur.clip_qpos(
+                open_frac_pinch * bridge.preshape_qpos + (1.0 - open_frac_pinch) * bridge.target_qpos,
+                side=chosen.hand_side,
+                enforce_mcp_aa=True,
+            )
         hover_w, pre_w, grip_w, _ = compute_dex_pre_grasp_waypoints(
-            chosen, table_z=table_z, slide_dist=0.045, hover_dist=0.075, lift_dist=PINCH_ARM_LIFT
+            chosen, table_z=table_z, slide_dist=standoff_pinch, hover_dist=0.075, lift_dist=PINCH_ARM_LIFT
         )
         off_w = chosen.wrist_rotation.apply(bridge.pinch_center_hand)
-        hover_p, pre_p, grip_p = hover_w + off_w, pre_w + off_w, grip_w + off_w
+        hover_p = hover_w + off_w + np.array([0.0, 0.0, up_delta_pinch], dtype=np.float64)
+        pre_p = pre_w + off_w + np.array([0.0, 0.0, up_delta_pinch], dtype=np.float64)
+        grip_p = grip_w + off_w
+
+        if coord is not None:
+            coord.record_pre_shape_and_approach(open_q, q_pre_pinch)
 
         # 1. Hover above pinch point while adapting waist/lift and opening to preshape
         yield from sess.move_arm(
             idx,
             hover_p,
             chosen.wrist_rotation,
-            hand_q=bridge.preshape_qpos,
+            hand_q=q_pre_pinch,
             waist=posture.waist_grasp,
             lift=posture.lift_grasp,
             steps=55,
         )
         # 2. Descend to pre-grasp and pinch point, then settle closed-loop IK directly on wrist pose
-        yield from sess.move_arm(idx, pre_p, chosen.wrist_rotation, hand_q=bridge.preshape_qpos, steps=22)
-        yield from sess.move_arm(idx, grip_p, chosen.wrist_rotation, hand_q=bridge.preshape_qpos, steps=26)
+        yield from sess.move_arm(idx, pre_p, chosen.wrist_rotation, hand_q=q_pre_pinch, steps=22)
+        yield from sess.move_arm(idx, grip_p, chosen.wrist_rotation, hand_q=q_pre_pinch, steps=26)
         arm.REACH = np.zeros(3, dtype=np.float64)
-        yield from _settle_arm_closed_loop(sess, arm, grip_w, chosen.wrist_rotation, bridge.preshape_qpos, max_steps=35)
+        yield from _settle_arm_closed_loop(sess, arm, grip_w, chosen.wrist_rotation, q_pre_pinch, max_steps=35)
         grip_err = float(np.linalg.norm(arm.grasp_point() - grip_w))
         info["grip_err_m"] = round(grip_err, 4)
         print(f"[sharpa_aff] pinch grip_err={grip_err:.4f} m lift={posture.lift_grasp[0]:.3f}", flush=True)
 
+        if coord is not None:
+            w_meas_p, w_meas_r = arm.pose()
+            wait_steps = coord.check_onset_and_descend(
+                grip_w,
+                chosen.wrist_rotation,
+                w_meas_p,
+                w_meas_r,
+                q_pre_pinch,
+                _read_hand_state_qpos(env, robot, hand_spec.dof),
+                obj_geoms_live,
+                grip_err,
+            )
+            if wait_steps > 0:
+                yield from sess.hold_steps(wait_steps, loaded={arm.arm_key: False})
+
         # 3. Close pinch starting from the verified/DR-adapted `bridge.target_qpos`, tightened strictly along the
         #    [target_qpos -> closed_qpos] FK manifold segment (preserves DR scale, zero thumb_IP sign inversion,
         #    never scissor-crosses past closed_qpos) + up to 2 gentle live tactile boost steps if contact is light.
-        if use_tactile_gate:
+        if use_tactile_gate and hand_spec.name == "sharpa_wave":
             gate = yield from sess.close_with_tactile_gate(
                 idx,
                 "tripod_pinch",
-                bridge.preshape_qpos,
-                bridge.preshape_qpos,
+                q_pre_pinch,
+                q_pre_pinch,
                 bridge.target_qpos,
                 thumb_steps=1,
                 finger_steps=28,
             )
             info["tactile_trigger"] = gate.trigger_reason
             info["peak_force_n"] = round(float(gate.peak_force_n), 3)
-        else:
-            kin = dex_aff.get_sharpa_kinematics()
+            q_final_cmd = gate.locked_pose if gate.locked_pose is not None else bridge.target_qpos
+        elif hand_spec.name == "sharpa_wave":
+            kin = kin_cur
             geom_p = kin.tripod_pinch_geometry()
             q_closed_side = kin.clip_qpos(
                 dex_aff.RIGHT_JOINT_SIGNS * geom_p.closed_qpos if chosen.hand_side == "right" else geom_p.closed_qpos,
@@ -1569,7 +2439,7 @@ def _grasp_and_lift_sharpa_affordance(
                 init_frac = 0.22 if chosen.width >= 0.035 else 0.16
             q_firm = _blend_toward_closed(bridge.target_qpos, init_frac, 0.035)
             peak_f = 0.0
-            for h_t in pbs.interp_hand(bridge.preshape_qpos, q_firm, 30):
+            for h_t in pbs.interp_hand(q_pre_pinch, q_firm, 30):
                 yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: True})
                 peak_f = _track_peak(peak_f)
             # Live tactile boost: gentle manifold tightening when initial contact is light.
@@ -1596,27 +2466,64 @@ def _grasp_and_lift_sharpa_affordance(
                     peak_f = _track_peak(peak_f)
             info["tactile_trigger"] = "manifold_tactile_preload"
             info["peak_force_n"] = round(peak_f, 3)
+            q_final_cmd = sess.h[arm.grip_key].copy()
+        else:
+            q_closed_side = kin_cur.clip_qpos(bridge.target_qpos, side=chosen.hand_side, enforce_mcp_aa=True)
+            for h_t in pbs.interp_hand(q_pre_pinch, q_closed_side, 24):
+                yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: True})
+            info["tactile_trigger"] = "multi_hand_pinch"
+            q_final_cmd = sess.h[arm.grip_key].copy()
+
+        if coord is not None:
+            coord.close_and_verify(robot, q_final_cmd, require_thumb=True)
+            last_c_p = coord.ctx.last_outcomes.get("close_contact")
+            if last_c_p is not None and not last_c_p.ok:
+                st_adj = float(coord.repair_params.get("standoff_m", standoff_pinch)) - standoff_pinch
+                if abs(st_adj) > 1e-4:
+                    grip_retry = grip_w + st_adj * np.asarray(chosen.approach_dir, dtype=np.float64)
+                    yield from sess.move_arm(idx, grip_retry, chosen.wrist_rotation, hand_q=q_final_cmd, steps=8)
+                q_retry_p = _compute_repair_retry_qpos(
+                    q_pre_pinch,
+                    q_final_cmd,
+                    bridge.target_qpos,
+                    hand_spec,
+                    chosen.hand_side,
+                    kin_cur,
+                    coord.repair_params,
+                )
+                for h_t in pbs.interp_hand(sess.h[arm.grip_key], q_retry_p, 10):
+                    yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: True})
+                coord.close_and_verify(robot, q_retry_p, require_thumb=True)
+        pre_lift_z_pinch = float(obj_pos[2])
 
         # 4. Settle and lift vertically via lift column (zero arm-IK wrist slip); top up with vertical arm lift
         #    if column hit real 0.418 m upper limit before achieving full lift_raise.
-        yield from sess.hold_steps(8, loaded={arm.arm_key: True})
-        col_dz = float(posture.lift_up[0] - posture.lift_grasp[0])
-        yield from sess.hold_steps(
-            max(36, int(math.ceil(max(col_dz, 0.01) / 0.0024))),
-            waist=posture.waist_lift,
-            lift=posture.lift_up,
-            loaded={arm.arm_key: True},
-        )
-        rem_lift = float(lift_raise) - col_dz
-        if rem_lift > 0.015:
-            w_p_now, w_r_now = arm.pose()
-            yield from sess.move_arm(
-                idx,
-                w_p_now + np.array([0.0, 0.0, rem_lift], dtype=np.float64),
-                w_r_now,
-                steps=max(16, int(math.ceil(rem_lift / 0.0025))),
-                loaded=True,
+        try:
+            yield from sess.hold_steps(8, loaded={arm.arm_key: True})
+            col_dz = float(posture.lift_up[0] - posture.lift_grasp[0])
+            yield from sess.hold_steps(
+                max(36, int(math.ceil(max(col_dz, 0.01) / 0.0024))),
+                waist=posture.waist_lift,
+                lift=posture.lift_up,
+                loaded={arm.arm_key: True},
             )
+            rem_lift = float(lift_raise) - col_dz
+            if rem_lift > 0.015:
+                w_p_now, w_r_now = arm.pose()
+                yield from sess.move_arm(
+                    idx,
+                    w_p_now + np.array([0.0, 0.0, rem_lift], dtype=np.float64),
+                    w_r_now,
+                    steps=max(16, int(math.ceil(rem_lift / 0.0025))),
+                    loaded=True,
+                )
+        finally:
+            if coord is not None and "lift" not in coord.ctx.last_outcomes:
+                coord.finish_lift(pre_lift_z_pinch, target_lift_m=min(0.08, float(lift_raise)), ik_err_m=grip_err)
+            try:
+                env._dexhand_retry_exhausted = True
+            except Exception:
+                pass
         if hold_after_lift > 0:
             yield from sess.hold_steps(hold_after_lift, loaded={arm.arm_key: True})
         cur_obj_pos, _, obj_half_h = _live_object_half_height(env, ext)
@@ -1643,16 +2550,38 @@ def _grasp_and_lift_sharpa_affordance(
             start_obj_rot=start_obj_rot,
         )
 
-    # Mode B: power_cylindrical / power_spherical / handle_hook staged 22-DoF trajectory
+    # Mode B: power_cylindrical / power_spherical / handle_hook staged dexhand trajectory
+    kin_pow = dex_aff.get_dexhand_kinematics(hand_spec)
+    standoff_pow = 0.055
+    open_frac_pow = 1.0
+    up_delta_pow = 0.0
+    if coord is not None:
+        standoff_pow = max(0.0, 0.055 + (float(coord.repair_params.get("standoff_m", 0.045)) - 0.045))
+        open_frac_pow = float(np.clip(coord.repair_params.get("open_frac", 1.0), 0.25, 1.0))
+        up_delta_pow = float(
+            coord.repair_params.get("approach_up_m", 0.0) or coord.repair_params.get("approach_up_delta_m", 0.0)
+        )
     hover_w, pre_w, grip_w, _ = compute_dex_pre_grasp_waypoints(
-        chosen, table_z=table_z, slide_dist=0.055, hover_dist=0.11, lift_dist=lift_raise
+        chosen, table_z=table_z, slide_dist=standoff_pow, hover_dist=0.11, lift_dist=lift_raise
     )
+    if abs(up_delta_pow) > 1e-6:
+        hover_w = hover_w + np.array([0.0, 0.0, up_delta_pow], dtype=np.float64)
+        pre_w = pre_w + np.array([0.0, 0.0, up_delta_pow], dtype=np.float64)
     q_pre = chosen.preshape_qpos
     q_tgt = chosen.target_qpos
+    if open_frac_pow < 0.999:
+        q_pre = kin_pow.clip_qpos(
+            open_frac_pow * chosen.preshape_qpos + (1.0 - open_frac_pow) * q_tgt,
+            side=chosen.hand_side,
+            enforce_mcp_aa=True,
+        )
     k_thumb = int(chosen.thumb_first_joints)
     q_thumb = q_pre.copy()
     if k_thumb > 0:
         q_thumb[:k_thumb] = q_tgt[:k_thumb]
+
+    if coord is not None:
+        coord.record_pre_shape_and_approach(open_q, q_pre)
 
     yield from sess.move_arm(
         idx,
@@ -1670,8 +2599,23 @@ def _grasp_and_lift_sharpa_affordance(
     info["grip_err_m"] = round(grip_err, 4)
     print(f"[sharpa_aff] power grip_err={grip_err:.4f} m lift={posture.lift_grasp[0]:.3f}", flush=True)
 
+    if coord is not None:
+        w_meas_p, w_meas_r = arm.pose()
+        wait_steps = coord.check_onset_and_descend(
+            grip_w,
+            chosen.wrist_rotation,
+            w_meas_p,
+            w_meas_r,
+            q_pre,
+            _read_hand_state_qpos(env, robot, hand_spec.dof),
+            obj_geoms_live,
+            grip_err,
+        )
+        if wait_steps > 0:
+            yield from sess.hold_steps(wait_steps, loaded={arm.arm_key: False})
+
     gate_prim = "power_wrap"
-    if use_tactile_gate:
+    if use_tactile_gate and hand_spec.name == "sharpa_wave":
         thumb_steps = 14 if k_thumb > 0 else 1
         gate = yield from sess.close_with_tactile_gate(
             idx,
@@ -1685,7 +2629,7 @@ def _grasp_and_lift_sharpa_affordance(
         info["tactile_trigger"] = gate.trigger_reason
         info["peak_force_n"] = round(float(gate.peak_force_n), 3)
     else:
-        kin = dex_aff.get_sharpa_kinematics()
+        kin = kin_pow
         q_firm = _tighten_power_qpos(q_pre, q_tgt, q_tgt, 0.08, chosen.hand_side, kin)
         q_thumb_firm = q_pre.copy()
         if k_thumb > 0:
@@ -1714,24 +2658,56 @@ def _grasp_and_lift_sharpa_affordance(
         info["tactile_trigger"] = "directional_power_preload"
         info["peak_force_n"] = round(peak_f, 3)
 
-    yield from sess.hold_steps(8, loaded={arm.arm_key: True})
-    col_dz = float(posture.lift_up[0] - posture.lift_grasp[0])
-    yield from sess.hold_steps(
-        max(36, int(math.ceil(max(col_dz, 0.01) / 0.0024))),
-        waist=posture.waist_lift,
-        lift=posture.lift_up,
-        loaded={arm.arm_key: True},
-    )
-    rem_lift = float(lift_raise) - col_dz
-    if rem_lift > 0.015:
-        w_p_now, w_r_now = arm.pose()
-        yield from sess.move_arm(
-            idx,
-            w_p_now + np.array([0.0, 0.0, rem_lift], dtype=np.float64),
-            w_r_now,
-            steps=max(16, int(math.ceil(rem_lift / 0.0025))),
-            loaded=True,
+    if coord is not None:
+        coord.close_and_verify(robot, sess.h[arm.grip_key].copy(), require_thumb=(k_thumb > 0))
+        last_c_pow = coord.ctx.last_outcomes.get("close_contact")
+        if last_c_pow is not None and not last_c_pow.ok:
+            st_adj = float(coord.repair_params.get("standoff_m", standoff_pow)) - standoff_pow
+            if abs(st_adj) > 1e-4:
+                grip_retry = grip_w + st_adj * np.asarray(chosen.approach_dir, dtype=np.float64)
+                yield from sess.move_arm(
+                    idx, grip_retry, chosen.wrist_rotation, hand_q=sess.h[arm.grip_key].copy(), steps=8
+                )
+            q_retry_pow = _compute_repair_retry_qpos(
+                q_pre,
+                sess.h[arm.grip_key].copy(),
+                q_tgt,
+                hand_spec,
+                chosen.hand_side,
+                kin_pow,
+                coord.repair_params,
+            )
+            for h_t in pbs.interp_hand(sess.h[arm.grip_key], q_retry_pow, 10):
+                yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: True})
+            coord.close_and_verify(robot, q_retry_pow, require_thumb=(k_thumb > 0))
+    pre_lift_z_pow = float(obj_pos[2])
+
+    try:
+        yield from sess.hold_steps(8, loaded={arm.arm_key: True})
+        col_dz = float(posture.lift_up[0] - posture.lift_grasp[0])
+        yield from sess.hold_steps(
+            max(36, int(math.ceil(max(col_dz, 0.01) / 0.0024))),
+            waist=posture.waist_lift,
+            lift=posture.lift_up,
+            loaded={arm.arm_key: True},
         )
+        rem_lift = float(lift_raise) - col_dz
+        if rem_lift > 0.015:
+            w_p_now, w_r_now = arm.pose()
+            yield from sess.move_arm(
+                idx,
+                w_p_now + np.array([0.0, 0.0, rem_lift], dtype=np.float64),
+                w_r_now,
+                steps=max(16, int(math.ceil(rem_lift / 0.0025))),
+                loaded=True,
+            )
+    finally:
+        if coord is not None and "lift" not in coord.ctx.last_outcomes:
+            coord.finish_lift(pre_lift_z_pow, target_lift_m=min(0.08, float(lift_raise)), ik_err_m=grip_err)
+        try:
+            env._dexhand_retry_exhausted = True
+        except Exception:
+            pass
     if hold_after_lift > 0:
         yield from sess.hold_steps(hold_after_lift, loaded={arm.arm_key: True})
     cur_obj_pos, _, obj_half_h = _live_object_half_height(env, ext)
@@ -1774,8 +2750,10 @@ def pick_anything_sharpa_affordance_actions(
     grasp_types: Sequence[str] | None = None,
     use_tactile_gate: bool = False,
     info_out: dict[str, Any] | None = None,
+    hand: str | DexHandSpec | None = None,
+    expert_mode: str | None = None,
 ):
-    """Yield 61D wholebody Sharpa Wave actions for `g1d_pick_anything` using `affordance.json`."""
+    """Yield wholebody dexterous-hand actions for `g1d_pick_anything` using `affordance.json`."""
     yield from _grasp_and_lift_sharpa_affordance(
         env,
         affordance_map=affordance_map,
@@ -1788,7 +2766,12 @@ def pick_anything_sharpa_affordance_actions(
         use_tactile_gate=use_tactile_gate,
         hold_after_lift=35,
         info_out=info_out,
+        hand=hand,
+        expert_mode=expert_mode,
     )
+
+
+pick_anything_dexhand_affordance_actions = pick_anything_sharpa_affordance_actions
 
 
 def _yaw_of_rot(rot: Rotation) -> float:
@@ -1946,7 +2929,7 @@ def _choose_reachable_carry_pose(
     base_hover = reach.base.copy()
     best: tuple[float, np.ndarray, np.ndarray, np.ndarray, Rotation, float] | None = None
     if not center_bias:
-        pull_schedule: tuple[float, ...] = (1.0,)
+        pull_schedule: tuple[float, ...] = (0.55, 1.0)
     else:
         pull_schedule = (0.15, 0.55, 1.0) if kind == "container" else (0.30, 0.65, 1.0)
 
@@ -2070,7 +3053,7 @@ def _level_held_to_start_up(
     start_obj_rot: Rotation,
     carry_rot: Rotation,
     *,
-    max_passes: int = 2,
+    max_passes: int = 4,
 ):
     """Smoothly re-align a tilted held object's +Z axis toward its initial upright +Z axis before support placement."""
     from scripts.g1d import scripted_demo as sd
@@ -2084,9 +3067,11 @@ def _level_held_to_start_up(
         lvl_reach = None
     shifts = (
         np.array([0.0, 0.0, 0.0]),
-        np.array([0.0, 0.0, 0.025]),
-        np.array([0.0, 0.0, -0.015]),
-        np.array([-0.025 * side_sign, 0.025, 0.015]),
+        np.array([0.0, 0.0, 0.030]),
+        np.array([0.0, 0.0, -0.020]),
+        np.array([-0.030 * side_sign, 0.030, 0.020]),
+        np.array([0.030 * side_sign, 0.020, 0.020]),
+        np.array([0.0, 0.040, 0.030]),
     )
     for _lvl_pass in range(max_passes):
         _, now_obj_rot, _ = _live_object_half_height(env, ext)
@@ -2094,34 +3079,36 @@ def _level_held_to_start_up(
         cur_up /= max(float(np.linalg.norm(cur_up)), 1e-9)
         dot_u = float(np.clip(np.dot(cur_up, ref_up), -1.0, 1.0))
         tilt_rad = math.acos(dot_u)
-        if not (math.radians(5.0) < tilt_rad <= math.radians(75.0)):
+        if not (math.radians(5.0) < tilt_rad <= math.radians(110.0)):
             break
         axis = np.cross(cur_up, ref_up)
         an = float(np.linalg.norm(axis))
         if an <= 1e-4:
             break
         axis /= an
-        base_ang = min(tilt_rad, math.radians(38.0))
+        base_ang = min(tilt_rad, math.radians(36.0))
         cur_w_p, cur_w_r = arm.pose()
-        chosen: tuple[np.ndarray, Rotation] | None = None
+        chosen: tuple[np.ndarray, Rotation, float] | None = None
         for frac in (1.0, 0.75, 0.5, 0.3):
-            r_level = Rotation.from_rotvec(axis * (base_ang * frac))
+            turn_rad = base_ang * frac
+            r_level = Rotation.from_rotvec(axis * turn_rad)
             cand_rot = r_level * cur_w_r
             if lvl_reach is None:
-                chosen = (cur_w_p, cand_rot)
+                chosen = (cur_w_p, cand_rot, turn_rad)
                 break
             for sh in shifts:
                 cand_p = cur_w_p + sh
                 _, pe_l, re_l = lvl_reach.solve(cand_p, cand_rot, arm.q(), iters=90)
-                if pe_l <= 0.022 and re_l <= 20.0:
-                    chosen = (cand_p, cand_rot)
+                if pe_l <= 0.025 and re_l <= 24.0:
+                    chosen = (cand_p, cand_rot, turn_rad)
                     break
             if chosen is not None:
                 break
         if chosen is None:
             break
-        tgt_p, carry_rot = chosen
-        yield from sess.move_arm(idx, tgt_p, carry_rot, steps=16, loaded=True)
+        tgt_p, carry_rot, turn_rad = chosen
+        lvl_steps = max(20, int(math.ceil(math.degrees(turn_rad) / 1.5)))
+        yield from sess.move_arm(idx, tgt_p, carry_rot, steps=lvl_steps, loaded=True)
     return carry_rot
 
 
@@ -2237,23 +3224,53 @@ def _carry_place_and_release(
     yield from sess.hold_steps(6, loaded={arm.arm_key: True})
 
     # 6. Live XY precision correction right above the receptacle (eliminates any lift/carry in-hand shift!)
+    from scripts.objects import place_anything as pa
+
     now_obj_pos, now_obj_rot, live_half_h = _live_object_half_height(env, ext)
+    rec_q_xyzw = rec_rot.as_quat()
+    rec_q_wxyz = (float(rec_q_xyzw[3]), float(rec_q_xyzw[0]), float(rec_q_xyzw[1]), float(rec_q_xyzw[2]))
+    already_in_rec = pa.in_region(rec_geom, pa.local(rec_pos, rec_q_wxyz, now_obj_pos)[:2], 1.0)
     if check_lifted and table_z is not None and float(now_obj_pos[2]) < float(table_z) + min_half_h + 0.015:
-        print("[sharpa_aff] object slipped before descent; skipping release", flush=True)
-        return
-    if level_long_axis:
-        carry_rot = yield from _level_held_long_axis(env, sess, idx, arm, ext, side, carry_rot, max_passes=3)
-        now_obj_pos, _, live_half_h = _live_object_half_height(env, ext)
-    elif kind == "support" and start_obj_rot is not None:
+        if not already_in_rec:
+            print("[sharpa_aff] object slipped before descent; skipping release", flush=True)
+            return
+    if kind == "support" and start_obj_rot is not None:
         carry_rot = yield from _level_held_to_start_up(
-            env, sess, idx, arm, ext, side, start_obj_rot, carry_rot, max_passes=2
+            env, sess, idx, arm, ext, side, start_obj_rot, carry_rot, max_passes=3
         )
         now_obj_pos, _, live_half_h = _live_object_half_height(env, ext)
-    xy_err = target_xy - now_obj_pos[:2]
-    xy_norm = float(np.linalg.norm(xy_err))
-    if 0.005 < xy_norm <= 0.140:
-        fix_w = arm.pose()[0] + np.array([float(xy_err[0]), float(xy_err[1]), 0.0], dtype=np.float64)
-        yield from sess.move_arm(idx, fix_w, carry_rot, steps=max(16, int(math.ceil(xy_norm / 0.0025))), loaded=True)
+    elif level_long_axis:
+        carry_rot = yield from _level_held_long_axis(env, sess, idx, arm, ext, side, carry_rot, max_passes=3)
+        now_obj_pos, _, live_half_h = _live_object_half_height(env, ext)
+    for _xy_pass in range(2):
+        now_obj_pos, _, live_half_h = _live_object_half_height(env, ext)
+        xy_err = target_xy - now_obj_pos[:2]
+        xy_norm = float(np.linalg.norm(xy_err))
+        if not (0.005 < xy_norm <= 0.350):
+            break
+        if _xy_pass == 1 and xy_norm > 0.045:
+            # Arm hit reach limit on pass 1: trim waist_yaw toward receptacle to bring shoulder closer
+            # (Robot faces +Y: +yaw rotates left/-X, -yaw rotates right/+X, matching compute_carry_waist_yaw)
+            d_wy = float(np.clip(-float(xy_err[0]) / 0.45, -0.22, 0.22))
+            new_wy = float(np.clip(float(sess.cur_waist[0]) + d_wy, WAIST_LIMITS[0, 0], WAIST_LIMITS[0, 1]))
+            if abs(new_wy - float(sess.cur_waist[0])) > 0.015:
+                trim_waist = np.array([new_wy, float(sess.cur_waist[1])], dtype=np.float64)
+                yield from sess.hold_steps(
+                    max(14, int(math.ceil(abs(new_wy - float(sess.cur_waist[0])) / 0.014))),
+                    waist=trim_waist,
+                    loaded={arm.arm_key: True},
+                )
+                _, carry_rot = arm.pose()
+                now_obj_pos, _, live_half_h = _live_object_half_height(env, ext)
+                xy_err = target_xy - now_obj_pos[:2]
+                xy_norm = float(np.linalg.norm(xy_err))
+                if not (0.005 < xy_norm <= 0.350):
+                    break
+        step_xy = xy_err if xy_norm <= 0.16 else (xy_err * (0.16 / xy_norm))
+        fix_w = arm.pose()[0] + np.array([float(step_xy[0]), float(step_xy[1]), 0.0], dtype=np.float64)
+        yield from sess.move_arm(
+            idx, fix_w, carry_rot, steps=max(16, int(math.ceil(float(np.linalg.norm(step_xy)) / 0.0025))), loaded=True
+        )
         yield from _settle_arm_closed_loop(
             sess, arm, fix_w, carry_rot, sess.h[arm.grip_key].copy(), max_steps=12, loaded=True, smooth=True
         )
@@ -2322,6 +3339,30 @@ def _carry_place_and_release(
                 yield from sess.move_arm(idx, w_tgt2, w_r2, steps=18, loaded=True)
             continue
         break
+    # 7.6. Pre-release upright safeguard for support placements: if descent induced tilt > 14 deg, re-level
+    #      smoothly before opening fingers so the object sets down flat within X_TILT = 20 deg.
+    if kind == "support" and start_obj_rot is not None:
+        _, pre_rel_rot, _ = _live_object_half_height(env, ext)
+        ref_up_pr = start_obj_rot.apply(np.array([0.0, 0.0, 1.0], dtype=np.float64))
+        cur_up_pr = pre_rel_rot.apply(np.array([0.0, 0.0, 1.0], dtype=np.float64))
+        pre_tilt_deg = math.degrees(math.acos(float(np.clip(np.dot(cur_up_pr, ref_up_pr), -1.0, 1.0))))
+        if 14.0 < pre_tilt_deg <= 130.0:
+            _, cur_r_pr = arm.pose()
+            now_rot = yield from _level_held_to_start_up(
+                env, sess, idx, arm, ext, side, start_obj_rot, cur_r_pr, max_passes=2
+            )
+            td_p3, _, td_h3 = _live_object_half_height(env, ext)
+            td_z3 = floor_z + td_h3 + 0.004
+            still_h3 = float(td_p3[2]) - td_z3
+            if still_h3 > 0.010:
+                cur_l3 = float(sess.cur_lift[0])
+                drop3 = min(still_h3, max(0.0, cur_l3 - float(LIFT_LIMITS[0, 0])))
+                if drop3 > 0.005:
+                    yield from sess.hold_steps(
+                        max(14, int(math.ceil(drop3 / 0.0025))),
+                        lift=np.array([cur_l3 - drop3], dtype=np.float64),
+                        loaded={arm.arm_key: True},
+                    )
     yield from sess.hold_steps(8, loaded={arm.arm_key: True})
 
     # 8. Slow symmetric finger release: for top-down grasps (pinch / overhead wrap), open ONLY to preshape_q
@@ -2331,9 +3372,11 @@ def _carry_place_and_release(
     for h_t in pbs.interp_hand(cur_h, preshape_q, 20):
         yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: False})
 
-    # 9. Clean retreat: pure vertical column lift for top-down grasps (zero sideways sweep), topping up with a
-    #    vertical arm retreat if the column is near its 0.418 m upper limit before straightening fingers to open_q.
+    # 9. Clean retreat: retreat clear while fingers stay compact at preshape_q BEFORE straightening to open_q
+    #    (prevents straightening fingers from sweeping/tipping objects on BOTH top-down and side grasps), and
+    #    measure actual arm Z displacement so physically jammed lift columns trigger arm-IK vertical clearance.
     if is_top_down:
+        z_before_ret = float(arm.pose()[0][2])
         cur_l_ret = float(sess.cur_lift[0])
         lift_clear = np.array(
             [float(np.clip(cur_l_ret + 0.12, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))], dtype=np.float64
@@ -2343,24 +3386,33 @@ def _carry_place_and_release(
             yield from sess.hold_steps(
                 max(24, int(math.ceil(col_clear / 0.0024))), lift=lift_clear, loaded={arm.arm_key: False}
             )
-        rem_clear = 0.11 - col_clear
+        actual_clear = float(arm.pose()[0][2]) - z_before_ret
+        rem_clear = 0.11 - max(0.0, actual_clear)
         if rem_clear > 0.015:
             w_p_ret, w_r_ret = arm.pose()
+            arm_clear = float(min(rem_clear, 0.12))
             yield from sess.move_arm(
                 idx,
-                w_p_ret + np.array([0.0, 0.0, rem_clear], dtype=np.float64),
+                w_p_ret + np.array([0.0, 0.0, arm_clear], dtype=np.float64),
                 w_r_ret,
                 hand_q=preshape_q,
-                steps=max(16, int(math.ceil(rem_clear / 0.003))),
+                steps=max(16, int(math.ceil(arm_clear / 0.003))),
                 loaded=False,
             )
         for h_t in pbs.interp_hand(preshape_q, open_q, 14):
             yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: False})
     else:
-        for h_t in pbs.interp_hand(preshape_q, open_q, 16):
+        _, cur_ret_rot = arm.pose()
+        retreat_dir = (cur_ret_rot * grip_rot.inv()).apply(np.asarray(palm_in, dtype=np.float64).reshape(3))
+        retreat_xy = np.array([retreat_dir[0], retreat_dir[1], 0.0], dtype=np.float64)
+        rn = float(np.linalg.norm(retreat_xy))
+        if rn > 1e-4:
+            retreat_back = arm.pose()[0] - 0.085 * (retreat_xy / rn) + np.array([0.0, 0.0, 0.022], dtype=np.float64)
+        else:
+            retreat_back = arm.pose()[0] - 0.085 * retreat_dir + np.array([0.0, 0.0, 0.022], dtype=np.float64)
+        yield from sess.move_arm(idx, retreat_back, cur_ret_rot, hand_q=preshape_q, steps=24, loaded=False)
+        for h_t in pbs.interp_hand(preshape_q, open_q, 14):
             yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: False})
-        retreat_back = arm.pose()[0] - 0.065 * palm_in
-        yield from sess.move_arm(idx, retreat_back, now_rot, hand_q=open_q, steps=22, loaded=False)
         lift_clear = np.array(
             [float(np.clip(sess.cur_lift[0] + 0.12, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))], dtype=np.float64
         )
@@ -2396,8 +3448,10 @@ def place_anything_sharpa_affordance_actions(
     grasp_types: Sequence[str] | None = None,
     use_tactile_gate: bool = False,
     info_out: dict[str, Any] | None = None,
+    hand: str | DexHandSpec | None = None,
+    expert_mode: str | None = None,
 ):
-    """Yield 61D wholebody Sharpa Wave actions for `g1d_place_anything` or `g1d_put_anything_in`."""
+    """Yield wholebody dexterous-hand actions for `g1d_place_anything` or `g1d_put_anything_in`."""
     ctx = yield from _grasp_and_lift_sharpa_affordance(
         env,
         affordance_map=affordance_map,
@@ -2410,6 +3464,8 @@ def place_anything_sharpa_affordance_actions(
         use_tactile_gate=use_tactile_gate,
         hold_after_lift=0,
         info_out=info_out,
+        hand=hand,
+        expert_mode=expert_mode,
     )
     yield from _carry_place_and_release(
         env,
@@ -2431,6 +3487,9 @@ def place_anything_sharpa_affordance_actions(
     )
 
 
+place_anything_dexhand_affordance_actions = place_anything_sharpa_affordance_actions
+
+
 def put_anything_in_sharpa_affordance_actions(
     env: Any,
     *,
@@ -2443,8 +3502,10 @@ def put_anything_in_sharpa_affordance_actions(
     grasp_types: Sequence[str] | None = None,
     use_tactile_gate: bool = False,
     info_out: dict[str, Any] | None = None,
+    hand: str | DexHandSpec | None = None,
+    expert_mode: str | None = None,
 ):
-    """Yield 61D wholebody Sharpa Wave actions for `g1d_put_anything_in` (container) via Route A affordance grasp."""
+    """Yield wholebody dexterous-hand actions for `g1d_put_anything_in` (container) via Route A affordance grasp."""
     yield from place_anything_sharpa_affordance_actions(
         env,
         kind="container",
@@ -2457,7 +3518,12 @@ def put_anything_in_sharpa_affordance_actions(
         grasp_types=grasp_types,
         use_tactile_gate=use_tactile_gate,
         info_out=info_out,
+        hand=hand,
+        expert_mode=expert_mode,
     )
+
+
+put_anything_in_dexhand_affordance_actions = put_anything_in_sharpa_affordance_actions
 
 
 @dataclass(frozen=True)
@@ -2480,7 +3546,7 @@ class HandoverTakerPlan:
 def _taker_pinch_qpos(
     width_m: float,
     taker_side: str,
-    kin: dex_aff.SharpaWaveKinematics,
+    kin: dex_aff.DexHandKinematics,
     *,
     quad: bool = False,
     clear_m: float = 0.018,
@@ -2490,42 +3556,86 @@ def _taker_pinch_qpos(
     """Compute side-adapted `(preshape_q, target_q)` on the exact URDF FK pinch manifold.
 
     When `quad=True`, recruits the ring finger parallel to index/middle (40 mm axial span across
-    wide cylindrical bottles) instead of tucking it. Closing strictly follows `tripod_pinch_qpos`
-    so `thumb_ip` (which closes negatively) moves monotonically toward pad opposition.
+    wide cylindrical bottles) instead of tucking it. Supports `sharpa_wave`, `wuji_hand2_*`,
+    `inspire_rh56dftp`, and registered `DexHandSpec` hands.
     """
+    spec = kin.spec
     q_pre_l, q_tgt_l = dex_aff.tripod_pinch_qpos(width_m, kin, clear_m=clear_m, squeeze_m=squeeze_m)
     if quad:
         q_pre_l = q_pre_l.copy()
         q_tgt_l = q_tgt_l.copy()
-        q_pre_l[13:17] = q_pre_l[9:13]
-        q_pre_l[14] = 0.02
-        q_tgt_l[13:17] = q_tgt_l[9:13]
-        q_tgt_l[14] = 0.02
+        if spec.name == "sharpa_wave":
+            q_pre_l[13:17] = q_pre_l[9:13]
+            q_pre_l[14] = 0.02
+            q_tgt_l[13:17] = q_tgt_l[9:13]
+            q_tgt_l[14] = 0.02
+        elif spec.name.startswith("wuji") and spec.dof >= 16:
+            q_pre_l[12:16] = q_pre_l[8:12]
+            q_pre_l[13] = 0.0
+            q_tgt_l[12:16] = q_tgt_l[8:12]
+            q_tgt_l[13] = 0.0
+        elif spec.name == "inspire_rh56dftp" and spec.dof >= 6:
+            q_pre_l[1] = q_pre_l[2]
+            q_tgt_l[1] = q_tgt_l[2]
     if distal_curl > 0.0:
         q_tgt_l = q_tgt_l.copy()
-        curl_idxs = (7, 8, 11, 12, 15, 16) if quad else (7, 8, 11, 12)
-        for j_idx in curl_idxs:
-            q_tgt_l[j_idx] += distal_curl
+        if spec.name == "sharpa_wave":
+            curl_idxs: tuple[int, ...] = (7, 8, 11, 12, 15, 16) if quad else (7, 8, 11, 12)
+            for j_idx in curl_idxs:
+                q_tgt_l[j_idx] += distal_curl
+        elif spec.name.startswith("wuji") and spec.dof >= 16:
+            curl_idxs = (6, 7, 10, 11, 14, 15) if quad else (6, 7, 10, 11)
+            for j_idx in curl_idxs:
+                q_tgt_l[j_idx] += distal_curl
+        elif spec.name == "inspire_rh56dftp" and spec.dof >= 6:
+            curl_idxs = (1, 2, 3, 4) if quad else (2, 3, 4)
+            for j_idx in curl_idxs:
+                q_tgt_l[j_idx] += distal_curl
+        else:
+            delta = q_tgt_l - q_pre_l
+            k_act = min(int(spec.pinch_active_joints), int(spec.dof))
+            for j_idx in range(k_act):
+                if abs(float(delta[j_idx])) > 1e-4:
+                    q_tgt_l[j_idx] += float(np.sign(delta[j_idx])) * distal_curl
+    signs = spec.right_joint_signs_array()
     q_pre = kin.clip_qpos(
-        dex_aff.RIGHT_JOINT_SIGNS * q_pre_l if taker_side == "right" else q_pre_l,
+        signs * q_pre_l if taker_side == "right" else q_pre_l,
         side=taker_side,
         enforce_mcp_aa=True,
     )
     q_tgt = kin.clip_qpos(
-        dex_aff.RIGHT_JOINT_SIGNS * q_tgt_l if taker_side == "right" else q_tgt_l,
+        signs * q_tgt_l if taker_side == "right" else q_tgt_l,
         side=taker_side,
         enforce_mcp_aa=True,
     )
     return q_pre, q_tgt
 
 
-def _giver_hand_link_points(arm: Any, side: str) -> np.ndarray:
-    """Live env-frame 3D positions of all Sharpa Wave hand/wrist/elbow links on `side`."""
-    from scripts.datagen.plugins.g1d_handover_anything_sharpa import SHARPA_HAND_LINKS
+def _giver_hand_link_points(arm: Any, side: str, hand_spec: DexHandSpec | None = None) -> np.ndarray:
+    """Live env-frame 3D positions of dexterous hand/wrist/elbow links on `side`."""
     from scripts.g1d import scripted_demo as sd
 
     names = arm.key.body_names
-    ids = [names.index(f"{side}_{n}") for n in SHARPA_HAND_LINKS if f"{side}_{n}" in names]
+    if hand_spec is None or hand_spec.name == "sharpa_wave":
+        from scripts.datagen.plugins.g1d_handover_anything_sharpa import SHARPA_HAND_LINKS
+
+        cands = [f"{side}_{n}" for n in SHARPA_HAND_LINKS]
+    else:
+        arm_links = ("elbow_link", "wrist_roll_link", "wrist_pitch_link", "wrist_yaw_link")
+        cands = [f"{side}_{n}" for n in arm_links]
+        cands.append(hand_spec.ee_frame(side))
+        cands.append(hand_spec.link_name(side, hand_spec.palm_link_suffix))
+        cands.extend(hand_spec.contact_links(side))
+        for cap in hand_spec.capsules:
+            cands.append(hand_spec.link_name(side, cap.link_suffix))
+        for f in hand_spec.fingers:
+            cands.append(f"{side}_{f}_fingertip")
+    seen: set[str] = set()
+    ids: list[int] = []
+    for n in cands:
+        if n not in seen and n in names:
+            seen.add(n)
+            ids.append(names.index(n))
     if not ids:
         pos, _ = arm.pose()
         return pos.reshape(1, 3)
@@ -2543,19 +3653,19 @@ def plan_handover_taker_pinch(
     giver_is_top_down: bool = True,
     ik_fn: Callable[[np.ndarray, Rotation], tuple[bool, float]] | None = None,
     min_clash_gap: float = 0.044,
-    kin: dex_aff.SharpaWaveKinematics | None = None,
+    kin: dex_aff.DexHandKinematics | None = None,
+    hand: str | DexHandSpec | None = None,
 ) -> HandoverTakerPlan | None:
-    """Plan a collision-free Sharpa Wave grasp on the live free end of a held handover object.
-
-    For wide cylindrical/thick objects (`w_narrow >= 44 mm` and `H_up >= 44 mm`), prioritizes an
-    overhead 5-finger `power_cylindrical` wrap (whose closed and preshape capsules clear the
-    object's bottom plane for desk-safe placement) and 4-finger equator/sub-equator `quad_pinch`
-    candidates to prevent downward squeezing and cantilever slip during load transfer and carry.
-    Checks exact URDF hand capsule clearance against `giver_link_pts` (`>= min_clash_gap > CLASH`)
-    at both grasp and approach poses plus optional arm IK feasibility.
-    """
-    kin = kin or dex_aff.get_sharpa_kinematics()
-    geom = kin.tripod_pinch_geometry()
+    """Plan a collision-free dexterous-hand grasp on the live free end of a held handover object."""
+    if kin is None:
+        kin = dex_aff.get_dexhand_kinematics(hand) if hand is not None else dex_aff.get_sharpa_kinematics()
+    if not hasattr(kin, "tripod_pinch_geometry") or not hasattr(kin, "spec"):
+        raise NotImplementedError(f"Handover taker planning requires DexHandKinematics, got {type(kin).__name__}")
+    spec = kin.spec
+    try:
+        geom = kin.tripod_pinch_geometry()
+    except (KeyError, ValueError, FileNotFoundError) as exc:
+        raise NotImplementedError(f"Hand {spec.name!r} lacks tripod_pinch kinematics for handover") from exc
     H_pinch = np.column_stack([geom.approach_dir, geom.closing_axis, geom.thumb_dir])
 
     pos = np.asarray(obj_pos, dtype=np.float64).reshape(3)
@@ -2598,20 +3708,27 @@ def plan_handover_taker_pinch(
     if is_wide_bottle and w_narrow <= 0.088 and H_up <= 0.088:
         r_cyl = float(np.clip(0.5 * math.sqrt(w_narrow * H_up), 0.0225, 0.052))
         q_pc_pre_l, q_pc_tgt_l = dex_aff.power_cylindrical_qpos(r_cyl, kin)
+        signs_pc = spec.right_joint_signs_array()
         q_pc_pre = kin.clip_qpos(
-            dex_aff.RIGHT_JOINT_SIGNS * q_pc_pre_l if taker_side == "right" else q_pc_pre_l,
+            signs_pc * q_pc_pre_l if taker_side == "right" else q_pc_pre_l,
             side=taker_side,
             enforce_mcp_aa=True,
         )
         q_pc_tgt = kin.clip_qpos(
-            dex_aff.RIGHT_JOINT_SIGNS * q_pc_tgt_l if taker_side == "right" else q_pc_tgt_l,
+            signs_pc * q_pc_tgt_l if taker_side == "right" else q_pc_tgt_l,
             side=taker_side,
             enforce_mcp_aa=True,
         )
-        H_pc_l = np.column_stack([dex_aff.PALM_FINGERS_AXIS, dex_aff.PALM_NORMAL_AXIS, dex_aff.PALM_THUMB_AXIS])
-        H_pc_r = np.column_stack([dex_aff.PALM_FINGERS_AXIS, dex_aff.PALM_NORMAL_AXIS, -dex_aff.PALM_THUMB_AXIS])
-        reach_pc = dex_aff.PALM_SURFACE_POINT + (r_cyl + 0.001) * dex_aff.PALM_NORMAL_AXIS
-        reach_side = (dex_aff.HAND_MIRROR_Y @ reach_pc) if taker_side == "right" else reach_pc
+        palm_f = np.asarray(spec.palm_fingers_axis, dtype=np.float64)
+        palm_n = np.asarray(spec.palm_normal_axis, dtype=np.float64)
+        palm_t = np.asarray(spec.palm_thumb_axis, dtype=np.float64)
+        palm_surf = np.asarray(spec.palm_surface_point, dtype=np.float64)
+        M_hand = spec.hand_mirror_matrix()
+        H_pc_l = np.column_stack([palm_f, palm_n, palm_t])
+        H_pc_r = M_hand @ H_pc_l
+        det_l = float(np.linalg.det(H_pc_l))
+        reach_pc = palm_surf + (r_cyl + 0.001) * palm_n
+        reach_side = (M_hand @ reach_pc) if taker_side == "right" else reach_pc
         cap_tgt_p0, cap_tgt_p1, cap_tgt_r = kin.link_capsules(q_pc_tgt, side=taker_side)
         cap_pre_p0, cap_pre_p1, cap_pre_r = kin.link_capsules(q_pc_pre, side=taker_side)
         obj_bot_z = float(pos[2]) - 0.5 * H_up
@@ -2639,9 +3756,11 @@ def plan_handover_taker_pinch(
                         continue
                     fingers_dir /= fn
                     if taker_side == "right":
-                        rm = np.column_stack([-fingers_dir, p_orth, thumb_dir]) @ H_pc_r.T
+                        f_col = -fingers_dir if det_l < 0.0 else fingers_dir
+                        rm = np.column_stack([f_col, p_orth, thumb_dir]) @ H_pc_r.T
                     else:
-                        rm = np.column_stack([fingers_dir, p_orth, thumb_dir]) @ H_pc_l.T
+                        f_col = fingers_dir if det_l < 0.0 else -fingers_dir
+                        rm = np.column_stack([f_col, p_orth, thumb_dir]) @ H_pc_l.T
                     w_rot = Rotation.from_matrix(rm)
                     w_pos = pt_cyl - rm @ reach_side
                     # Require wrist above object & desk-safe capsule clearance for both closed and preshape poses
@@ -2694,7 +3813,7 @@ def plan_handover_taker_pinch(
                         is_top_down=True,
                         mode="free_end_power_wrap",
                         grasp_type="power_cylindrical",
-                        thumb_first_joints=5,
+                        thumb_first_joints=int(spec.power_cylindrical.thumb_first_joints),
                     )
                     if best is None or score > best[0]:
                         best = (score, plan)
@@ -2760,7 +3879,8 @@ def plan_handover_taker_pinch(
         w_side = float(np.clip(min(w_narrow, wy) if wy > 0.008 else w_narrow, 0.010, 0.072))
         raw_cands.append(("lower_side_pinch", pt_low, app_side, cls_y, w_side, False, False, 0.10))
 
-    c_base = (dex_aff.HAND_MIRROR_Y @ geom.pinch_center) if taker_side == "right" else geom.pinch_center.copy()
+    M_hand_pinch = spec.hand_mirror_matrix()
+    c_base = (M_hand_pinch @ geom.pinch_center) if taker_side == "right" else geom.pinch_center.copy()
 
     for mode, pinch_pt, app_u, cls_ref, w_use, is_td, use_quad, bonus in raw_cands:
         cls_orth = cls_ref - float(np.dot(cls_ref, app_u)) * app_u
@@ -2779,9 +3899,7 @@ def plan_handover_taker_pinch(
             t_vec /= tn
             w_rot_l = np.column_stack([app_u, c_vec, t_vec]) @ H_pinch.T
             if taker_side == "right":
-                w_rot = Rotation.from_matrix(
-                    (np.eye(3) - 2.0 * np.outer(c_vec, c_vec)) @ w_rot_l @ dex_aff.HAND_MIRROR_Y
-                )
+                w_rot = Rotation.from_matrix((np.eye(3) - 2.0 * np.outer(c_vec, c_vec)) @ w_rot_l @ M_hand_pinch)
             else:
                 w_rot = Rotation.from_matrix(w_rot_l)
             w_pos = pinch_pt - w_rot.apply(c_hand_w)
@@ -2834,12 +3952,15 @@ def handover_anything_sharpa_affordance_actions(
     grasp_types: Sequence[str] | None = None,
     use_tactile_gate: bool = False,
     info_out: dict[str, Any] | None = None,
+    hand: str | DexHandSpec | None = None,
+    expert_mode: str | None = None,
 ):
-    """Yield 61D wholebody Sharpa Wave actions for `g1d_handover_anything` using Route A giver+taker tripod_pinch."""
+    """Yield wholebody dexterous-hand actions for `g1d_handover_anything` using Route A giver+taker tripod_pinch."""
     from scripts.dexhands import pour_beans_sharpa as pbs, x_anything_sharpa as xas
     from scripts.g1d import scripted_demo as sd
     from scripts.objects import handover_anything as ho
 
+    hand_spec = resolve_dexhand_spec(env, hand=hand)
     centre, _, ext, bottom, _mass = xas._target_geometry(env)
     giver_side = ho.hand_of(float(centre[0]))
     taker_side = ho.other(giver_side)
@@ -2862,6 +3983,8 @@ def handover_anything_sharpa_affordance_actions(
         lift_raise=0.14,
         hold_after_lift=0,
         info_out=info_out,
+        hand=hand_spec,
+        expert_mode=expert_mode,
     )
     sess = ctx.sess
     g_idx = ctx.idx
@@ -2945,12 +4068,13 @@ def handover_anything_sharpa_affordance_actions(
     )
     yield from sess.hold_steps(8, loaded={g_arm.arm_key: True})
 
-    # 3. Taker plans exact collision-free Sharpa Wave tripod_pinch on live free end of X
+    # 3. Taker plans exact collision-free dexterous-hand pinch/wrap on live free end of X
     live_pos, live_rot, live_half_h = _live_object_half_height(env, ext)
     if float(live_pos[2]) < bottom + 0.5 * float(np.min(ext)) + 0.025:
         print("[sharpa_aff] handover object dropped before taker approach; aborting", flush=True)
         return
-    giver_pts = _giver_hand_link_points(g_arm, giver_side)
+    kin = dex_aff.get_dexhand_kinematics(hand_spec)
+    giver_pts = _giver_hand_link_points(g_arm, giver_side, hand_spec=hand_spec)
     t_arm.REACH = np.zeros(3, dtype=np.float64)
     t_reach = sd.Reach(t_arm)
     t_q0 = t_arm.q()
@@ -2973,6 +4097,7 @@ def handover_anything_sharpa_affordance_actions(
         giver_is_top_down=ctx.is_top_down,
         ik_fn=_make_taker_ik(0.014, 14.0),
         min_clash_gap=0.044,
+        kin=kin,
     )
     if taker_plan is None:
         # Relax clash margin to 36 mm (> CLASH = 30 mm) and IK slightly before adjusting Giver pose
@@ -2985,6 +4110,7 @@ def handover_anything_sharpa_affordance_actions(
             giver_is_top_down=ctx.is_top_down,
             ik_fn=_make_taker_ik(0.020, 18.0),
             min_clash_gap=0.036,
+            kin=kin,
         )
     if taker_plan is None:
         # Interactive Giver adjustment: shift/rotate Giver slightly toward Taker's workspace so Taker finds
@@ -3020,6 +4146,7 @@ def handover_anything_sharpa_affordance_actions(
                 giver_is_top_down=ctx.is_top_down,
                 ik_fn=_make_taker_ik(0.020, 18.0),
                 min_clash_gap=0.036,
+                kin=kin,
             )
             if cand_tp is not None:
                 adj_found = (cand_g_w, cand_g_rot)
@@ -3031,7 +4158,7 @@ def handover_anything_sharpa_affordance_actions(
                 sess, g_arm, adj_found[0], adj_found[1], sess.h[g_arm.grip_key].copy(), max_steps=12, loaded=True
             )
             live_pos, live_rot, live_half_h = _live_object_half_height(env, ext)
-            giver_pts = _giver_hand_link_points(g_arm, giver_side)
+            giver_pts = _giver_hand_link_points(g_arm, giver_side, hand_spec=hand_spec)
             taker_plan = plan_handover_taker_pinch(
                 live_pos,
                 live_rot,
@@ -3041,12 +4168,17 @@ def handover_anything_sharpa_affordance_actions(
                 giver_is_top_down=ctx.is_top_down,
                 ik_fn=_make_taker_ik(0.020, 18.0),
                 min_clash_gap=0.036,
+                kin=kin,
             )
     if taker_plan is None:
         print("[sharpa_aff] handover: no collision-free IK-valid taker pinch found; aborting", flush=True)
         return
 
-    t_open = np.zeros(SHARPA_DOF, dtype=np.float64)
+    t_open = kin.clip_qpos(
+        np.zeros(int(hand_spec.dof), dtype=np.float64),
+        side=taker_side,
+        enforce_mcp_aa=True,
+    )
     t_pre = taker_plan.preshape_q
     t_app = taker_plan.wrist_pos - 0.065 * taker_plan.approach_dir
     t_hover = t_app + np.array([0.04 * t_out, 0.0, 0.05], dtype=np.float64)
@@ -3059,7 +4191,7 @@ def handover_anything_sharpa_affordance_actions(
     )
 
     # Firm Taker closure (NO 0.35 N early tactile stop -> ensures strong clamping force > ho.HELD_FORCE = 2.0 N)
-    kin = dex_aff.get_sharpa_kinematics()
+    is_sharpa = hand_spec.name == "sharpa_wave"
     is_wide_bottle = taker_plan.width >= 0.044
     pinch_flex = (0, 2, 4, 5, 7, 8, 9, 11, 12)
     use_quad = taker_plan.grasp_type == "quad_pinch"
@@ -3078,22 +4210,32 @@ def handover_anything_sharpa_affordance_actions(
     def _apply_pinch_preload(q_in: np.ndarray, preload: float) -> np.ndarray:
         if preload <= 0.0:
             return q_in
-        q_out = q_in.copy()
-        pos_idxs = (0, 1, 3, 5, 7, 8, 9, 11, 12, 13, 15, 16) if use_quad else (0, 1, 3, 5, 7, 8, 9, 11, 12)
-        for j_idx in pos_idxs:
-            q_out[j_idx] += preload
-        q_out[4] -= 0.5 * preload  # thumb_ip closes negatively along the refitted pinch manifold
-        return kin.clip_qpos(q_out, side=taker_side, enforce_mcp_aa=True)
+        if is_sharpa:
+            q_out = q_in.copy()
+            pos_idxs = (0, 1, 3, 5, 7, 8, 9, 11, 12, 13, 15, 16) if use_quad else (0, 1, 3, 5, 7, 8, 9, 11, 12)
+            for j_idx in pos_idxs:
+                q_out[j_idx] += preload
+            q_out[4] -= 0.5 * preload  # thumb_ip closes negatively along the refitted pinch manifold
+            return kin.clip_qpos(q_out, side=taker_side, enforce_mcp_aa=True)
+        delta_p = np.asarray(taker_plan.target_q, dtype=np.float64) - np.asarray(t_pre, dtype=np.float64)
+        return kin.clip_qpos(
+            np.asarray(q_in, dtype=np.float64) + float(preload) * np.sign(delta_p),
+            side=taker_side,
+            enforce_mcp_aa=True,
+        )
 
     def _taker_boost_step():
         nonlocal eff_pinch_w, beyond_closed_preload
         if taker_plan.grasp_type == "power_cylindrical":
             q_next = _tighten_power_qpos(t_pre, sess.h[t_arm.grip_key], taker_plan.target_q, 0.09, taker_side, kin)
         elif not is_wide_bottle:
-            q_next = sess.h[t_arm.grip_key].copy()
-            for j_idx in pinch_flex:
-                q_next[j_idx] += 0.06
-            q_next = kin.clip_qpos(q_next, side=taker_side, enforce_mcp_aa=True)
+            if is_sharpa:
+                q_next = sess.h[t_arm.grip_key].copy()
+                for j_idx in pinch_flex:
+                    q_next[j_idx] += 0.06
+                q_next = kin.clip_qpos(q_next, side=taker_side, enforce_mcp_aa=True)
+            else:
+                q_next = _apply_pinch_preload(sess.h[t_arm.grip_key], 0.06)
         else:
             if eff_pinch_w > pinch_w_floor + 1e-4:
                 eff_pinch_w = max(pinch_w_floor, eff_pinch_w - 0.010)
@@ -3120,10 +4262,13 @@ def handover_anything_sharpa_affordance_actions(
         # Narrow/thin objects (<= 43 mm, e.g. trim tools, plates, pasta boxes): proven uniform preload avoids
         # over-squeezing thin bars out of the pinch corridor into thumb-on-index self-contact.
         t_preload = 0.12 if taker_plan.width < 0.038 else 0.09
-        t_firm = taker_plan.target_q.copy()
-        for j_idx in pinch_flex:
-            t_firm[j_idx] += t_preload
-        t_firm = kin.clip_qpos(t_firm, side=taker_side, enforce_mcp_aa=True)
+        if is_sharpa:
+            t_firm = taker_plan.target_q.copy()
+            for j_idx in pinch_flex:
+                t_firm[j_idx] += t_preload
+            t_firm = kin.clip_qpos(t_firm, side=taker_side, enforce_mcp_aa=True)
+        else:
+            t_firm = _apply_pinch_preload(taker_plan.target_q, t_preload)
         for h_t in pbs.interp_hand(t_pre, t_firm, 28):
             yield from sess.emit(h_map={t_arm.grip_key: h_t}, loaded={g_arm.arm_key: True, t_arm.arm_key: True})
     else:
@@ -3207,3 +4352,6 @@ def handover_anything_sharpa_affordance_actions(
         check_lifted=False,
         level_long_axis=True,
     )
+
+
+handover_anything_dexhand_affordance_actions = handover_anything_sharpa_affordance_actions

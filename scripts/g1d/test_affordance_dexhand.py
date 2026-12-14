@@ -229,7 +229,7 @@ def test_sidecar_resolution_and_failure_attribution(tmp_path: Path, monkeypatch:
         def entries(self, env_idx: int = 0):
             return {"target": {"category": "cube", "category_idx": 0}}
 
-    monkeypatch.setenv("BZF_AFFORDANCE_DIR", str(tmp_path))
+    monkeypatch.setenv("OFW_AFFORDANCE_DIR", str(tmp_path))
     loaded = dex_plan.resolve_affordance_for_env(_FakeEnv(), "target")
     assert loaded is not None
     assert loaded["asset_id"] == "Rigid/test_cube/00000"
@@ -389,11 +389,8 @@ def test_selected_grasp_live_tracking_and_route_a_multitask_plugins():
         "left_elbow_joint",
         "right_elbow_joint",
     }
-    for fname in ("g1d_office_sharpa_wave.yml", "g1d_shenzhen_lab_sharpa_wave.yml"):
-        cfg_path = repo_root / "env_cfg/robot" / fname
-        if not cfg_path.is_file():
-            continue
-        cfg = yaml.safe_load(cfg_path.read_text())
+    for fname in ("g1d_blocks_studio_wuji_hand2_1_with_glove.yml",):
+        cfg = yaml.safe_load((repo_root / "env_cfg/robot" / fname).read_text())
         init_pos = cfg["robots"][0]["init_joint_pos"]
         assert req_keys.issubset(init_pos.keys()), f"{fname} missing explicit arm init keys"
         assert init_pos["left_shoulder_roll_joint"] == -init_pos["right_shoulder_roll_joint"]
@@ -706,3 +703,584 @@ def test_adapt_qpos_for_scale_widens_preshape_when_upscaled():
     assert gap1 > gap0 + 0.002, f"preshape did not widen on DR upscale: {gap0:.4f} -> {gap1:.4f}"
     assert np.all(q_pre_big >= kin.lower["left"] - 1e-6)
     assert np.all(q_pre_big <= kin.upper["left"] + 1e-6)
+
+
+def test_dexhand_planner_supports_wuji_hand2_2_and_3pose_adaptation():
+    from scripts.objects.test_affordance_dexhand import _make_cylinder_mesh
+
+    v_cyl, f_cyl = _make_cylinder_mesh(radius=0.036, height=0.12)
+    payload = dex_aff.annotate_mesh_dexhand(
+        v_cyl, f_cyl, asset_id="Rigid/cup/00002", hand="wuji_hand2_2", max_grasps=8, seed=0
+    )
+    planner = dex_plan.DexHandAffordancePlanner(hand="wuji_hand2_2")
+    kin = dex_aff.get_dexhand_kinematics("wuji_hand2_2")
+    cands = planner.plan_grasps(
+        payload,
+        [0.0, -0.35, 0.78],
+        [1.0, 0.0, 0.0, 0.0],
+        hand_side="left",
+        scale=1.20,
+        table_z=0.72,
+        top_k=12,
+    )
+    assert len(cands) > 0
+    for c in cands:
+        assert c.hand_type == "wuji_hand2_2"
+        assert c.ee_frame == "l_mount"
+        assert c.qpos_pre is not None and c.qpos_grasp is not None and c.qpos_squeeze is not None
+        assert c.qpos_pre.shape == (20,) and c.qpos_grasp.shape == (20,) and c.qpos_squeeze.shape == (20,)
+        assert np.all(c.qpos_squeeze >= kin.lower["left"] - 1e-6)
+        assert np.all(c.qpos_squeeze <= kin.upper["left"] + 1e-6)
+
+
+def test_planners_accept_minimal_3pose_payloads_without_legacy_qpos_keys():
+    from scripts.g1d import affordance_grasp as aff_g, affordance_wuji as wj_plan
+
+    obj_pos = [0.0, -0.35, 0.78]
+    obj_quat = [1.0, 0.0, 0.0, 0.0]
+    verts, faces = _make_cylinder_mesh(radius=0.036, height=0.12)
+
+    # 1. AffordancePlanner("sharpa_wave") on minimal 3-pose payload (left & right)
+    sw_payload = dex_aff.annotate_mesh_dexhand(
+        verts, faces, asset_id="Rigid/cup/00010", hand="sharpa_wave", max_grasps=6, seed=0
+    )
+    for g in sw_payload["grasps"]["sharpa_wave"]:
+        for lk in ("preshape_qpos", "target_qpos", "contact_fingers"):
+            g.pop(lk, None)
+    assert aff.validate_affordance(sw_payload)[0] == []
+
+    sw_planner = aff_g.AffordancePlanner(gripper_type="sharpa_wave")
+    for side in ("left", "right"):
+        cands = sw_planner.plan_grasps(sw_payload, obj_pos, obj_quat, hand_side=side, table_z=0.72, top_k=6)
+        assert len(cands) > 0
+        for c in cands:
+            assert c.qpos_pre is not None and c.qpos_grasp is not None and c.qpos_squeeze is not None
+            assert len(c.qpos_pre) == 22 and len(c.qpos_grasp) == 22 and len(c.qpos_squeeze) == 22
+
+    # 2. WujiAffordancePlanner(hand="wuji_hand2_2") on minimal 3-pose payload (left & right)
+    wj_payload = dex_aff.annotate_mesh_dexhand(
+        verts, faces, asset_id="Rigid/cup/00011", hand="wuji_hand2_2", max_grasps=6, seed=0
+    )
+    for g in wj_payload["grasps"]["wuji_hand2_2"]:
+        for lk in ("preshape_qpos", "target_qpos", "contact_fingers"):
+            g.pop(lk, None)
+    assert aff.validate_affordance(wj_payload)[0] == []
+
+    wj_planner = wj_plan.WujiAffordancePlanner(hand="wuji_hand2_2")
+    for side in ("left", "right"):
+        cands = wj_planner.plan_grasps(wj_payload, obj_pos, obj_quat, hand_side=side, table_z=0.72, top_k=6)
+        assert len(cands) > 0
+        for c in cands:
+            assert c.qpos_pre is not None and c.qpos_grasp is not None and c.qpos_squeeze is not None
+            assert len(c.qpos_pre) == 20 and len(c.qpos_grasp) == 20 and len(c.qpos_squeeze) == 20
+
+
+def _make_dex_affordance_mock_env(
+    monkeypatch,
+    spec,
+    *,
+    obj_pos: tuple[float, float, float] = (-0.15, -0.40, 0.80),
+    obj_ext: tuple[float, float, float] = (0.04, 0.04, 0.06),
+    rec_pos: tuple[float, float, float] = (0.12, -0.38, 0.76),
+    affordance_payload: dict | None = None,
+    tactile_fn=None,
+):
+    from types import SimpleNamespace
+
+    from scipy.spatial.transform import Rotation
+
+    from scripts.g1d import scripted_demo as sd
+
+    dof = int(spec.dof)
+    arm_state = {"left_arm_joint_state": np.zeros(7), "right_arm_joint_state": np.zeros(7)}
+    obj_pos_arr = np.asarray(obj_pos, dtype=np.float64)
+    obj_ext_arr = np.asarray(obj_ext, dtype=np.float64)
+    rec_pos_arr = np.asarray(rec_pos, dtype=np.float64)
+
+    class MockArm:
+        REACH = np.zeros(3, dtype=np.float64)
+        rest = None
+
+        def __init__(self, env, r):
+            self.robot = r
+            self.arm_key = r.arm_name
+            self.grip_key = r.gripper_name
+            self.cols = list(range(7))
+            self.key = SimpleNamespace(
+                data=SimpleNamespace(
+                    soft_joint_pos_limits=np.array(
+                        [[[-3.14, 3.14]] * 7],
+                        dtype=np.float64,
+                    )
+                )
+            )
+            self._pos = np.array([-0.20 if self.arm_key.startswith("left") else 0.20, -0.35, 0.90], dtype=np.float64)
+            self._rot = Rotation.identity()
+
+        def q(self):
+            return arm_state[self.arm_key].copy()
+
+        def pose(self):
+            return self._pos.copy(), self._rot
+
+        def grasp_point(self):
+            return self._pos + self._rot.apply(self.REACH)
+
+        def ik(self, point, rot_t, smooth=False):
+            self._rot = rot_t
+            self._pos = np.asarray(point, dtype=np.float64) - self._rot.apply(self.REACH)
+            return np.zeros(7, dtype=np.float64)
+
+    class MockReach:
+        def __init__(self, arm):
+            self.arm = arm
+            self.base = np.eye(4, dtype=np.float64)
+            self.lim = np.tile(np.array([-3.0, 3.0], dtype=np.float64), (7, 1))
+
+        def solve(self, point, rot_t, q_seed=None, iters=120):
+            return np.zeros(7, dtype=np.float64), 0.002, 1.0
+
+    monkeypatch.setattr(sd, "Arm", MockArm)
+    monkeypatch.setattr(sd, "Reach", MockReach)
+
+    def _mock_robot_object(dummy, label):
+        if label == "target":
+            return (
+                obj_pos_arr.copy(),
+                Rotation.identity(),
+                obj_ext_arr.copy(),
+                float(obj_pos_arr[2] - 0.5 * obj_ext_arr[2]),
+                0.2,
+            )
+        if label == "receptacle":
+            return (
+                rec_pos_arr.copy(),
+                Rotation.identity(),
+                np.array([0.22, 0.18, 0.04], dtype=np.float64),
+                float(rec_pos_arr[2] - 0.02),
+                1.0,
+            )
+        raise KeyError(label)
+
+    monkeypatch.setattr(sd.Robot, "object", _mock_robot_object)
+    from scripts.g1d import affordance_grasp as aff_g
+
+    monkeypatch.setattr(aff_g, "_rollout_step_ik", lambda *a, **k: (0.002, 1.0))
+
+    r_l = SimpleNamespace(
+        type="target",
+        config_key="left",
+        robot_name=spec.name,
+        asset_name=spec.name,
+        arm_name="left_arm_joint_state",
+        gripper_name="left_ee_joint_state",
+        body_dims={"waist_joint_state": 2, "lift_joint_state": 1},
+    )
+    r_r = SimpleNamespace(
+        type="target",
+        config_key="right",
+        robot_name=spec.name,
+        asset_name=spec.name,
+        arm_name="right_arm_joint_state",
+        gripper_name="right_ee_joint_state",
+    )
+    rm_kwargs = dict(
+        robot_list=[r_l, r_r],
+        process_name=lambda n: n,
+        get_body_state=lambda r, env_idx_list=None: {0: {"waist_joint_state": [0.0, 0.0], "lift_joint_state": [0.05]}},
+        get_hand_state=lambda r, env_idx_list=None: {0: {"ee_joint_state": np.zeros(dof, dtype=np.float64)}},
+    )
+    if tactile_fn is not None:
+        rm_kwargs["get_tactile_contact"] = tactile_fn
+    rm = SimpleNamespace(**rm_kwargs)
+    lm = SimpleNamespace(
+        get_instance_pose=lambda env_idx, label=None: (
+            (obj_pos_arr.copy(), np.array([1.0, 0.0, 0.0, 0.0]))
+            if label == "target"
+            else (rec_pos_arr.copy(), np.array([1.0, 0.0, 0.0, 0.0]))
+        ),
+        get_instance_extents=lambda env_idx, label=None: (
+            obj_ext_arr.copy() if label == "target" else np.array([0.22, 0.18, 0.04])
+        ),
+    )
+    target_entry = {"scale": 1.0, "physics": {"mass": 0.2}}
+    if affordance_payload is not None:
+        target_entry["affordance"] = affordance_payload
+    rec_entry = {
+        "receptacle": {
+            "region": {"center": [0.0, 0.0], "half": [0.08, 0.07], "radius": 0.07},
+            "floor": 0.0,
+            "rim": 0.02,
+            "top": 0.02,
+            "bottom": -0.02,
+        }
+    }
+    env = SimpleNamespace(
+        robot_manager=rm,
+        scene_manager=SimpleNamespace(layout_manager=lm),
+        entries=lambda env_idx=0: {"target": target_entry, "receptacle": rec_entry},
+        cfg=SimpleNamespace(robot={"robots": [{"robot_name": spec.name}]}),
+    )
+    return env
+
+
+def test_custom_6dof_and_22dof_dexhand_pick_place_put_both_arms_and_fallbacks(monkeypatch):
+    from dataclasses import replace
+
+    from scripts.dexhands.hand_registry import (
+        DEXHAND_REGISTRY,
+        INSPIRE_RH56DFTP_SPEC,
+        SHARPA_WAVE_SPEC,
+        register_dexhand_spec,
+    )
+    from scripts.g1d import affordance_grasp as aff_g
+
+    custom6 = replace(
+        INSPIRE_RH56DFTP_SPEC,
+        name="custom_inspire6_probe",
+        aliases=("custom_inspire6_probe",),
+    )
+    custom22 = replace(
+        SHARPA_WAVE_SPEC,
+        name="custom_sharpa22_probe",
+        aliases=("custom_sharpa22_probe",),
+    )
+    register_dexhand_spec(custom6)
+    register_dexhand_spec(custom22)
+    try:
+        # 1. Custom 6-DoF hand on BOTH left & right arms across pick/place/put_in (fallback_pinch & chosen is None)
+        for side, obj_x in (("left", -0.15), ("right", 0.15)):
+            # 1a. fallback_pinch path (compact narrow box, no affordance.json)
+            for fn_name, fn in (
+                ("pick", aff_g.pick_anything_affordance_actions),
+                ("place", aff_g.place_anything_affordance_actions),
+                ("put_in", aff_g.put_anything_in_affordance_actions),
+            ):
+                env_fb = _make_dex_affordance_mock_env(
+                    monkeypatch,
+                    custom6,
+                    obj_pos=(obj_x, -0.40, 0.79),
+                    obj_ext=(0.04, 0.04, 0.06),
+                )
+                info_fb: dict = {}
+                acts_fb = list(fn(env_fb, info_out=info_fb))
+                assert len(acts_fb) > 20, (side, fn_name)
+                assert len(acts_fb[0]["left_ee_joint_state"]) == 6
+                assert len(acts_fb[0]["right_ee_joint_state"]) == 6
+                assert info_fb["hand_name"] == "custom_inspire6_probe"
+                assert info_fb["hand_side"] == side
+                assert info_fb["grasp_id"] == "fallback_pinch"
+                assert "stage_attribution" in info_fb and info_fb["stage_attribution"]["ok"] is True
+                assert hasattr(env_fb, "_dexhand_stage_summary") and env_fb._dexhand_stage_summary.ok is True
+
+            # 1b. chosen is None path (wide/tall object bypassing fallback_pinch, no affordance.json)
+            for fn_name, fn in (
+                ("pick", aff_g.pick_anything_affordance_actions),
+                ("place", aff_g.place_anything_affordance_actions),
+                ("put_in", aff_g.put_anything_in_affordance_actions),
+            ):
+                env_none = _make_dex_affordance_mock_env(
+                    monkeypatch,
+                    custom6,
+                    obj_pos=(obj_x, -0.40, 0.84),
+                    obj_ext=(0.11, 0.11, 0.16),
+                )
+                info_none: dict = {}
+                acts_none = list(fn(env_none, info_out=info_none))
+                assert len(acts_none) > 20, (side, fn_name)
+                assert len(acts_none[0]["left_ee_joint_state"]) == 6
+                assert len(acts_none[0]["right_ee_joint_state"]) == 6
+                assert info_none["hand_name"] == "custom_inspire6_probe"
+                assert info_none["hand_side"] == side
+                assert info_none["execution_mode"] == "fallback_dexhand"
+                assert "stage_attribution" in info_none and info_none["stage_attribution"]["ok"] is True
+                assert hasattr(env_none, "_dexhand_stage_summary") and env_none._dexhand_stage_summary.ok is True
+
+        # 1c. Early close during chosen is None fallback still emits lift via try...finally
+        env_early = _make_dex_affordance_mock_env(
+            monkeypatch,
+            custom6,
+            obj_pos=(0.15, -0.40, 0.84),
+            obj_ext=(0.11, 0.11, 0.16),
+        )
+        info_early: dict = {}
+        gen_early = aff_g.pick_anything_affordance_actions(env_early, info_out=info_early)
+        for _ in range(400):
+            next(gen_early)
+            stages_seen = [o["stage"] for o in info_early.get("stage_attribution", {}).get("outcomes", [])]
+            if "close_contact" in stages_seen:
+                # Step a few ticks into the lift try...finally block, then close early
+                for _ in range(10):
+                    next(gen_early)
+                break
+        gen_early.close()
+        assert "stage_attribution" in info_early
+        assert "lift" in [o["stage"] for o in info_early["stage_attribution"]["outcomes"]]
+
+        # 2. Custom 22-DoF hand (different name from sharpa_wave) routes to _GenericDexWholeBodySession
+        env_22 = _make_dex_affordance_mock_env(
+            monkeypatch,
+            custom22,
+            obj_pos=(0.15, -0.40, 0.84),
+            obj_ext=(0.11, 0.11, 0.16),
+        )
+        info_22: dict = {}
+        acts_22 = list(aff_g.pick_anything_affordance_actions(env_22, info_out=info_22))
+        assert len(acts_22) > 20
+        assert len(acts_22[0]["left_ee_joint_state"]) == 22
+        assert info_22["execution_mode"] == "fallback_dexhand"
+        assert info_22["stage_attribution"]["ok"] is True
+    finally:
+        DEXHAND_REGISTRY.pop("custom_inspire6_probe", None)
+        DEXHAND_REGISTRY.pop("custom_sharpa22_probe", None)
+
+
+def test_affordance_dexhand_consumes_repair_params_on_close_retry(monkeypatch):
+    from scripts.dexhands.hand_registry import INSPIRE_RH56DFTP_SPEC
+    from scripts.g1d import affordance_grasp as aff_g
+
+    calls = {"n": 0}
+    links = list(INSPIRE_RH56DFTP_SPEC.contact_links("right"))
+    poses = np.tile(np.array([0.15, -0.40, 0.80, 1.0, 0.0, 0.0, 0.0], dtype=np.float64), (len(links), 1))
+
+    def _tactile_fail_then_pass(_rb, env_idx_list=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # First close attempt: zero force -> triggers E_NO_CONTACT -> RepairPolicy updates repair_params
+            vecs = np.zeros((5, 3), dtype=np.float64)
+        else:
+            # Bounded retry: opposing thumb (+x) and index/middle (-x) contact forces -> E_OK
+            vecs = np.array(
+                [[3.0, 0.0, 0.2], [-3.0, 0.0, 0.2], [-2.5, 0.0, 0.2], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+                dtype=np.float64,
+            )
+        return {
+            0: {
+                "schema": "robodojo.native_normal_contact.v1",
+                "link_names": links,
+                "normal_force_world_N": vecs,
+                "link_pose_wxyz": poses,
+            }
+        }
+
+    env = _make_dex_affordance_mock_env(
+        monkeypatch,
+        INSPIRE_RH56DFTP_SPEC,
+        obj_pos=(0.15, -0.40, 0.79),
+        obj_ext=(0.04, 0.04, 0.06),
+        tactile_fn=_tactile_fail_then_pass,
+    )
+    info: dict = {}
+    acts = list(aff_g.pick_anything_affordance_actions(env, info_out=info))
+    assert len(acts) > 30
+    assert calls["n"] >= 2
+    assert info["stage_attribution"]["retries"] >= 1
+    assert info["stage_attribution"]["ok"] is True
+    close_hist = [o for o in info["stage_attribution"]["outcomes"] if o["stage"] == "close_contact"]
+    assert len(close_hist) == 2
+    assert close_hist[0]["ok"] is False and close_hist[0]["code"] in ("E_NO_CONTACT", "E_LOW_OPPOSITION")
+    assert close_hist[1]["ok"] is True and close_hist[1]["code"] == "E_OK"
+
+
+def test_affordance_dexhand_fallback_settles_arm_and_manages_retry_exhausted(monkeypatch):
+    from scripts.dexhands.hand_registry import INSPIRE_RH56DFTP_SPEC
+    from scripts.g1d import affordance_grasp as aff_g
+
+    env = _make_dex_affordance_mock_env(
+        monkeypatch,
+        INSPIRE_RH56DFTP_SPEC,
+        obj_pos=(0.15, -0.40, 0.84),
+        obj_ext=(0.11, 0.11, 0.16),
+    )
+    settle_calls = {"n": 0}
+    orig_settle = dex_plan._settle_arm_closed_loop
+
+    def _spy_settle(*args, **kwargs):
+        settle_calls["n"] += 1
+        return orig_settle(*args, **kwargs)
+
+    monkeypatch.setattr(dex_plan, "_settle_arm_closed_loop", _spy_settle)
+
+    info: dict = {}
+    saw_descend_not_exhausted = False
+    for _act in aff_g.pick_anything_affordance_actions(env, info_out=info):
+        stages = [o["stage"] for o in info.get("dexhand_stage_outcomes", [])]
+        if "descend" in stages and "lift" not in stages:
+            assert env._dexhand_retry_exhausted is False
+            saw_descend_not_exhausted = True
+
+    assert saw_descend_not_exhausted is True
+    assert settle_calls["n"] >= 1
+    assert env._dexhand_retry_exhausted is True
+    assert info["stage_attribution"]["ok"] is True, info["stage_attribution"]
+
+
+def test_affordance_wuji_pos_err_proceeds_to_closure_and_prefers_alt_side_on_retry(monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts.datagen import early_abort
+    from scripts.dexhands import pour_beans_sharpa as pbs, x_anything_wuji as xaw
+    from scripts.dexhands.hand_registry import WUJI_HAND2_2_SPEC
+    from scripts.g1d import affordance_wuji as wj_plan, scripted_demo as sd
+
+    # Build a mock env with HandArm offset on left side so attempt==0 hits pos_err=0.04 > 0.025
+    env = _make_dex_affordance_mock_env(
+        monkeypatch,
+        WUJI_HAND2_2_SPEC,
+        obj_pos=(-0.05, -0.40, 0.79),
+        obj_ext=(0.04, 0.04, 0.06),
+    )
+    for rb in env.robot_manager.robot_list:
+        rb.hand_limits = lambda side=rb.config_key: np.column_stack(
+            [
+                WUJI_HAND2_2_SPEC.load_joint_limits(side)[1],
+                WUJI_HAND2_2_SPEC.load_joint_limits(side)[2],
+            ]
+        )
+
+    class OffsetHandArm(sd.Arm):
+        def __init__(self, e, r, reach=None):
+            super().__init__(e, r)
+            self.REACH = np.zeros(3, dtype=np.float64) if reach is None else np.asarray(reach, dtype=np.float64)
+            self.hand_limits = r.hand_limits()
+
+        def pose(self):
+            p, rot = super().pose()
+            if self.arm_key.startswith("left"):
+                # Persistent 4 cm IK offset on left arm -> triggers pos_err=0.04 > 0.025 (descend:E_IK_UNREACHABLE)
+                return p + np.array([0.04, 0.0, 0.0], dtype=np.float64), rot
+            return p, rot
+
+    monkeypatch.setattr(pbs, "HandArm", OffsetHandArm)
+    monkeypatch.setattr(xaw, "default_wuji_limits", lambda side="left": np.tile([-1.5, 1.5], (20, 1)))
+    monkeypatch.setattr(wj_plan, "_make_live_wuji_ik_filter", lambda _arm, **_kw: lambda *_: (True, 0.0))
+
+    # Keep object un-lifted on attempt==0 (left) so attempt==1 runs on alternate side (right)
+    from scripts.dexhands import x_anything_sharpa as xas
+
+    orig_get_pose = env.scene_manager.layout_manager.get_instance_pose
+    sides_seen: list[str] = []
+    lifted = {"done": False}
+
+    def _pose_with_lift(env_idx, label="target"):
+        p, q = orig_get_pose(env_idx, label=label)
+        if label == "target" and lifted["done"]:
+            p = p + np.array([0.0, 0.0, 0.10], dtype=np.float64)
+        return p, q
+
+    env.scene_manager.layout_manager.get_instance_pose = _pose_with_lift
+    monkeypatch.setattr(
+        xas,
+        "_target_geometry",
+        lambda e: (
+            _pose_with_lift(0, "target")[0],
+            sd.from_wxyz(_pose_with_lift(0, "target")[1]),
+            np.array([0.04, 0.04, 0.06], dtype=np.float64),
+            0.76,
+            0.2,
+        ),
+    )
+    orig_lift_fn = xaw._lift_with_ceiling_protection
+
+    def _lift_and_mark(sess, idx_arg, *args, **kwargs):
+        if sess.robots[idx_arg].config_key == "right":
+            lifted["done"] = True
+        yield from orig_lift_fn(sess, idx_arg, *args, **kwargs)
+
+    monkeypatch.setattr(xaw, "_lift_with_ceiling_protection", _lift_and_mark)
+
+    info: dict = {}
+    start_arr = np.array([[-0.05, -0.40, 0.79, 1.0, 0.0, 0.0, 0.0]], dtype=np.float64)
+    ep_monitor = SimpleNamespace(
+        labels=["target"],
+        meta={"start": start_arr.tolist()},
+        history={"object_poses": [start_arr]},
+        env=env,
+        dexhand_stage_outcomes=[],
+    )
+    checker = early_abort.for_episode(
+        SimpleNamespace(__name__="scripts.datagen.plugins.g1d_pick_anything_wuji_hand2_1"),
+        ep_monitor,
+    )
+
+    gen = wj_plan.pick_anything_wuji_affordance_actions(env, hand="wuji_hand2_2", info_out=info)
+    for _ in gen:
+        side_now = info.get("hand_side")
+        if side_now and (not sides_seen or sides_seen[-1] != side_now):
+            sides_seen.append(side_now)
+        ep_monitor.dexhand_stage_outcomes = list(getattr(env, "_dexhand_stage_outcomes", ()))
+        # Must NOT prematurely abort on attempt==0 descend:E_IK_UNREACHABLE!
+        if len(sides_seen) == 1:
+            assert checker(ep_monitor) is None
+            assert env._dexhand_retry_exhausted is False
+
+    assert sides_seen == ["left", "right"]
+    assert env._dexhand_retry_exhausted is True
+    assert info["stage_attribution"]["ok"] is True, info["stage_attribution"]
+
+
+def test_datagen_plugins_close_gen_in_summary_populates_lift_stage(monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts.datagen.plugins import (
+        g1d_pick_anything_sharpa_wave as plug_pick_sw,
+        g1d_pick_anything_wuji_hand2_1 as plug_pick_wj,
+    )
+    from scripts.dexhands.hand_registry import SHARPA_WAVE_SPEC, WUJI_HAND2_2_SPEC
+
+    for plug_mod, spec, fn_owner, fn_name in (
+        (plug_pick_sw, SHARPA_WAVE_SPEC, plug_pick_sw.dex_plan, "pick_anything_sharpa_affordance_actions"),
+        (plug_pick_wj, WUJI_HAND2_2_SPEC, plug_pick_wj.wuji_plan, "pick_anything_wuji_affordance_actions"),
+    ):
+        env = _make_dex_affordance_mock_env(
+            monkeypatch,
+            spec,
+            obj_pos=(0.15, -0.40, 0.84),
+            obj_ext=(0.11, 0.11, 0.16),
+        )
+        env.entries = lambda env_idx=0: {
+            "target": {"category": "box", "category_idx": 0, "scale": 1.0, "physics": {"mass": 0.2}}
+        }
+        env.names = lambda env_idx=0, lang="en": {"target": ["box"]}
+        env.scene_manager.layout_manager.get_label_descriptions = lambda env_idx, label, lang="en": ["box"]
+        env.cfg = SimpleNamespace(
+            robot={"robots": [{"robot_name": spec.robot_model}]},
+            layout={"objects": [{"label": "target", "category": "box", "category_idx": 0}]},
+        )
+        env.task_name = "g1d_pick_anything"
+
+        def _fake_actions(_env, *, info_out=None, _spec=spec, **_kw):
+            coord = dex_plan.DexHandClosedLoopCoordinator(
+                _env,
+                _spec,
+                side="right",
+                expert_mode="optimized",
+                info_out=info_out or {},
+            )
+            open_q = np.zeros(int(_spec.dof), dtype=np.float64)
+            coord.record_pre_shape_and_approach(open_q, open_q)
+            coord.ctx.record(dex_plan.cl_descend(coord.ctx, ik_err_m=0.0, steps=1))
+            coord.ctx.held = True
+            coord.ctx.record(dex_plan.PrimitiveOutcome(ok=True, stage="close_contact", code="E_OK", steps_used=1))
+            coord.ctx.record(dex_plan.PrimitiveOutcome(ok=True, stage="verify_hold", code="E_OK", steps_used=0))
+            coord._emit_live()
+            try:
+                for i in range(5):
+                    yield {"step": i}
+            finally:
+                if "lift" not in coord.ctx.last_outcomes:
+                    coord.finish_lift(0.84, target_lift_m=0.08)
+
+        monkeypatch.setattr(fn_owner, fn_name, _fake_actions)
+        ep = plug_mod.Episode(env)
+        gen = ep.actions()
+        next(gen)
+        # Early break (like collect.py on accepted=True) without exhausting generator; summary() must close self._gen
+        ep.history["object_poses"] = [
+            np.array([[0.15, -0.40, 0.84, 1.0, 0.0, 0.0, 0.0]], dtype=np.float64),
+            np.array([[0.15, -0.40, 0.94, 1.0, 0.0, 0.0, 0.0]], dtype=np.float64),
+        ]
+        summary = ep.summary()
+        assert ep._gen is None
+        outcomes = summary["stage_attribution"]["outcomes"]
+        assert "lift" in [o["stage"] for o in outcomes]

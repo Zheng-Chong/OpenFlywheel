@@ -6,7 +6,7 @@
  "shift_min": 0.035,
  "end": 0.015,
  "grip_gap": 0.07,
- "scanned": 551,
+ "scanned": 515,
  "objects": [
   {
    "cat": "car",
@@ -304,339 +304,73 @@
    "screened_out": "accepted in 0/127 round 1 episodes (under 10%)"
   },
   {
-   "cat": "sand3d_container",
-   "idx": 52,
-   "family": "box",
-   "name": "marker box",
+   "cat": "simready_consumable_hose_shaped_a02",
+   "idx": 0,
+   "family": "consumable",
+   "name": "hose shaped",
    "size": [
-    0.0367,
-    0.1009,
-    0.0697
+    0.1704,
+    0.0531,
+    0.0272
    ],
-   "mass": 0.0605,
-   "shift": 0.035
+   "mass": 0.0257,
+   "shift": 0.0426
   },
   {
-   "cat": "sand3d_electronics",
-   "idx": 12,
-   "family": "electronics",
-   "name": "smart switch",
-   "size": [
-    0.0169,
-    0.14,
-    0.0999
-   ],
-   "mass": 0.0592,
-   "shift": 0.035
-  },
-  {
-   "cat": "sand3d_fastener_or_hardware",
-   "idx": 2,
-   "family": "car part",
-   "name": "mega fuse",
-   "size": [
-    0.1028,
-    0.0394,
-    0.0394
-   ],
-   "mass": 0.0214,
-   "shift": 0.035,
-   "screened_out": "accepted in 10/126 round 1 episodes (under 10%)"
-  },
-  {
-   "cat": "sand3d_fastener_or_hardware",
-   "idx": 27,
-   "family": "tool",
-   "name": "gun stand",
-   "size": [
-    0.0494,
-    0.1767,
-    0.1256
-   ],
-   "mass": 0.1819,
-   "shift": 0.0442
-  },
-  {
-   "cat": "sand3d_food_and_drink",
-   "idx": 30,
+   "cat": "simready_food_prepared_baguette_e01",
+   "idx": 0,
    "family": "bread",
    "name": "bread slice",
    "size": [
-    0.062,
-    0.1578,
-    0.021
+    0.0628,
+    0.1587,
+    0.0216
    ],
-   "mass": 0.0347,
-   "shift": 0.0394
+   "mass": 0.0541,
+   "shift": 0.0397
   },
   {
-   "cat": "sand3d_food_and_drink",
-   "idx": 51,
-   "family": "dessert",
-   "name": "cake slice",
-   "size": [
-    0.0679,
-    0.106,
-    0.1007
-   ],
-   "mass": 0.0649,
-   "shift": 0.035,
-   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
-  },
-  {
-   "cat": "sand3d_food_and_drink",
-   "idx": 55,
+   "cat": "simready_food_prepared_cake_i01",
+   "idx": 0,
    "family": "dessert",
    "name": "cake bar",
    "size": [
-    0.0523,
-    0.1197,
-    0.0706
+    0.0531,
+    0.1206,
+    0.0711
    ],
-   "mass": 0.0795,
+   "mass": 0.0911,
    "shift": 0.035
   },
   {
-   "cat": "sand3d_food_and_drink",
-   "idx": 147,
-   "family": "vegetable",
-   "name": "bitter melon",
-   "size": [
-    0.0372,
-    0.2,
-    0.0393
-   ],
-   "mass": 0.0315,
-   "shift": 0.05
-  },
-  {
-   "cat": "sand3d_food_and_drink",
-   "idx": 150,
-   "family": "vegetable",
-   "name": "corn",
-   "size": [
-    0.0623,
-    0.1529,
-    0.062
-   ],
-   "mass": 0.0712,
-   "shift": 0.0382
-  },
-  {
-   "cat": "sand3d_food_and_drink",
-   "idx": 155,
-   "family": "vegetable",
-   "name": "cucumber",
-   "size": [
-    0.0381,
-    0.2,
-    0.0393
-   ],
-   "mass": 0.0397,
-   "shift": 0.05,
-   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/4 screening episodes"
-  },
-  {
-   "cat": "sand3d_food_and_drink",
-   "idx": 157,
-   "family": "vegetable",
-   "name": "cucumber",
-   "size": [
-    0.0521,
-    0.1697,
-    0.0516
-   ],
-   "mass": 0.0548,
-   "shift": 0.0424
-  },
-  {
-   "cat": "sand3d_food_and_drink",
-   "idx": 161,
-   "family": "vegetable",
-   "name": "eggplant",
-   "size": [
-    0.22,
-    0.057,
-    0.045
-   ],
-   "mass": 0.0622,
-   "shift": 0.055
-  },
-  {
-   "cat": "sand3d_food_and_drink",
-   "idx": 266,
-   "family": "vegetable",
-   "name": "potato",
-   "size": [
-    0.1098,
-    0.06,
-    0.0492
-   ],
-   "mass": 0.0397,
-   "shift": 0.035
-  },
-  {
-   "cat": "sand3d_food_and_drink",
-   "idx": 268,
-   "family": "vegetable",
-   "name": "potato",
-   "size": [
-    0.1035,
-    0.0463,
-    0.036
-   ],
-   "mass": 0.021,
-   "shift": 0.035
-  },
-  {
-   "cat": "sand3d_food_and_drink",
-   "idx": 272,
-   "family": "vegetable",
-   "name": "potato",
-   "size": [
-    0.1096,
-    0.0679,
-    0.0579
-   ],
-   "mass": 0.0519,
-   "shift": 0.035,
-   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
-  },
-  {
-   "cat": "sand3d_food_and_drink",
-   "idx": 277,
-   "family": "vegetable",
-   "name": "squash",
-   "size": [
-    0.068,
-    0.1263,
-    0.0673
-   ],
-   "mass": 0.0536,
-   "shift": 0.035,
-   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
-  },
-  {
-   "cat": "sand3d_food_and_drink",
-   "idx": 278,
-   "family": "vegetable",
-   "name": "squash",
-   "size": [
-    0.0585,
-    0.1361,
-    0.0588
-   ],
-   "mass": 0.0618,
-   "shift": 0.035
-  },
-  {
-   "cat": "sand3d_hand_tool",
-   "idx": 16,
-   "family": "tool",
-   "name": "trim tool",
-   "size": [
-    0.0203,
-    0.1747,
-    0.0242
-   ],
-   "mass": 0.0091,
-   "shift": 0.0437
-  },
-  {
-   "cat": "sand3d_hand_tool",
-   "idx": 17,
-   "family": "tool",
-   "name": "pry tool",
-   "size": [
-    0.0201,
-    0.2061,
-    0.0374
-   ],
-   "mass": 0.018,
-   "shift": 0.0515
-  },
-  {
-   "cat": "sand3d_machine_or_industrial",
-   "idx": 15,
-   "family": "car part",
-   "name": "shaped hose",
-   "size": [
-    0.1698,
-    0.0523,
-    0.0271
-   ],
-   "mass": 0.0358,
-   "shift": 0.0425
-  },
-  {
-   "cat": "sand3d_machine_or_industrial",
-   "idx": 35,
-   "family": "car part",
-   "name": "chain tensioner",
-   "size": [
-    0.1131,
-    0.0598,
-    0.0402
-   ],
-   "mass": 0.0232,
-   "shift": 0.035,
-   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 4/4 screening episodes"
-  },
-  {
-   "cat": "sand3d_packaging",
-   "idx": 208,
+   "cat": "simready_food_processed_boxedFood_b01",
+   "idx": 0,
    "family": "box",
    "name": "pasta box",
    "size": [
     0.0372,
     0.1294,
-    0.1298
+    0.1299
    ],
-   "mass": 0.1562,
+   "mass": 0.429,
    "shift": 0.035
   },
   {
-   "cat": "sand3d_packaging",
-   "idx": 209,
-   "family": "box",
-   "name": "pasta box",
-   "size": [
-    0.035,
-    0.135,
-    0.19
-   ],
-   "mass": 0.2244,
-   "shift": 0.035
-  },
-  {
-   "cat": "sand3d_packaging",
-   "idx": 211,
+   "cat": "simready_food_processed_boxedFood_e01",
+   "idx": 0,
    "family": "box",
    "name": "pasta box",
    "size": [
     0.0372,
     0.1294,
-    0.1298
+    0.1299
    ],
-   "mass": 0.1562,
+   "mass": 0.429,
    "shift": 0.035
   },
   {
-   "cat": "sand3d_packaging",
-   "idx": 212,
-   "family": "box",
-   "name": "yogurt box",
-   "size": [
-    0.0185,
-    0.1499,
-    0.0771
-   ],
-   "mass": 0.0534,
-   "shift": 0.0375
-  },
-  {
-   "cat": "sand3d_packaging",
-   "idx": 213,
+   "cat": "simready_food_processed_boxedFood_g01",
+   "idx": 0,
    "family": "box",
    "name": "pasta box",
    "size": [
@@ -644,12 +378,12 @@
     0.1299,
     0.1279
    ],
-   "mass": 0.1524,
+   "mass": 0.4198,
    "shift": 0.035
   },
   {
-   "cat": "sand3d_packaging",
-   "idx": 216,
+   "cat": "simready_food_processed_boxedFood_j01",
+   "idx": 0,
    "family": "box",
    "name": "cake mix box",
    "size": [
@@ -657,185 +391,184 @@
     0.1507,
     0.1801
    ],
-   "mass": 0.4078,
+   "mass": 0.45,
    "shift": 0.0377
   },
   {
-   "cat": "sand3d_packaging",
-   "idx": 251,
+   "cat": "simready_food_processed_condiment_b01",
+   "idx": 0,
    "family": "condiment",
    "name": "mayonnaise bottle",
    "size": [
-    0.0611,
-    0.1012,
+    0.0615,
+    0.1013,
     0.1778
    ],
-   "mass": 0.1611,
+   "mass": 0.45,
    "shift": 0.035,
    "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
   },
   {
-   "cat": "sand3d_packaging",
-   "idx": 332,
-   "family": "tube",
-   "name": "paint tube",
+   "cat": "simready_food_produce_bitterMelon_a01",
+   "idx": 0,
+   "family": "vegetable",
+   "name": "bitter melon",
    "size": [
-    0.0343,
-    0.1214,
-    0.0223
+    0.2,
+    0.0371,
+    0.0394
    ],
-   "mass": 0.0088,
+   "mass": 0.0767,
+   "shift": 0.05
+  },
+  {
+   "cat": "simready_food_produce_cucumber_e01",
+   "idx": 0,
+   "family": "vegetable",
+   "name": "cucumber",
+   "size": [
+    0.0515,
+    0.1697,
+    0.0522
+   ],
+   "mass": 0.1199,
+   "shift": 0.0424
+  },
+  {
+   "cat": "simready_food_produce_potato_g01",
+   "idx": 0,
+   "family": "vegetable",
+   "name": "potato",
+   "size": [
+    0.0614,
+    0.1091,
+    0.0489
+   ],
+   "mass": 0.0866,
    "shift": 0.035
   },
   {
-   "cat": "sand3d_packaging",
-   "idx": 333,
-   "family": "tube",
-   "name": "paint tube",
-   "size": [
-    0.034,
-    0.115,
-    0.0235
-   ],
-   "mass": 0.0075,
-   "shift": 0.035,
-   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
-  },
-  {
-   "cat": "sand3d_packaging",
-   "idx": 334,
-   "family": "tube",
-   "name": "paint tube",
-   "size": [
-    0.0342,
-    0.1149,
-    0.0238
-   ],
-   "mass": 0.0078,
-   "shift": 0.035,
-   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 4/4 screening episodes"
-  },
-  {
-   "cat": "sand3d_power_tool",
+   "cat": "simready_handTool_pry_bar_hook_a01",
    "idx": 0,
    "family": "tool",
-   "name": "spray gun",
+   "name": "trim tool",
    "size": [
-    0.043,
-    0.1535,
-    0.153
+    0.1746,
+    0.0241,
+    0.02
    ],
-   "mass": 0.1374,
-   "shift": 0.0384
+   "mass": 0.01,
+   "shift": 0.0437
   },
   {
-   "cat": "sand3d_remote",
+   "cat": "simready_kitchenware_fork_a01",
    "idx": 0,
-   "family": "electronics",
-   "name": "remote control",
-   "size": [
-    0.048,
-    0.188,
-    0.0256
-   ],
-   "mass": 0.0384,
-   "shift": 0.047
-  },
-  {
-   "cat": "sand3d_stationery",
-   "idx": 8,
-   "family": "stationery",
-   "name": "tape dispenser",
-   "size": [
-    0.0629,
-    0.1569,
-    0.066
-   ],
-   "mass": 0.1283,
-   "shift": 0.0392
-  },
-  {
-   "cat": "sand3d_stationery",
-   "idx": 58,
-   "family": "pen",
-   "name": "marker pen",
-   "size": [
-    0.0191,
-    0.1356,
-    0.0269
-   ],
-   "mass": 0.0074,
-   "shift": 0.035,
-   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
-  },
-  {
-   "cat": "sand3d_tableware",
-   "idx": 64,
    "family": "utensil",
    "name": "fork",
    "size": [
     0.025,
-    0.2001,
-    0.0227
+    0.2,
+    0.0231
    ],
-   "mass": 0.014,
+   "mass": 0.1531,
    "shift": 0.05
   },
   {
-   "cat": "sand3d_tableware",
-   "idx": 71,
+   "cat": "simready_kitchenware_fork_h01",
+   "idx": 0,
    "family": "utensil",
    "name": "fork",
    "size": [
-    0.028,
+    0.0299,
     0.199,
-    0.03
+    0.028
    ],
-   "mass": 0.0112,
+   "mass": 0.01,
    "shift": 0.0498,
    "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 3/4 screening episodes"
   },
   {
-   "cat": "sand3d_tableware",
-   "idx": 72,
+   "cat": "simready_kitchenware_fork_i01",
+   "idx": 0,
    "family": "utensil",
    "name": "fork",
    "size": [
     0.0355,
-    0.2195,
+    0.2193,
     0.0223
    ],
-   "mass": 0.0139,
-   "shift": 0.0549,
+   "mass": 0.01,
+   "shift": 0.0548,
    "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 3/3 screening episodes"
   },
   {
-   "cat": "sand3d_tableware",
-   "idx": 109,
-   "family": "utensil",
-   "name": "metal spoon",
+   "cat": "simready_misc_tape_dispenser_a01",
+   "idx": 0,
+   "family": "stationery",
+   "name": "tape dispenser",
    "size": [
-    0.0431,
-    0.1842,
-    0.0264
+    0.1587,
+    0.0639,
+    0.066
    ],
-   "mass": 0.0122,
-   "shift": 0.0461,
-   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 3/3 screening episodes"
+   "mass": 0.3181,
+   "shift": 0.0397
   },
   {
-   "cat": "sand3d_vehicle",
-   "idx": 22,
-   "family": "auto part",
-   "name": "tie rod end",
+   "cat": "simready_paint_container_tube_d02",
+   "idx": 0,
+   "family": "paint",
+   "name": "container tube",
    "size": [
-    0.0535,
-    0.152,
-    0.0965
+    0.1214,
+    0.0343,
+    0.0225
    ],
-   "mass": 0.0678,
-   "shift": 0.038,
-   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 1/2 screening episodes"
+   "mass": 0.3667,
+   "shift": 0.035
+  },
+  {
+   "cat": "simready_paint_container_tube_e01",
+   "idx": 0,
+   "family": "paint",
+   "name": "container tube",
+   "size": [
+    0.1152,
+    0.0343,
+    0.0231
+   ],
+   "mass": 0.3585,
+   "shift": 0.035,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 2/2 screening episodes"
+  },
+  {
+   "cat": "simready_paint_container_tube_e02",
+   "idx": 0,
+   "family": "paint",
+   "name": "container tube",
+   "size": [
+    0.1154,
+    0.0343,
+    0.0231
+   ],
+   "mass": 0.3593,
+   "shift": 0.035,
+   "screened_out": "giver's grasp missed (not_lifted, wrong_hand) in 4/4 screening episodes"
+  },
+  {
+   "cat": "simready_paint_supplies_spraygun_b01",
+   "idx": 0,
+   "family": "paint",
+   "name": "supplies spraygun",
+   "size": [
+    0.1546,
+    0.0418,
+    0.153
+   ],
+   "mass": 0.45,
+   "shift": 0.0386
   }
- ]
+ ],
+ "dedup_sand3d_simready": true,
+ "exclude_sand3d": true
 }

@@ -1250,6 +1250,8 @@ def test_run_batch_record_tactile_passthrough_and_resume(tmp_path):
                 str(out_dir),
                 "--task",
                 "g1d_pick_anything",
+                "--plugin",
+                "g1d_pick_anything_sharpa_wave",  # dexhand_policy refuses the dex1_1 default on a Sharpa env
                 "--env-cfg",
                 "g1d_office_sharpa_wave",
                 "--candidates",

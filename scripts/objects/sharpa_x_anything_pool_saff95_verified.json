@@ -54,17 +54,17 @@
   },
   "receptacles": "place_anything_receptacles_r96.json",
   "release": 96,
-  "affordance_tar": "/obs/Employee/filler/affordance/sharpa_wave_commercial_saff95_r96_20261130.tar.gz",
+  "affordance_tar": "sharpa_wave_commercial_saff95_r96_20261130.tar.gz",
   "affordance_tar_sha256": "bc8da6b0898a67f40fa985779b3460ee9228eb0280e9c4c635fc174e083f1ad6",
   "candidate_count": 1564,
-  "count": 899,
-  "verified_count": 899,
+  "count": 896,
+  "verified_count": 896,
   "verified_families": 66,
-  "verified_grasps": 3898,
+  "verified_grasps": 3891,
   "primitive_counts": {
-    "power_cylindrical": 458,
-    "power_spherical": 13,
-    "tripod_pinch": 428
+    "tripod_pinch": 427,
+    "power_cylindrical": 457,
+    "power_spherical": 13
   },
   "objects": [
     {
@@ -2921,20 +2921,6 @@
       ],
       "mass": 0.22,
       "primitive": "power_cylindrical",
-      "verified_grasps": 2
-    },
-    {
-      "cat": "hima_store_teacup",
-      "idx": 0,
-      "family": "cup",
-      "name": "teacup",
-      "size": [
-        0.0794,
-        0.0987,
-        0.05
-      ],
-      "mass": 0.18,
-      "primitive": "power_spherical",
       "verified_grasps": 2
     },
     {
@@ -8202,34 +8188,6 @@
       "verified_grasps": 7
     },
     {
-      "cat": "sand3d_fidget_toy",
-      "idx": 0,
-      "family": "toy",
-      "name": "fidget cube",
-      "size": [
-        0.062,
-        0.062,
-        0.0635
-      ],
-      "mass": 0.0558,
-      "primitive": "power_cylindrical",
-      "verified_grasps": 3
-    },
-    {
-      "cat": "sand3d_remote",
-      "idx": 0,
-      "family": "electronics",
-      "name": "remote control",
-      "size": [
-        0.048,
-        0.188,
-        0.0256
-      ],
-      "mass": 0.0384,
-      "primitive": "tripod_pinch",
-      "verified_grasps": 2
-    },
-    {
       "cat": "simready_bandage_medical_a01",
       "idx": 0,
       "family": "medical",
@@ -12653,5 +12611,6 @@
       "primitive": "power_cylindrical",
       "verified_grasps": 1
     }
-  ]
+  ],
+  "exclude_sand3d": true
 }

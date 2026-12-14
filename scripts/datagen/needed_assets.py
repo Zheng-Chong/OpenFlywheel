@@ -1,5 +1,5 @@
 """The asset paths a simulation job needs, one a line, for `asset_client.py pull --paths-from` (pull only those from the
-long-term library on dsw-1 instead of copying the whole shared library):
+long-term library on asset-server instead of copying the whole shared library):
 
     the layouts' objects, rooms, materials (rsi_assets.layout_assets, plus the Dynamic and Fluid sections), every
     $RoboDojo_ASSETS/... a layout or config names (bean packs), the scene config's defaults, and what every job loads
@@ -12,7 +12,7 @@ An object is "<lib path>|<lib path>|..." in OBJECT_LIBRARIES order, the order th
 
     python scripts/datagen/needed_assets.py --env-cfg g1d_lab --task g1d_pour_beans_plus --layouts <seed folder> \
         > needs.txt
-    python3 BanzhiFlywheelWeb/asset_client.py pull --ssh dsw-assets --cache /scratch/tmp/$USER/asset-cache \
+    python3 OpenFlywheelWeb/asset_client.py pull --ssh asset-server --cache /scratch/tmp/$USER/asset-cache \
         --root <run>/robodojo-assets --paths-from needs.txt
     ln -s robodojo-assets/Assets <run>/Assets
 
@@ -46,8 +46,6 @@ CONFIG_ROOMS = {
     "g1d_school": "real_scene4",
     "g1d_pick_bucket": "real_scene4",
     "g1d_shenzhen_lab": "real_scene5",
-    "g1d_hima_store": "real_scene6",
-    "g1d_qijing_store": "real_scene7",
 }
 
 

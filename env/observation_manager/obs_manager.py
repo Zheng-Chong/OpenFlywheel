@@ -69,9 +69,9 @@ class ObsManager:
         vision_cfg = self.obs_config.get("vision", {})
         self.collect_approximate_depth = vision_cfg.get("approximate_depth", True)
         self._cfg_depth_cameras = parse_camera_selection(vision_cfg.get("depth", False))
-        self._env_depth_cameras = parse_camera_selection(os.environ.get("BZF_COLLECT_DEPTH", ""))
+        self._env_depth_cameras = parse_camera_selection(os.environ.get("OFW_COLLECT_DEPTH", ""))
         self.collect_depth = bool(self._cfg_depth_cameras or self._env_depth_cameras)
-        env_matrices = _env_truthy("BZF_COLLECT_CAMERA_MATRICES")
+        env_matrices = _env_truthy("OFW_COLLECT_CAMERA_MATRICES")
         self.collect_intrinsic_matrix = bool(vision_cfg.get("intrinsic_matrix", False) or env_matrices)
         self.collect_extrinsic_matrix = bool(vision_cfg.get("extrinsic_matrix", False) or env_matrices)
         self.collect_shape = vision_cfg.get("shape", True)
@@ -79,16 +79,16 @@ class ObsManager:
         aff_dict = aff_cfg if isinstance(aff_cfg, Mapping) else {}
         self._aff_cameras = merge_camera_selections(
             parse_camera_selection(aff_cfg),
-            parse_camera_selection(os.environ.get("BZF_COLLECT_AFFORDANCE", "")),
+            parse_camera_selection(os.environ.get("OFW_COLLECT_AFFORDANCE", "")),
         )
         self.collect_affordance = bool(self._aff_cameras)
-        hm_env = os.environ.get("BZF_AFFORDANCE_HEATMAP_SIZE", "").strip()
+        hm_env = os.environ.get("OFW_AFFORDANCE_HEATMAP_SIZE", "").strip()
         self._aff_heatmap_hw = _parse_heatmap_hw(hm_env or aff_dict.get("heatmap_hw"))
-        top_k_env = os.environ.get("BZF_AFFORDANCE_TOP_K", "").strip()
+        top_k_env = os.environ.get("OFW_AFFORDANCE_TOP_K", "").strip()
         self._aff_top_k = int(top_k_env) if top_k_env else int(aff_dict.get("top_k", DEFAULT_AFFORDANCE_TOP_K))
         if self._aff_top_k < 1:
             raise ValueError(f"affordance top_k must be >= 1, got {self._aff_top_k}")
-        lbl_env = os.environ.get("BZF_AFFORDANCE_TARGET_LABEL", "").strip()
+        lbl_env = os.environ.get("OFW_AFFORDANCE_TARGET_LABEL", "").strip()
         self._aff_target_label = lbl_env or aff_dict.get("target_label")
         self._aff_path = aff_dict.get("affordance_path")
         self._aff_verified_only = bool(aff_dict.get("verified_only", False))
@@ -147,7 +147,7 @@ class ObsManager:
             max_passes=self.capture_render_max_passes,
         )
 
-    def get_obs(self, env_idx_list=None):  # batch
+    def get_obs(self, env_idx_list=None, include_vision=True):  # batch
         if env_idx_list is None:
             env_idx_list = range(self.num_envs)
         obs = dict()
@@ -162,71 +162,77 @@ class ObsManager:
             }
             obs[env_idx]["instruction"] = self.instruction[env_idx]
         if self.camera_manager is not None and self.capture_manager is not None:
-            layout_entries = getattr(self.env, "layout_entries", None)
-            self.imaging = layout_entries("Imaging") if layout_entries else [None] * self.num_envs
-            try:
-                data = self.capture_manager.step(env_ids=env_idx_list)
-                for ith in range(self.camera_manager.num_cams):
-                    cam_data = data[ith]
-                    for annotator_name, env_list in cam_data.items():
-                        collect_name = self.ANNOTATORS_TO_COLLECT[annotator_name]
+            if not include_vision:
+                # Advance per-env frame counter even when camera capture is skipped inside an action chunk
+                # so imaging.perturb(..., self.frames[env_idx]) keeps identical RNG frame alignment at boundaries.
+                for env_idx in env_idx_list:
+                    self.frames[env_idx] += 1
+            else:
+                layout_entries = getattr(self.env, "layout_entries", None)
+                self.imaging = layout_entries("Imaging") if layout_entries else [None] * self.num_envs
+                try:
+                    data = self.capture_manager.step(env_ids=env_idx_list)
+                    for ith in range(self.camera_manager.num_cams):
+                        cam_data = data[ith]
+                        for annotator_name, env_list in cam_data.items():
+                            collect_name = self.ANNOTATORS_TO_COLLECT[annotator_name]
+                            for idx, env_idx in enumerate(env_idx_list):
+                                camera_name = self.camera_manager.camera_names[env_idx][ith]
+                                if camera_name not in obs[env_idx]["vision"]:
+                                    obs[env_idx]["vision"][camera_name] = dict()
+                                obs[env_idx]["vision"][camera_name][collect_name] = env_list[idx]["data"]
+
+                                if annotator_name == "rgb":
+                                    obs[env_idx]["vision"][camera_name][collect_name] = imaging.perturb(
+                                        obs[env_idx]["vision"][camera_name][collect_name][:, :, :3],
+                                        self.imaging[env_idx],
+                                        camera_name,
+                                        self.frames[env_idx],
+                                    )
+                                    if self.collect_shape:
+                                        obs[env_idx]["vision"][camera_name]["shape"] = obs[env_idx]["vision"][
+                                            camera_name
+                                        ][collect_name].shape
+
+                except Exception as e:
+                    import traceback
+
+                    stack_trace = traceback.format_exc()
+                    print(stack_trace)
+                    print("[get_obs] Camera observation capture failed.")
+                    raise e
+
+                for env_idx in env_idx_list:
+                    self.frames[env_idx] += 1
+                for env_idx in env_idx_list:
+                    for camera_name, cam_data in obs[env_idx]["vision"].items():
+                        raw = cam_data.pop("distance_to_image_plane", None)
+                        if raw is None and "depth" in cam_data:
+                            raw = cam_data.pop("depth")
+                        if raw is not None:
+                            raw_np = _as_numpy(raw)
+                            if raw_np.ndim >= 1 and raw_np.shape[-1] == 1:
+                                raw_np = raw_np.squeeze(-1)
+                            if self.collect_approximate_depth:
+                                safe = np.nan_to_num(raw_np, nan=0.0, posinf=65.535, neginf=0.0)
+                                cam_data["approximate_depth"] = np.clip(safe * 1000, 0, 65535).astype(np.uint16)
+                            if self._wants_depth_for(camera_name):
+                                cam_data["depth"] = np.array(raw_np, dtype=np.float32, copy=True)
+
+                if self.collect_intrinsic_matrix or self.collect_extrinsic_matrix:
+                    for ith in range(self.camera_manager.num_cams):
                         for idx, env_idx in enumerate(env_idx_list):
                             camera_name = self.camera_manager.camera_names[env_idx][ith]
                             if camera_name not in obs[env_idx]["vision"]:
-                                obs[env_idx]["vision"][camera_name] = dict()
-                            obs[env_idx]["vision"][camera_name][collect_name] = env_list[idx]["data"]
-
-                            if annotator_name == "rgb":
-                                obs[env_idx]["vision"][camera_name][collect_name] = imaging.perturb(
-                                    obs[env_idx]["vision"][camera_name][collect_name][:, :, :3],
-                                    self.imaging[env_idx],
-                                    camera_name,
-                                    self.frames[env_idx],
+                                continue
+                            if self.collect_intrinsic_matrix:
+                                obs[env_idx]["vision"][camera_name]["intrinsic_matrix"] = (
+                                    self.camera_manager.get_camera_intrinsics(ith, env_idx)
                                 )
-                                if self.collect_shape:
-                                    obs[env_idx]["vision"][camera_name]["shape"] = obs[env_idx]["vision"][camera_name][
-                                        collect_name
-                                    ].shape
-
-            except Exception as e:
-                import traceback
-
-                stack_trace = traceback.format_exc()
-                print(stack_trace)
-                print("[get_obs] Camera observation capture failed.")
-                raise e
-
-            for env_idx in env_idx_list:
-                self.frames[env_idx] += 1
-            for env_idx in env_idx_list:
-                for camera_name, cam_data in obs[env_idx]["vision"].items():
-                    raw = cam_data.pop("distance_to_image_plane", None)
-                    if raw is None and "depth" in cam_data:
-                        raw = cam_data.pop("depth")
-                    if raw is not None:
-                        raw_np = _as_numpy(raw)
-                        if raw_np.ndim >= 1 and raw_np.shape[-1] == 1:
-                            raw_np = raw_np.squeeze(-1)
-                        if self.collect_approximate_depth:
-                            safe = np.nan_to_num(raw_np, nan=0.0, posinf=65.535, neginf=0.0)
-                            cam_data["approximate_depth"] = np.clip(safe * 1000, 0, 65535).astype(np.uint16)
-                        if self._wants_depth_for(camera_name):
-                            cam_data["depth"] = np.array(raw_np, dtype=np.float32, copy=True)
-
-            if self.collect_intrinsic_matrix or self.collect_extrinsic_matrix:
-                for ith in range(self.camera_manager.num_cams):
-                    for idx, env_idx in enumerate(env_idx_list):
-                        camera_name = self.camera_manager.camera_names[env_idx][ith]
-                        if camera_name not in obs[env_idx]["vision"]:
-                            continue
-                        if self.collect_intrinsic_matrix:
-                            obs[env_idx]["vision"][camera_name]["intrinsic_matrix"] = (
-                                self.camera_manager.get_camera_intrinsics(ith, env_idx)
-                            )
-                        if self.collect_extrinsic_matrix:
-                            obs[env_idx]["vision"][camera_name]["extrinsic_matrix"] = (
-                                self.camera_manager.get_camera_extrinsics(ith, env_idx)
-                            )
+                            if self.collect_extrinsic_matrix:
+                                obs[env_idx]["vision"][camera_name]["extrinsic_matrix"] = (
+                                    self.camera_manager.get_camera_extrinsics(ith, env_idx)
+                                )
 
             if self.collect_affordance:
                 self._populate_affordance(obs, env_idx_list)

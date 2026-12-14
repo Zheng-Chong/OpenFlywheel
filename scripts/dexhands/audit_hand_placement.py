@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from build_models import hand_path, mesh_path
+from build_models import apply_sharpa_w01_se_colors, hand_path, is_sharpa_w01_se, mesh_path
 from kinematics import fk
 import numpy as np
 
@@ -63,6 +63,8 @@ def audit(directory, vendor):
     for side, data in contract["hands"].items():
         path = hand_path(vendor, directory.name, side)
         source = ET.parse(path).getroot()
+        if is_sharpa_w01_se(directory.name):
+            apply_sharpa_w01_se_colors(source)
 
         # Whitespace differs between serializers. Compare semantic trees.
         def semantic(e):

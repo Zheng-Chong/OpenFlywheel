@@ -32,7 +32,7 @@ python scripts/objects/check_deformable.py --asset /path/to/isolated/assets/Dyna
 `probe_passed` 只说明软件与数值检查；`asset_accepted=false`，材料、自交、实物外观和机器人操作仍独立验收。
 `contact` 对照差异证明出现接触响应，不证明真实材料精度。无溢出不等于无几何自交。
 
-把 `deformable_check.json`、报告和视频整理到原资产的 `preview/`，用 `r2s publish SRC real2sim/objects/<id>/preview` 发布。
+把 `deformable_check.json`、报告和视频整理到原资产的 `preview/`，用 `publish SRC real2sim/objects/<id>/preview` 发布。
 不要手工覆盖平台登记；共享库安装仍遵循原有授权/备份流程。
 
 ## 新版接触示例

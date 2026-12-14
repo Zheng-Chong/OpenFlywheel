@@ -12,7 +12,7 @@ of multi-thousand-episode datasets). Omitting --limit preserves the full-dataset
 
 Run it on a host with the raw episodes or the exported LeRobot v3 dataset, then publish <out>/ to the platform:
     python scripts/datagen/qc_publish.py --dataset output/datagen/r1/lerobot/<name> --out qc_eval_result --round <id>
-    scripts/platform/r2s publish qc_eval_result eval_result
+    publish qc_eval_result eval_result
 """
 
 import argparse
@@ -27,19 +27,32 @@ import subprocess
 import sys
 
 try:
-    from scripts.datagen import twitch
+    from scripts.datagen import imaging_quality, twitch
 except ImportError:
     _DATAGEN_DIR = Path(__file__).resolve().parent
     if str(_DATAGEN_DIR) not in sys.path:
         sys.path.insert(0, str(_DATAGEN_DIR))
+    import imaging_quality  # noqa: E402
     import twitch  # noqa: E402
 
-CAMS = {"cam_head": "head", "cam_left_wrist": "left_wrist", "cam_right_wrist": "right_wrist"}
+CAMS = {
+    "cam_head": "head",
+    "cam_head_right": "head_right",
+    "cam_left_wrist": "left_wrist",
+    "cam_right_wrist": "right_wrist",
+}
+CAM_ORDER = tuple(dict.fromkeys(CAMS.values()))
 LEROBOT_CAMS = {
     "observation.images.cam_high": "head",
     "observation.images.cam_head": "head",
+    "observation.images.head": "head",
+    "observation.images.cam_high_right": "head_right",
+    "observation.images.cam_head_right": "head_right",
+    "observation.images.head_right": "head_right",
     "observation.images.cam_left_wrist": "left_wrist",
+    "observation.images.left_wrist": "left_wrist",
     "observation.images.cam_right_wrist": "right_wrist",
+    "observation.images.right_wrist": "right_wrist",
 }
 FFMPEG = shutil.which("ffmpeg", path="/usr/bin") or "ffmpeg"  # /usr/local/bin/ffmpeg on the servers has no libx264
 EXTRA = ("pattern", "by", "groups", "target")  # task-specific episode fields shown with the episode, when present
@@ -149,7 +162,7 @@ def load_lerobot_episode_videos(
     video_path_tpl = info.get("video_path", "videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4")
     video_keys: dict[str, str] = {}
     for feat_key, feat in (info.get("features") or {}).items():
-        if feat.get("dtype") == "video" and feat_key in LEROBOT_CAMS:
+        if isinstance(feat, dict) and feat.get("dtype") == "video" and feat_key in LEROBOT_CAMS:
             video_keys[feat_key] = LEROBOT_CAMS[feat_key]
     if not video_keys:
         raise RuntimeError(f"no recognized camera video features in {info_path}")
@@ -196,7 +209,17 @@ def _encode_hdf5(raw: str, run_dir: Path, layout: int, fps: int) -> str:
     import h5py
 
     with h5py.File(raw) as f:
-        for key, cam in CAMS.items():
+        vision = f.get("vision")
+        if not isinstance(vision, h5py.Group):
+            raise RuntimeError(f"no recognized camera color streams in {raw} (missing vision group)")
+        present = [
+            (key, cam)
+            for key, cam in CAMS.items()
+            if key in vision and isinstance(vision[key], h5py.Group) and "colors" in vision[key]
+        ]
+        if not present:
+            raise RuntimeError(f"no recognized camera color streams in {raw} (found {sorted(vision.keys())})")
+        for key, cam in present:
             out = run_dir / f"episode_{layout}_cam_{cam}_success.mp4"
             if out.is_file() and out.stat().st_size:
                 continue
@@ -333,6 +356,182 @@ def _detect_twitch_excluded(
     return excluded
 
 
+def _detect_imaging_excluded(
+    dataset: Path,
+    entries: list[tuple[int, dict]],
+    *,
+    cameras: str | list[str] | tuple[str, ...] | set[str] | None = None,
+    frames_per_episode: int | None = imaging_quality.DEFAULT_FRAMES_PER_EPISODE,
+    camera_mode: str = imaging_quality.DEFAULT_CAMERA_MODE,
+    preset: str = imaging_quality.DEFAULT_PRESET,
+    whiteout_rules: object = imaging_quality._UNSET,
+    max_white_clip: object = imaging_quality._UNSET,
+    max_luma_mean: object = imaging_quality._UNSET,
+    dimmed_min_p99: object = imaging_quality._UNSET,
+    dimmed_min_ceil_clip: object = imaging_quality._UNSET,
+    dimmed_max_luma_std: object = imaging_quality._UNSET,
+    dimmed_max_sobel: object = imaging_quality._UNSET,
+    max_black_clip: object = imaging_quality._UNSET,
+    min_luma_mean: object = imaging_quality._UNSET,
+    min_dynamic_range: object = imaging_quality._UNSET,
+    min_luma_std: object = imaging_quality._UNSET,
+    min_sharpness: object = imaging_quality._UNSET,
+    min_sharpness_norm: object = imaging_quality._UNSET,
+    min_bad_frame_ratio: float = imaging_quality.DEFAULT_MIN_BAD_FRAME_RATIO,
+    wrist_safe: bool = imaging_quality.DEFAULT_WRIST_SAFE,
+    parquet_prefilter: bool = False,
+    workers: int = 1,
+) -> set[int]:
+    """Identify bad-imaging episode indices from LeRobot v3 videos when available, else sidecars / raw HDF5s."""
+    th_kwargs = dict(
+        preset=preset,
+        whiteout_rules=whiteout_rules,
+        max_white_clip=max_white_clip,
+        max_luma_mean=max_luma_mean,
+        dimmed_min_p99=dimmed_min_p99,
+        dimmed_min_ceil_clip=dimmed_min_ceil_clip,
+        dimmed_max_luma_std=dimmed_max_luma_std,
+        dimmed_max_sobel=dimmed_max_sobel,
+        max_black_clip=max_black_clip,
+        min_luma_mean=min_luma_mean,
+        min_dynamic_range=min_dynamic_range,
+        min_luma_std=min_luma_std,
+        min_sharpness=min_sharpness,
+        min_sharpness_norm=min_sharpness_norm,
+    )
+    has_h5py = _has_h5py()
+    has_lerobot_meta = (
+        (dataset / "meta" / "info.json").is_file()
+        and (dataset / "meta" / "episodes").is_dir()
+        and any((dataset / "meta" / "episodes").rglob("*.parquet"))
+    )
+    has_lerobot_mp4s = (dataset / "videos").is_dir() and any((dataset / "videos").rglob("*.mp4"))
+    use_lerobot = has_lerobot_meta and has_lerobot_mp4s
+    if has_lerobot_meta and not use_lerobot:
+        info_feats = json.loads((dataset / "meta" / "info.json").read_text()).get("features") or {}
+        declares_videos = any(isinstance(f, dict) and f.get("dtype") == "video" for f in info_feats.values())
+        any_raw_hdf5 = has_h5py and any((p := _raw_path(q)) is not None and _is_readable_file(p) for _, q in entries)
+        if declares_videos and not any_raw_hdf5:
+            use_lerobot = True
+    if use_lerobot:
+        report = imaging_quality.scan_lerobot(
+            dataset,
+            cameras=cameras,
+            frames_per_episode=frames_per_episode,
+            camera_mode=camera_mode,
+            min_bad_frame_ratio=min_bad_frame_ratio,
+            wrist_safe=wrist_safe,
+            parquet_prefilter=parquet_prefilter,
+            workers=workers,
+            **th_kwargs,
+        )
+        if report["episodes"] != len(entries):
+            raise ValueError(
+                f"Episode count mismatch in {dataset}: metadata has {report['episodes']} episodes "
+                f"vs collection_quality.json has {len(entries)}"
+            )
+        return set(report["excluded_episode_indices"])
+
+    excluded: set[int] = set()
+    for ep_idx, q in entries:
+        raw_path = _raw_path(q)
+        has_readable_h5 = has_h5py and raw_path is not None and _is_readable_file(raw_path)
+        if imaging_quality.sidecar_supports_query(
+            q.get("imaging"),
+            cameras=cameras,
+            available_cameras=q.get("cameras"),
+            frames_per_episode=frames_per_episode,
+            min_bad_frame_ratio=min_bad_frame_ratio,
+            has_hdf5=has_readable_h5,
+            **th_kwargs,
+        ):
+            if imaging_quality.imaging_reasons(
+                q["imaging"],
+                cameras=cameras,
+                camera_mode=camera_mode,
+                min_bad_frame_ratio=min_bad_frame_ratio,
+                wrist_safe=wrist_safe,
+                **th_kwargs,
+            ):
+                excluded.add(ep_idx)
+            continue
+        if has_readable_h5 and raw_path is not None:
+            _, reasons = imaging_quality.check_hdf5_episode(
+                raw_path,
+                q,
+                cameras=cameras,
+                frames_per_episode=frames_per_episode,
+                camera_mode=camera_mode,
+                min_bad_frame_ratio=min_bad_frame_ratio,
+                wrist_safe=wrist_safe,
+                **th_kwargs,
+            )
+            if reasons:
+                excluded.add(ep_idx)
+    return excluded
+
+
+def _load_lerobot_quality_entries(
+    dataset: Path,
+    *,
+    task: str | None = None,
+    env_cfg: str | None = None,
+) -> list[tuple[int, dict]]:
+    """Synthesize minimal quality rows from LeRobot v3 metadata when collection_quality.json is absent."""
+    info_path = dataset / "meta" / "info.json"
+    if not info_path.is_file():
+        raise FileNotFoundError(f"missing collection_quality.json and LeRobot v3 metadata: {info_path}")
+    info = json.loads(info_path.read_text(encoding="utf-8"))
+    fps = info.get("fps", 30)
+    total_episodes = int(info.get("total_episodes", 0))
+    task_name = task or dataset.name
+    cfg_name = env_cfg or "lerobot"
+
+    ep_files = sorted((dataset / "meta" / "episodes").rglob("*.parquet"))
+    rows_by_idx: dict[int, dict] = {}
+    if ep_files:
+        import pyarrow.parquet as pq
+
+        for pq_path in ep_files:
+            schema_names = set(pq.read_schema(pq_path).names)
+            cols = [c for c in ("episode_index", "length", "tasks") if c in schema_names]
+            if "episode_index" not in cols:
+                continue
+            table = pq.read_table(pq_path, columns=cols)
+            ep_col = table["episode_index"].to_pylist()
+            len_col = table["length"].to_pylist() if "length" in cols else [None] * len(ep_col)
+            tasks_col = table["tasks"].to_pylist() if "tasks" in cols else [None] * len(ep_col)
+            for ep_idx, ep_len, ep_tasks in zip(ep_col, len_col, tasks_col):
+                idx = int(ep_idx)
+                instr = None
+                if isinstance(ep_tasks, list) and ep_tasks:
+                    instr = str(ep_tasks[0])
+                elif isinstance(ep_tasks, str) and ep_tasks:
+                    instr = ep_tasks
+                rows_by_idx[idx] = {
+                    "task": task_name,
+                    "env_cfg": cfg_name,
+                    "layout_seed": 0,
+                    "layout_id": idx,
+                    "frames": int(ep_len) if ep_len is not None else None,
+                    "fps": fps,
+                    "instruction": instr,
+                }
+
+    if not rows_by_idx and total_episodes > 0:
+        for idx in range(total_episodes):
+            rows_by_idx[idx] = {
+                "task": task_name,
+                "env_cfg": cfg_name,
+                "layout_seed": 0,
+                "layout_id": idx,
+                "frames": None,
+                "fps": fps,
+                "instruction": None,
+            }
+    return sorted(rows_by_idx.items(), key=lambda item: item[0])
+
+
 def run(
     dataset: Path,
     out: Path,
@@ -340,19 +539,49 @@ def run(
     workers: int = 12,
     limit: int | None = None,
     *,
-    exclude: set[int] | Path | None = None,
+    task: str | None = None,
+    env_cfg: str | None = None,
+    exclude: set[int] | Path | str | list[Path | str | int] | tuple[Path | str | int, ...] | None = None,
+    use_dataset_excluded: bool = True,
     filter_twitch: bool = False,
     window_s: float = twitch.TWITCH_WINDOW_S,
     rev_speed: float = twitch.TWITCH_REV_SPEED,
     max_rev_burst: int | None = twitch.TWITCH_REV_BURST,
     max_state_speed: float | None = twitch.TWITCH_STATE_SPEED_MAX,
     max_track_err: float | None = twitch.TWITCH_TRACK_ERR_MAX,
+    filter_imaging: bool = False,
+    imaging_preset: str = imaging_quality.DEFAULT_PRESET,
+    imaging_cameras: str | list[str] | tuple[str, ...] | set[str] | None = None,
+    imaging_frames_per_episode: int | None = imaging_quality.DEFAULT_FRAMES_PER_EPISODE,
+    imaging_camera_mode: str = imaging_quality.DEFAULT_CAMERA_MODE,
+    whiteout_rules: object = imaging_quality._UNSET,
+    max_white_clip: object = imaging_quality._UNSET,
+    max_luma_mean: object = imaging_quality._UNSET,
+    dimmed_min_p99: object = imaging_quality._UNSET,
+    dimmed_min_ceil_clip: object = imaging_quality._UNSET,
+    dimmed_max_luma_std: object = imaging_quality._UNSET,
+    dimmed_max_sobel: object = imaging_quality._UNSET,
+    max_black_clip: object = imaging_quality._UNSET,
+    min_luma_mean: object = imaging_quality._UNSET,
+    min_dynamic_range: object = imaging_quality._UNSET,
+    min_luma_std: object = imaging_quality._UNSET,
+    min_sharpness: object = imaging_quality._UNSET,
+    min_sharpness_norm: object = imaging_quality._UNSET,
+    min_bad_frame_ratio: float = imaging_quality.DEFAULT_MIN_BAD_FRAME_RATIO,
+    wrist_safe: bool = imaging_quality.DEFAULT_WRIST_SAFE,
+    parquet_prefilter: bool = False,
 ) -> tuple[int, int]:
     name = dataset.name
-    all_entries = list(enumerate(json.loads((dataset / "collection_quality.json").read_text())))
-    excluded: set[int] = set()
-    if exclude is not None:
-        excluded |= twitch.load_excluded_indices(exclude) if isinstance(exclude, Path | str) else set(exclude)
+    cq_path = dataset / "collection_quality.json"
+    if cq_path.is_file():
+        all_entries = list(enumerate(json.loads(cq_path.read_text(encoding="utf-8"))))
+    else:
+        all_entries = _load_lerobot_quality_entries(dataset, task=task, env_cfg=env_cfg)
+    excluded: set[int] = imaging_quality.combine_excluded_indices(exclude)
+    if use_dataset_excluded:
+        meta_excluded = dataset / imaging_quality.OPENWAM_EXCLUDED_RELPATH
+        if meta_excluded.is_file():
+            excluded |= imaging_quality.load_excluded_indices(meta_excluded)
     if filter_twitch:
         excluded |= _detect_twitch_excluded(
             dataset,
@@ -362,6 +591,32 @@ def run(
             max_rev_burst=max_rev_burst,
             max_state_speed=max_state_speed,
             max_track_err=max_track_err,
+        )
+    if filter_imaging:
+        excluded |= _detect_imaging_excluded(
+            dataset,
+            all_entries,
+            cameras=imaging_cameras,
+            frames_per_episode=imaging_frames_per_episode,
+            camera_mode=imaging_camera_mode,
+            preset=imaging_preset,
+            whiteout_rules=whiteout_rules,
+            max_white_clip=max_white_clip,
+            max_luma_mean=max_luma_mean,
+            dimmed_min_p99=dimmed_min_p99,
+            dimmed_min_ceil_clip=dimmed_min_ceil_clip,
+            dimmed_max_luma_std=dimmed_max_luma_std,
+            dimmed_max_sobel=dimmed_max_sobel,
+            max_black_clip=max_black_clip,
+            min_luma_mean=min_luma_mean,
+            min_dynamic_range=min_dynamic_range,
+            min_luma_std=min_luma_std,
+            min_sharpness=min_sharpness,
+            min_sharpness_norm=min_sharpness_norm,
+            min_bad_frame_ratio=min_bad_frame_ratio,
+            wrist_safe=wrist_safe,
+            parquet_prefilter=parquet_prefilter,
+            workers=workers,
         )
     if excluded:
         before = len(all_entries)
@@ -402,6 +657,7 @@ def run(
                 "success": True,
                 "score": 1.0,
                 "layout_id": q["layout_id"],
+                "episode_index": ep_idx,
                 "instruction": ep.get("instruction"),
                 "frames": ep.get("frames"),
                 "acceptance_version": ep.get("acceptance_version"),
@@ -437,6 +693,14 @@ def run(
                 if n % 25 == 0 or n == len(jobs):
                     print(f"{n}/{len(jobs)} {label}", flush=True)
     for run_dir, result in results.items():  # written last: a run shows on the platform only once its videos exist
+        run_cams = {
+            cam
+            for lid in result["details"]
+            for cam in CAM_ORDER
+            if (mp4 := run_dir / f"episode_{lid}_cam_{cam}_success.mp4").is_file() and mp4.stat().st_size > 0
+        }
+        if run_cams:
+            result["expected_cameras"] = [cam for cam in CAM_ORDER if cam in run_cams]
         (run_dir / "_result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n")
     print(f"{name}: {len(jobs)} episodes in {len(results)} runs under {out}", flush=True)
     return len(jobs), len(results)
@@ -444,9 +708,11 @@ def run(
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dataset", type=Path, required=True, help="an export.py output (with collection_quality.json)")
+    ap.add_argument("--dataset", type=Path, required=True, help="an export.py or LeRobot v3 dataset directory")
     ap.add_argument("--out", type=Path, required=True, help="an eval_result-shaped folder to write into")
     ap.add_argument("--round", help="the platform collection round the dataset came from, e.g. <task>-r1")
+    ap.add_argument("--task", help="override task id when collection_quality.json is absent")
+    ap.add_argument("--env-cfg", help="override env_cfg label when collection_quality.json is absent")
     ap.add_argument("--workers", type=int, default=12)
     ap.add_argument(
         "--limit",
@@ -457,8 +723,17 @@ def main():
     ap.add_argument(
         "--exclude",
         type=Path,
+        action="append",
         default=None,
-        help="JSON exclusion list (e.g. from twitch.py --out) of episode indices to drop before sampling",
+        help="JSON exclusion list (e.g. meta/excluded_episodes.json, twitch_excluded.json, or imaging_excluded.json) "
+        "of episode indices to drop before sampling; repeatable",
+    )
+    ap.add_argument(
+        "--no-dataset-excluded",
+        dest="use_dataset_excluded",
+        action="store_false",
+        default=True,
+        help="do not auto-load <dataset>/meta/excluded_episodes.json when present",
     )
     ap.add_argument(
         "--filter-twitch",
@@ -466,6 +741,17 @@ def main():
         help="detect and drop twitching episodes before sampling",
     )
     twitch.add_twitch_args(ap)
+    ap.add_argument(
+        "--filter-imaging",
+        action="store_true",
+        help="detect and drop episodes with severe overexposure, dimmed whiteout, blackout, low contrast, or blur",
+    )
+    ap.add_argument(
+        "--parquet-prefilter",
+        action="store_true",
+        help="with --filter-imaging on LeRobot v3, pre-filter candidates via meta/episodes parquet image stats",
+    )
+    imaging_quality.add_imaging_args(ap)
     a = ap.parse_args()
     if a.limit is not None and a.limit <= 0:
         ap.error("--limit must be a positive integer")
@@ -475,13 +761,36 @@ def main():
         round_id=a.round,
         workers=a.workers,
         limit=a.limit,
+        task=a.task,
+        env_cfg=a.env_cfg,
         exclude=a.exclude,
+        use_dataset_excluded=a.use_dataset_excluded,
         filter_twitch=a.filter_twitch,
         window_s=a.window_s,
         rev_speed=a.rev_speed,
         max_rev_burst=a.max_rev_burst,
         max_state_speed=a.max_state_speed,
         max_track_err=a.max_track_err,
+        filter_imaging=a.filter_imaging,
+        imaging_preset=a.imaging_preset,
+        imaging_cameras=a.imaging_cameras,
+        imaging_frames_per_episode=a.imaging_frames_per_episode,
+        imaging_camera_mode=a.imaging_camera_mode,
+        max_white_clip=a.max_white_clip,
+        max_luma_mean=a.max_luma_mean,
+        dimmed_min_p99=a.dimmed_min_p99,
+        dimmed_min_ceil_clip=a.dimmed_min_ceil_clip,
+        dimmed_max_luma_std=a.dimmed_max_luma_std,
+        dimmed_max_sobel=a.dimmed_max_sobel,
+        max_black_clip=a.max_black_clip,
+        min_luma_mean=a.min_luma_mean,
+        min_dynamic_range=a.min_dynamic_range,
+        min_luma_std=a.min_luma_std,
+        min_sharpness=a.min_sharpness,
+        min_sharpness_norm=a.min_sharpness_norm,
+        min_bad_frame_ratio=a.min_bad_frame_ratio,
+        wrist_safe=a.wrist_safe,
+        parquet_prefilter=a.parquet_prefilter,
     )
 
 

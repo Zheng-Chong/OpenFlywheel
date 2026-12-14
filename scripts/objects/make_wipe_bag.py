@@ -465,7 +465,7 @@ def build(type_dir, spec_path):
             {
                 "registration_updated_at": spec["updated_at"],
                 "registration_by": spec["updated_by"],
-                "modeling_by": "刘小凡 / Codex",
+                "modeling_by": "author / Codex",
                 "measured": {"length_mm": 190, "width_mm": 96.02, "height_mm": 38, "mass_g": 240.2},
                 "unknown": {
                     "film_thickness_mm": None,

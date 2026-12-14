@@ -1,4 +1,4 @@
-"""Automated object affordance annotation for BanzhiFlywheel simulation assets.
+"""Automated object affordance annotation for OpenFlywheel simulation assets.
 
 Stage 1 (offline, CPU-only numpy/scipy + optional pxr):
   1. Loads an object's collision mesh (preferring UsdPhysics.CollisionAPI in USD,
@@ -39,6 +39,11 @@ from typing import Any
 import numpy as np
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
+
+try:
+    from scripts.objects import dexhand_spec as _dexhand_spec
+except ImportError:
+    import dexhand_spec as _dexhand_spec  # type: ignore[no-redef]
 
 SCHEMA_VERSION = 1
 
@@ -214,7 +219,7 @@ _PXR_APP: Any = None
 
 
 def _ensure_pxr() -> tuple[Any, Any, Any]:
-    """Import (Usd, UsdGeom, UsdPhysics), bootstrapping headless Isaac Sim inside bzf-sim if needed."""
+    """Import (Usd, UsdGeom, UsdPhysics), bootstrapping headless Isaac Sim inside ofw-sim if needed."""
     try:
         from pxr import Usd, UsdGeom, UsdPhysics  # type: ignore[import-not-found]
 
@@ -344,7 +349,7 @@ def load_mesh(path: Path, prefer_collision: bool = True) -> tuple[np.ndarray, np
             if ext == ".usda":
                 return _load_usda_ascii(p)
             raise RuntimeError(
-                f"Loading binary USD ({p.name}) requires OpenUSD `pxr` (available inside bzf-sim / Isaac Sim)."
+                f"Loading binary USD ({p.name}) requires OpenUSD `pxr` (available inside ofw-sim / Isaac Sim)."
             )
     raise ValueError(f"Unsupported mesh extension: {ext}")
 
@@ -761,7 +766,18 @@ def sample_antipodal_grasps(
     friction_mu: float = 0.4,
     seed: int = 0,
 ) -> list[dict[str, Any]]:
-    """Sample collision-free antipodal grasps in the object local frame."""
+    """Sample collision-free antipodal grasps (or dexterous-hand grasps) in the object local frame."""
+    if _dexhand_spec.is_dexhand_gripper(gripper_type):
+        from scripts.objects import affordance_dexhand as _dex_aff
+
+        return _dex_aff.generate_dexhand_grasps(
+            vertices,
+            faces,
+            hand=gripper_type,
+            max_grasps=max_grasps,
+            n_surface_samples=max(n_surface_samples, 300),
+            seed=seed,
+        )
     if gripper_type not in GRIPPER_SPECS:
         raise ValueError(f"Unknown gripper_type={gripper_type!r}; available: {sorted(GRIPPER_SPECS)}")
     spec = GRIPPER_SPECS[gripper_type]
@@ -939,16 +955,29 @@ def annotate_mesh(
 
     grasps_by_gripper: dict[str, list[dict[str, Any]]] = {}
     for gtype in gripper_types:
-        grasps_by_gripper[gtype] = sample_antipodal_grasps(
-            vertices,
-            faces,
-            gripper_type=gtype,
-            n_surface_samples=n_surface_samples,
-            n_approach_angles=n_approach_angles,
-            max_grasps=max_grasps,
-            friction_mu=friction_mu,
-            seed=seed,
-        )
+        if _dexhand_spec.is_dexhand_gripper(gtype):
+            from scripts.objects import affordance_dexhand as _dex_aff
+
+            grasps_by_gripper[gtype] = _dex_aff.generate_dexhand_grasps(
+                vertices,
+                faces,
+                hand=gtype,
+                max_grasps=max_grasps,
+                n_surface_samples=max(n_surface_samples, 300),
+                seed=seed,
+                mass_kg=_dex_aff._extract_mass_kg(metadata),
+            )
+        else:
+            grasps_by_gripper[gtype] = sample_antipodal_grasps(
+                vertices,
+                faces,
+                gripper_type=gtype,
+                n_surface_samples=n_surface_samples,
+                n_approach_angles=n_approach_angles,
+                max_grasps=max_grasps,
+                friction_mu=friction_mu,
+                seed=seed,
+            )
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -1022,27 +1051,30 @@ def annotate_asset(
 VALID_TAG_SOURCES = frozenset({"geometry", "vlm", "manual"})
 VALID_SYMMETRY_MODES = frozenset({"continuous", "discrete", "none"})
 
-SHARPA_WAVE_DOF = 22
-SHARPA_WAVE_GRASP_TYPES = frozenset({"power_cylindrical", "power_spherical", "tripod_pinch", "handle_hook"})
-SHARPA_WAVE_HAND_SIDES = frozenset({"left", "right"})
-SHARPA_WAVE_EE_FRAMES = {"left": "left_hand_flange", "right": "right_hand_flange"}
-SHARPA_WAVE_FINGERS = frozenset({"thumb", "index", "middle", "ring", "pinky"})
-SHARPA_WAVE_MCP_AA_INDICES = (6, 10, 14, 19)
-SHARPA_WAVE_CONTRACT_PATH = (
-    Path(__file__).resolve().parents[2] / "real2sim" / "robot" / "g1d_sharpa_wave" / "model_contract.json"
-)
+SHARPA_WAVE_DOF = _dexhand_spec.SHARPA_WAVE_SPEC.dof
+SHARPA_WAVE_GRASP_TYPES = _dexhand_spec.SHARPA_WAVE_SPEC.grasp_types
+SHARPA_WAVE_HAND_SIDES = _dexhand_spec.DEXHAND_HAND_SIDES
+SHARPA_WAVE_EE_FRAMES = dict(_dexhand_spec.SHARPA_WAVE_SPEC.ee_frames)
+SHARPA_WAVE_FINGERS = frozenset(_dexhand_spec.SHARPA_WAVE_SPEC.fingers)
+SHARPA_WAVE_MCP_AA_INDICES = _dexhand_spec.SHARPA_WAVE_SPEC.mcp_aa_indices
+SHARPA_WAVE_CONTRACT_PATH = _dexhand_spec.SHARPA_WAVE_SPEC.contract_path
 
-WUJI_HAND2_1_DOF = 20
-WUJI_HAND2_1_GRASP_TYPES = SHARPA_WAVE_GRASP_TYPES
-WUJI_HAND2_1_HAND_SIDES = SHARPA_WAVE_HAND_SIDES
-WUJI_HAND2_1_EE_FRAMES = {"left": "l_mount", "right": "r_mount"}
-WUJI_HAND2_1_FINGERS = SHARPA_WAVE_FINGERS
-WUJI_HAND2_1_MCP_ABD_INDICES = (5, 9, 13, 17)
-WUJI_HAND2_1_CONTRACT_PATH = (
-    Path(__file__).resolve().parents[2] / "real2sim" / "robot" / "g1d_wuji_hand2_1" / "model_contract.json"
-)
+WUJI_HAND2_1_DOF = _dexhand_spec.WUJI_HAND2_1_SPEC.dof
+WUJI_HAND2_1_GRASP_TYPES = _dexhand_spec.WUJI_HAND2_1_SPEC.grasp_types
+WUJI_HAND2_1_HAND_SIDES = _dexhand_spec.DEXHAND_HAND_SIDES
+WUJI_HAND2_1_EE_FRAMES = dict(_dexhand_spec.WUJI_HAND2_1_SPEC.ee_frames)
+WUJI_HAND2_1_FINGERS = frozenset(_dexhand_spec.WUJI_HAND2_1_SPEC.fingers)
+WUJI_HAND2_1_MCP_ABD_INDICES = _dexhand_spec.WUJI_HAND2_1_SPEC.mcp_aa_indices
+WUJI_HAND2_1_CONTRACT_PATH = _dexhand_spec.WUJI_HAND2_1_SPEC.contract_path
 
-_SHARPA_LIMITS_CACHE: dict[str, tuple[tuple[str, ...], tuple[float, ...], tuple[float, ...]]] = {}
+
+def load_dexhand_joint_limits(
+    hand_name: str,
+    side: str = "left",
+    contract_path: Path | None = None,
+) -> tuple[tuple[str, ...], tuple[float, ...], tuple[float, ...]]:
+    """Return ``(joint_names, lower_limits, upper_limits)`` for a registered dexterous hand."""
+    return _dexhand_spec.load_dexhand_joint_limits(hand_name, side=side, contract_path=contract_path)
 
 
 def _load_dexhand_joint_limits(
@@ -1050,21 +1082,9 @@ def _load_dexhand_joint_limits(
     default_contract_path: Path,
     contract_path: Path | None = None,
 ) -> tuple[tuple[str, ...], tuple[float, ...], tuple[float, ...]]:
-    if side not in SHARPA_WAVE_HAND_SIDES:
-        raise ValueError(f"Unknown hand side={side!r}; expected one of {sorted(SHARPA_WAVE_HAND_SIDES)}")
     path = Path(contract_path) if contract_path is not None else default_contract_path
-    cache_key = f"{path.resolve()}::{side}"
-    if cache_key in _SHARPA_LIMITS_CACHE:
-        return _SHARPA_LIMITS_CACHE[cache_key]
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    hand = raw["hands"][side]
-    joints = tuple(str(j) for j in hand["joints"])
-    limits = hand["limits"]
-    lowers = tuple(float(limits[j]["lower"]) for j in joints)
-    uppers = tuple(float(limits[j]["upper"]) for j in joints)
-    result = (joints, lowers, uppers)
-    _SHARPA_LIMITS_CACHE[cache_key] = result
-    return result
+    hand_name = "wuji_hand2_1" if "wuji_hand2_1" in str(path) else "sharpa_wave"
+    return _dexhand_spec.load_dexhand_joint_limits(hand_name, side=side, contract_path=path)
 
 
 def load_sharpa_wave_joint_limits(
@@ -1072,7 +1092,7 @@ def load_sharpa_wave_joint_limits(
     contract_path: Path | None = None,
 ) -> tuple[tuple[str, ...], tuple[float, ...], tuple[float, ...]]:
     """Return ``(joint_names, lower_limits, upper_limits)`` for Sharpa Wave from model_contract.json."""
-    return _load_dexhand_joint_limits(side, SHARPA_WAVE_CONTRACT_PATH, contract_path=contract_path)
+    return _dexhand_spec.load_dexhand_joint_limits("sharpa_wave", side=side, contract_path=contract_path)
 
 
 def load_wuji_hand2_1_joint_limits(
@@ -1080,7 +1100,7 @@ def load_wuji_hand2_1_joint_limits(
     contract_path: Path | None = None,
 ) -> tuple[tuple[str, ...], tuple[float, ...], tuple[float, ...]]:
     """Return ``(joint_names, lower_limits, upper_limits)`` for Wuji Hand 2.1 from model_contract.json."""
-    return _load_dexhand_joint_limits(side, WUJI_HAND2_1_CONTRACT_PATH, contract_path=contract_path)
+    return _dexhand_spec.load_dexhand_joint_limits("wuji_hand2_1", side=side, contract_path=contract_path)
 
 
 def _validate_dexhand_grasp(
@@ -1089,28 +1109,44 @@ def _validate_dexhand_grasp(
     is_finite_num: Any,
     errors: list[str],
     *,
-    dof: int,
-    ee_frames: dict[str, str],
-    grasp_types: frozenset[str],
-    fingers: frozenset[str],
-    limits_loader: Any,
+    spec: _dexhand_spec.DexHandSpec | None = None,
+    dof: int | None = None,
+    ee_frames: dict[str, str] | None = None,
+    grasp_types: frozenset[str] | None = None,
+    fingers: frozenset[str] | None = None,
+    limits_loader: Any = None,
     contract_path: Path | None = None,
 ) -> None:
-    """Validate dexterous-hand grasp fields (Sharpa Wave 22-DoF / Wuji Hand 2.1 20-DoF)."""
+    """Validate dexterous-hand grasp fields against a ``DexHandSpec`` and its ``model_contract.json``."""
+    if spec is not None:
+        dof_v = spec.dof
+        ee_frames_v = spec.ee_frames
+        grasp_types_v = spec.grasp_types
+        fingers_v = frozenset(spec.fingers)
+        limits_fn = spec.load_joint_limits
+    else:
+        assert dof is not None and ee_frames is not None and grasp_types is not None and fingers is not None
+        dof_v = dof
+        ee_frames_v = ee_frames
+        grasp_types_v = grasp_types
+        fingers_v = fingers
+        limits_fn = limits_loader
+
+    valid_sides = set(ee_frames_v)
     hand_side = g.get("hand_side")
-    if hand_side not in SHARPA_WAVE_HAND_SIDES:
-        errors.append(f"{prefix}.hand_side={hand_side!r} not in {sorted(SHARPA_WAVE_HAND_SIDES)}")
+    if hand_side not in valid_sides:
+        errors.append(f"{prefix}.hand_side={hand_side!r} not in {sorted(valid_sides)}")
         side_for_limits = "left"
     else:
         side_for_limits = str(hand_side)
-        expected_ee = ee_frames[side_for_limits]
+        expected_ee = ee_frames_v[side_for_limits]
         ee_frame = g.get("ee_frame")
         if ee_frame != expected_ee:
             errors.append(f"{prefix}.ee_frame={ee_frame!r} does not match hand_side={hand_side!r} ({expected_ee!r})")
 
     grasp_type = g.get("grasp_type")
-    if grasp_type not in grasp_types:
-        errors.append(f"{prefix}.grasp_type={grasp_type!r} not in {sorted(grasp_types)}")
+    if grasp_type not in grasp_types_v:
+        errors.append(f"{prefix}.grasp_type={grasp_type!r} not in {sorted(grasp_types_v)}")
 
     w_pos = g.get("wrist_position")
     if not isinstance(w_pos, list) or len(w_pos) != 3 or not all(is_finite_num(v) for v in w_pos):
@@ -1134,12 +1170,31 @@ def _validate_dexhand_grasp(
                 if abs(vnorm - 1.0) > 1e-2:
                     errors.append(f"{prefix}.{vec_key} not unit length (norm={vnorm:.4f})")
 
-    joints, lowers, uppers = limits_loader(side=side_for_limits, contract_path=contract_path)
+    if "hand_type" in g:
+        ht = g.get("hand_type")
+        if not isinstance(ht, str) or not ht.strip():
+            errors.append(f"{prefix}.hand_type must be a non-empty string")
+        elif spec is not None and ht != spec.name:
+            errors.append(f"{prefix}.hand_type={ht!r} does not match expected {spec.name!r}")
+
+    joints, lowers, uppers = limits_fn(side=side_for_limits, contract_path=contract_path)
     tol = 1e-4
-    for q_key in ("preshape_qpos", "target_qpos"):
+    q_keys_to_check: list[str] = []
+    if "preshape_qpos" in g or "qpos_pre" not in g:
+        q_keys_to_check.append("preshape_qpos")
+    if "qpos_pre" in g:
+        q_keys_to_check.append("qpos_pre")
+    if "qpos_grasp" in g:
+        q_keys_to_check.append("qpos_grasp")
+    if "target_qpos" in g or "qpos_squeeze" not in g:
+        q_keys_to_check.append("target_qpos")
+    if "qpos_squeeze" in g:
+        q_keys_to_check.append("qpos_squeeze")
+
+    for q_key in q_keys_to_check:
         q = g.get(q_key)
-        if not isinstance(q, list) or len(q) != dof or not all(is_finite_num(v) for v in q):
-            errors.append(f"{prefix}.{q_key} must be {dof} finite numbers")
+        if not isinstance(q, list) or len(q) != dof_v or not all(is_finite_num(v) for v in q):
+            errors.append(f"{prefix}.{q_key} must be {dof_v} finite numbers")
         else:
             for j_idx, (val, lo, hi, jname) in enumerate(zip(q, lowers, uppers, joints)):
                 fv = float(val)
@@ -1153,20 +1208,54 @@ def _validate_dexhand_grasp(
         errors.append(f"{prefix}.close_schedule must be an object")
     else:
         tfj = sched.get("thumb_first_joints")
-        if not isinstance(tfj, int) or isinstance(tfj, bool) or tfj < 0 or tfj > dof:
-            errors.append(f"{prefix}.close_schedule.thumb_first_joints={tfj!r} must be int in [0, {dof}]")
+        if not isinstance(tfj, int) or isinstance(tfj, bool) or tfj < 0 or tfj > dof_v:
+            errors.append(f"{prefix}.close_schedule.thumb_first_joints={tfj!r} must be int in [0, {dof_v}]")
         tlr = sched.get("thumb_lead_ratio")
         if not is_finite_num(tlr) or float(tlr) < 0.0 or float(tlr) > 1.0:
             errors.append(f"{prefix}.close_schedule.thumb_lead_ratio={tlr!r} must be in [0.0, 1.0]")
 
-    cf = g.get("contact_fingers")
-    if (
-        not isinstance(cf, list)
-        or len(cf) == 0
-        or not all(isinstance(f, str) and f in fingers for f in cf)
-        or len(set(cf)) != len(cf)
-    ):
-        errors.append(f"{prefix}.contact_fingers must be a non-empty unique list of {sorted(fingers)}")
+    f_keys: list[str] = []
+    if "contact_fingers" in g or "grip_fingers" not in g:
+        f_keys.append("contact_fingers")
+    if "grip_fingers" in g:
+        f_keys.append("grip_fingers")
+    for fk in f_keys:
+        cf = g.get(fk)
+        if (
+            not isinstance(cf, list)
+            or len(cf) == 0
+            or not all(isinstance(f, str) and f in fingers_v for f in cf)
+            or len(set(cf)) != len(cf)
+        ):
+            errors.append(f"{prefix}.{fk} must be a non-empty unique list of {sorted(fingers_v)}")
+
+    if "contact_points_local" in g:
+        cpts = g.get("contact_points_local")
+        if not isinstance(cpts, list) or not all(
+            isinstance(pt, list) and len(pt) == 3 and all(is_finite_num(v) for v in pt) for pt in cpts
+        ):
+            errors.append(f"{prefix}.contact_points_local must be a list of 3D finite points")
+
+    if "contact_normals_local" in g:
+        cnrms = g.get("contact_normals_local")
+        if not isinstance(cnrms, list) or not all(
+            isinstance(nm, list) and len(nm) == 3 and all(is_finite_num(v) for v in nm) for nm in cnrms
+        ):
+            errors.append(f"{prefix}.contact_normals_local must be a list of 3D finite vectors")
+        else:
+            for c_idx, nm in enumerate(cnrms):
+                nnorm = math.sqrt(sum(float(v) * float(v) for v in nm))
+                if abs(nnorm - 1.0) > 1e-2:
+                    errors.append(f"{prefix}.contact_normals_local[{c_idx}] not unit length (norm={nnorm:.4f})")
+
+    if "metrics" in g:
+        met = g.get("metrics")
+        if not isinstance(met, dict):
+            errors.append(f"{prefix}.metrics must be an object")
+        else:
+            for mk in ("q1", "press_fraction", "opposition_deg", "penetration_mm"):
+                if mk in met and not is_finite_num(met[mk]):
+                    errors.append(f"{prefix}.metrics.{mk} must be finite numeric")
 
 
 def _validate_sharpa_wave_grasp(
@@ -1183,11 +1272,7 @@ def _validate_sharpa_wave_grasp(
         prefix,
         is_finite_num,
         errors,
-        dof=SHARPA_WAVE_DOF,
-        ee_frames=SHARPA_WAVE_EE_FRAMES,
-        grasp_types=SHARPA_WAVE_GRASP_TYPES,
-        fingers=SHARPA_WAVE_FINGERS,
-        limits_loader=load_sharpa_wave_joint_limits,
+        spec=_dexhand_spec.SHARPA_WAVE_SPEC,
         contract_path=contract_path,
     )
 
@@ -1206,11 +1291,7 @@ def _validate_wuji_hand2_1_grasp(
         prefix,
         is_finite_num,
         errors,
-        dof=WUJI_HAND2_1_DOF,
-        ee_frames=WUJI_HAND2_1_EE_FRAMES,
-        grasp_types=WUJI_HAND2_1_GRASP_TYPES,
-        fingers=WUJI_HAND2_1_FINGERS,
-        limits_loader=load_wuji_hand2_1_joint_limits,
+        spec=_dexhand_spec.WUJI_HAND2_1_SPEC,
         contract_path=contract_path,
     )
 
@@ -1321,10 +1402,14 @@ def validate_affordance(
                     errors.append(f"{prefix}.tag_source={tag_src!r} not in {sorted(VALID_TAG_SOURCES)}")
                 if not isinstance(g.get("verified", False), bool):
                     errors.append(f"{prefix}.verified must be a boolean")
-                if gtype == "sharpa_wave":
-                    _validate_sharpa_wave_grasp(g, prefix, _is_finite_num, errors)
-                elif gtype == "wuji_hand2_1":
-                    _validate_wuji_hand2_1_grasp(g, prefix, _is_finite_num, errors)
+                if _dexhand_spec.is_dexhand_gripper(gtype):
+                    _validate_dexhand_grasp(
+                        g,
+                        prefix,
+                        _is_finite_num,
+                        errors,
+                        spec=_dexhand_spec.get_dexhand_spec(gtype),
+                    )
                 if g.get("verified"):
                     total_verified += 1
         if total_grasps == 0:
@@ -1341,7 +1426,7 @@ def validate_affordance(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="BanzhiFlywheel object affordance annotator (Stage 1)")
+    parser = argparse.ArgumentParser(description="OpenFlywheel object affordance annotator (Stage 1)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_ann = sub.add_parser("annotate", help="Annotate a mesh file or asset directory")
@@ -1386,7 +1471,11 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.cmd == "annotate":
-        grippers = tuple(args.grippers) if args.grippers else ("dex1_1",)
+        grippers = (
+            tuple(part.strip() for item in args.grippers for part in item.split(",") if part.strip())
+            if args.grippers
+            else ("dex1_1",)
+        )
         out = args.output
         if out is None and args.path.is_dir():
             out = args.path / "affordance.json"
@@ -1447,7 +1536,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _resolve_pool_asset_dir(assets_root: Path, cat: str, idx: int) -> Path | None:
-    """Resolve Rigid/<cat>/<idx:05d> across BanzhiFlywheel asset libraries in OBJECT_LIBRARIES precedence order."""
+    """Resolve Rigid/<cat>/<idx:05d> across OpenFlywheel asset libraries in OBJECT_LIBRARIES precedence order."""
     try:
         from env.global_configs import OBJECT_LIBRARIES
     except ImportError:
@@ -1470,7 +1559,11 @@ def _run_batch(args: argparse.Namespace) -> int:
     if args.limit > 0:
         objects = objects[: args.limit]
 
-    grippers = tuple(args.grippers) if args.grippers else ("dex1_1",)
+    grippers = (
+        tuple(part.strip() for item in args.grippers for part in item.split(",") if part.strip())
+        if args.grippers
+        else ("dex1_1",)
+    )
     out_root = Path(args.output_dir)
     out_root.mkdir(parents=True, exist_ok=True)
 

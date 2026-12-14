@@ -7,7 +7,7 @@ Covers `g1d_pick_anything`, `g1d_place_anything`, `g1d_put_anything_in`, `g1d_ha
 Each episode adapts the robot's lift column and waist pitch to the layout's table height and farthest target/receptacle
 depth *before* constructing `PickRobotWB` / `PlaceRobotWB` / `PutRobotWB` / `SortRobotWB` / `HandoverRobot` (so
 `Reach()` and home poses reflect the post-adaptation shoulder frame), then runs the arm expert while holding the adapted
-body posture inside every action. When object `affordance.json` sidecars are available (via `BZF_AFFORDANCE_DIR`,
+body posture inside every action. When object `affordance.json` sidecars are available (via `OFW_AFFORDANCE_DIR`,
 `affordance_map`, or asset directory), `AffordanceGraspRobot` plans verified local grasps first (supporting wider
 68-150 mm objects via handles, rims, and necks) and automatically falls back to BBox heuristics otherwise.
 """

@@ -4,6 +4,31 @@ All notable changes to **OpenFlywheel** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), using calendar release tags (`vYYYY.MM.DD`).
 
+## [v2026.12.14] - 2026-12-14
+
+### Added
+- **Sharpa Wave W01 SE Embodiment & Wrist Adapter Flange**:
+  - Added matte-black `g1d_sharpa_wave_w01_se` embodiment with dorsal shells, machined silver joints, LED accents, and G1-D adapter flange (`env/robot_manager/robot_config/g1d_sharpa_wave_w01_se.py`, `env_cfg/g1d_sharpa_wave_w01_se.yml`, `real2sim/{robot,embodiments}/g1d_sharpa_wave_w01_se/`).
+- **Wuji Hand Knit Glove Skinning, Bridge Flange & Blocks Experts**:
+  - Added real-time continuous knit glove skinning (`env/robot_manager/robot_config/_wuji_knit_glove.py`, `scripts/dexhands/bake_glove_skin.py`) and 13 mm STEP bridge flange (`scripts/dexhands/bridge_flange.py`).
+  - Added Wuji Hand 2.1 `_with_glove` block manipulation experts and 10 task plugins (`scripts/dexhands/blocks_wuji.py`, `scripts/datagen/plugins/g1d_*_wuji_hand2_1.py`, `env_cfg/g1d_blocks_studio*_wuji_hand2_1_with_glove.yml`), plus Phase 0 manipulation skill primitives (`scripts/g1d/{wuji_primitives,wuji_skill_vocab}.py`, `scripts/dexhands/x_anything_wuji_p0.py`).
+- **Closed-Loop Multi-Hand Infrastructure & Policy Gate**:
+  - Added unified `DexHandSpec` / `hand_registry` multi-hand abstraction (`scripts/objects/dexhand_spec.py`, `scripts/dexhands/hand_registry.py`), closed-loop primitives, unified tactile bridge, spatial constraints, kinematics preview, per-stage funnel attribution, and dexterous-hand expert policy gating (`scripts/datagen/{dexhand_policy,stage_attribution}.py`).
+- **G1-D System-ID Dynamics, Command IK & SuperMimic Plant**:
+  - Added Unitree SDK/sysid-calibrated G1-D waist, lift, and chassis dynamics (`env/robot_manager/robot_class/g1d_sysid.py`), command-IK and trajectory smoothing (`scripts/g1d/{command_ik,smooth}.py`), and SuperMimic plant server (`scripts/g1d/supermimic_plant.py`).
+- **Single-Hand URDF Auto-Assembly & Versioned Embodiment Store**:
+  - Added single-hand XZ-mirroring URDF/mesh assembler, CAS-deduplicated local revision store, and `OFW_ROBOT_OVERLAY` runtime loader (`scripts/embodiments/{assembler,store}.py`, `env/robot_manager/runtime_embodiment.py`).
+- **Pourable Fluid/Dynamic Experimental Assets & Sculta B-Rep Bridge**:
+  - Added experimental pourable water & cola/foam physics (`env/water/`, `env/cola/`, `real2sim/objects/Fluid/{water,cola}/`), dynamic shoelace bowknot (`real2sim/objects/Dynamic/shoelace/00001/`), and Sculta-Pipe B-Rep-to-USD converter (`scripts/objects/sculta_to_usd.py`).
+- **Offline Imaging QA, 3DGS Scene Audits & Demo Cameras**:
+  - Added offline camera imaging quality scanner (`scripts/datagen/imaging_quality.py`), 3DGS/PLY tomography and BVH collider audit tools (`scripts/scenes/{reconstruct_3dgs,ply_tomography,bvh_audit}.py`), and multi-view episode demo cameras (`src/eval_client/demo_camera.py`).
+
+### Changed
+- Refactored `env/robot_manager/` with pure embodiment registry (`registry.py`), shared helpers (`_g1d_common.py`, `_base.py`), and writable temporary `usd_dir` fallback for read-only asset mounts.
+- Upgraded Sharpa Wave pour-beans expert (v19–v23: FK-calibrated thumb wrap, C-shaped pre-grasp cradle, rim clearance) and Wuji Hand 2.1 X-Anything handover/carry experts (`x_anything_wuji.py`, 839-object verified pool).
+- Enforced `CONTAINER_MIN_MASS=0.25kg` on rigid-bean containers (`env/scene_manager/objects/rigid.py`), switched commercial pools from untextured Sand3D to textured SimReady, added multi-embodiment arm slicing in `twitch.py`, and updated `src/eval_client/` with chunk-boundary rendering and persistent worker support.
+- Standardized public `OFW_*` environment variables, added CI concurrency/pip caching (`.github/workflows/checks.yml`), and expanded `scripts/check.sh`.
+
 ## [v2026.12.03] - 2026-12-03
 
 ### Added

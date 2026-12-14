@@ -1,4 +1,4 @@
-"""Affordance-aware grasp planning and GraspRobot integration for BanzhiFlywheel.
+"""Affordance-aware grasp planning and GraspRobot integration for OpenFlywheel.
 
 Consumes offline-annotated `affordance.json` sidecars (produced by
 `scripts/objects/affordance.py` and optionally physics-verified by
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence as AbcSequence
 from dataclasses import dataclass
+import inspect
 import json
 import math
 import os
@@ -30,6 +31,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from scripts.objects.affordance import GRIPPER_SPECS, GripperSpec
+from scripts.objects.dexhand_spec import DexHandSpec, get_dexhand_spec, is_dexhand_gripper
 
 IKFilterFn = Callable[[np.ndarray, Rotation, float], tuple[bool, float]]
 
@@ -49,6 +51,20 @@ class PlannedGrasp:
     base_score: float  # raw affordance score (sim_score or geom score)
     verified: bool
     name: str  # human-readable candidate tag for logs/sidecars
+    hand_type: str = "dex1_1"
+    hand_side: str | None = None
+    ee_frame: str | None = None
+    grasp_type: str = "parallel_jaw"
+    wrist_position: np.ndarray | None = None
+    wrist_rotation: Rotation | None = None
+    thumb_dir: np.ndarray | None = None
+    qpos_pre: np.ndarray | None = None
+    qpos_grasp: np.ndarray | None = None
+    qpos_squeeze: np.ndarray | None = None
+    thumb_first_joints: int = 0
+    thumb_lead_ratio: float = 0.0
+    grip_fingers: tuple[str, ...] = ()
+    execution_mode: str = "parallel_jaw"
 
 
 def from_wxyz(quat_wxyz: Sequence[float]) -> Rotation:
@@ -158,15 +174,117 @@ class AffordancePlanner:
         max_approach_z: float = 0.15,
         obstacle_margin: float = 0.015,
     ):
-        if gripper_type not in GRIPPER_SPECS:
+        if gripper_type in GRIPPER_SPECS:
+            self.gripper_type = gripper_type
+            self.is_dexhand = False
+            self.spec: GripperSpec | None = GRIPPER_SPECS[gripper_type]
+            self.dex_spec: DexHandSpec | None = None
+        elif is_dexhand_gripper(gripper_type):
+            self.gripper_type = gripper_type
+            self.is_dexhand = True
+            self.spec = None
+            self.dex_spec = get_dexhand_spec(gripper_type)
+        else:
             raise ValueError(f"Unknown gripper_type={gripper_type!r}")
-        self.gripper_type = gripper_type
-        self.spec: GripperSpec = GRIPPER_SPECS[gripper_type]
         self.continuous_sym_samples = int(continuous_sym_samples)
         self.table_clear = float(table_clear)
         self.palm_clear = float(palm_clear)
         self.max_approach_z = float(max_approach_z)
         self.obstacle_margin = float(obstacle_margin)
+
+    def _plan_dexhand_grasps(
+        self,
+        affordance: dict[str, Any] | str | Path,
+        obj_pos: Sequence[float],
+        obj_quat_wxyz: Sequence[float],
+        *,
+        hand_side: str = "left",
+        scale: float | Sequence[float] = 1.0,
+        table_z: float | None = None,
+        part_tags: Sequence[str] | None = None,
+        exclude_tags: Sequence[str] | None = None,
+        prefer_tags: Sequence[str] | Mapping[str, float] | None = None,
+        grasp_types: Sequence[str] | None = None,
+        verified_only: bool = False,
+        skip_sim_failed: bool = True,
+        obstacles: Sequence[dict[str, Any]] | None = None,
+        ik_filter: Any = None,
+        top_k: int = 16,
+        sample_temperature: float = 0.0,
+        rng: np.random.Generator | None = None,
+    ) -> list[PlannedGrasp]:
+        from scripts.g1d import affordance_dexhand as dex_plan
+
+        assert self.dex_spec is not None
+        dex_ik: dex_plan.DexIKFilterFn | None = None
+        if ik_filter is not None:
+            try:
+                n_params = len(inspect.signature(ik_filter).parameters)
+            except (TypeError, ValueError):
+                n_params = 4
+            if n_params <= 3:
+
+                def dex_ik(wp: np.ndarray, wr: Rotation, _gt: str, w: float) -> tuple[bool, float]:
+                    return ik_filter(wp, wr, w)
+            else:
+                dex_ik = ik_filter
+
+        planner = dex_plan.DexHandAffordancePlanner(
+            hand=self.dex_spec,
+            continuous_sym_samples=self.continuous_sym_samples,
+            table_clear=self.table_clear,
+            max_approach_z=self.max_approach_z,
+            obstacle_margin=self.obstacle_margin,
+        )
+        dex_cands = planner.plan_grasps(
+            affordance,
+            obj_pos,
+            obj_quat_wxyz,
+            hand_side=hand_side,
+            scale=scale,
+            table_z=table_z,
+            part_tags=part_tags,
+            exclude_tags=exclude_tags,
+            prefer_tags=prefer_tags,
+            grasp_types=grasp_types,
+            verified_only=verified_only,
+            skip_sim_failed=skip_sim_failed,
+            obstacles=obstacles,
+            ik_filter=dex_ik,
+            top_k=top_k,
+            sample_temperature=sample_temperature,
+            rng=rng,
+        )
+        return [
+            PlannedGrasp(
+                grasp_id=c.grasp_id,
+                position=c.position,
+                rotation=c.rotation,
+                approach_dir=c.approach_dir,
+                closing_axis=c.closing_axis,
+                width=c.width,
+                part_tag=c.part_tag,
+                score=c.score,
+                base_score=c.base_score,
+                verified=c.verified,
+                name=c.name,
+                hand_type=c.hand_type,
+                hand_side=c.hand_side,
+                ee_frame=c.ee_frame,
+                grasp_type=c.grasp_type,
+                wrist_position=c.wrist_position,
+                wrist_rotation=c.wrist_rotation,
+                thumb_dir=c.thumb_dir,
+                qpos_pre=c.qpos_pre if c.qpos_pre is not None else c.preshape_qpos,
+                qpos_grasp=c.qpos_grasp if c.qpos_grasp is not None else c.target_qpos,
+                qpos_squeeze=c.qpos_squeeze if c.qpos_squeeze is not None else c.target_qpos,
+                thumb_first_joints=c.thumb_first_joints,
+                thumb_lead_ratio=c.thumb_lead_ratio,
+                grip_fingers=c.grip_fingers,
+                execution_mode=c.execution_mode,
+            )
+            for c in dex_cands
+        ]
 
     def plan_grasps(
         self,
@@ -174,21 +292,44 @@ class AffordancePlanner:
         obj_pos: Sequence[float],
         obj_quat_wxyz: Sequence[float],
         *,
+        hand_side: str = "left",
         scale: float | Sequence[float] = 1.0,
         table_z: float | None = None,
         part_tags: Sequence[str] | None = None,
         exclude_tags: Sequence[str] | None = None,
         prefer_tags: Sequence[str] | Mapping[str, float] | None = None,
+        grasp_types: Sequence[str] | None = None,
         verified_only: bool = False,
         skip_sim_failed: bool = True,
         prefer_yaw: float | None = None,
         obstacles: Sequence[dict[str, Any]] | None = None,
-        ik_filter: IKFilterFn | None = None,
+        ik_filter: Any = None,
         top_k: int = 16,
         sample_temperature: float = 0.0,
         rng: np.random.Generator | None = None,
     ) -> list[PlannedGrasp]:
         """Transform, filter, and rank local affordance grasps into world-frame candidates."""
+        if self.is_dexhand:
+            return self._plan_dexhand_grasps(
+                affordance,
+                obj_pos,
+                obj_quat_wxyz,
+                hand_side=hand_side,
+                scale=scale,
+                table_z=table_z,
+                part_tags=part_tags,
+                exclude_tags=exclude_tags,
+                prefer_tags=prefer_tags,
+                grasp_types=grasp_types,
+                verified_only=verified_only,
+                skip_sim_failed=skip_sim_failed,
+                obstacles=obstacles,
+                ik_filter=ik_filter,
+                top_k=top_k,
+                sample_temperature=sample_temperature,
+                rng=rng,
+            )
+        assert self.spec is not None
         data = load_affordance(affordance)
         raw_grasps = (data.get("grasps") or {}).get(self.gripper_type) or []
         if not raw_grasps:
@@ -670,7 +811,7 @@ def make_affordance_grasp_robot_class():
             self.affordance_label_policies: dict[str, dict[str, Any]] = {
                 str(k): dict(v) for k, v in (label_policies or {}).items()
             }
-            env_aff_dir = os.environ.get("BZF_AFFORDANCE_DIR", "").strip()
+            env_aff_dir = os.environ.get("OFW_AFFORDANCE_DIR", "").strip()
             resolved_aff_dir = affordance_dir if affordance_dir is not None else (env_aff_dir or None)
             self.affordance_dir = Path(resolved_aff_dir) if resolved_aff_dir is not None else None
             self.assets_root = Path(assets_root) if assets_root is not None else None
@@ -709,7 +850,7 @@ def make_affordance_grasp_robot_class():
                         sidecar2 = self.assets_root / Path(usd_path).parent / "affordance.json"
                         if sidecar2.is_file():
                             return load_affordance(sidecar2)
-                # Standard BanzhiFlywheel layout entry: category + category_idx
+                # Standard OpenFlywheel layout entry: category + category_idx
                 if cat is not None and idx is not None:
                     from env.global_configs import ASSETS_PATH, object_dir
 
@@ -735,7 +876,7 @@ def make_affordance_grasp_robot_class():
             return 1.0
 
         def _iter_rigid_entries(self) -> list[Mapping[str, Any]]:
-            # Canonical BanzhiFlywheel scene layout: env.scene_manager.config["env0"]["Rigid"] = {cat: [entry, ...]}
+            # Canonical OpenFlywheel scene layout: env.scene_manager.config["env0"]["Rigid"] = {cat: [entry, ...]}
             # Note: scene_manager.config uses omegaconf DictConfig/ListConfig (Mapping/Sequence, NOT dict/list).
             sm = getattr(self.env, "scene_manager", None)
             cfg = getattr(sm, "config", None)
@@ -1071,8 +1212,42 @@ def make_affordance_grasp_robot_class():
 AffordanceGraspRobot = make_affordance_grasp_robot_class()
 
 
-def pick_anything_affordance_actions(env):
-    """g1d_pick_anything using AffordanceGraspRobot (affordance.json first, v4.1 BBox fallback)."""
+def _resolve_dexhand_spec_for_env(env: Any):
+    """Return registered ``DexHandSpec`` if ``collect.robot_model(env)`` is a dexterous hand, else None."""
+    try:
+        from scripts.datagen import collect
+        from scripts.dexhands.hand_registry import get_dexhand_spec, is_dexhand_gripper
+
+        model = collect.robot_model(env)
+        if model and is_dexhand_gripper(model):
+            return get_dexhand_spec(model)
+    except Exception:
+        return None
+    return None
+
+
+def pick_anything_affordance_actions(
+    env,
+    *,
+    expert_mode: str | None = None,
+    info_out: dict[str, Any] | None = None,
+    verified_only: bool = False,
+):
+    """g1d_pick_anything via AffordanceGraspRobot (dex1_1) or multi-finger dexhand planner/closed-loop."""
+    spec = _resolve_dexhand_spec_for_env(env)
+    if spec is not None:
+        info = info_out if info_out is not None else {}
+        if spec.name.startswith("wuji"):
+            from scripts.g1d import affordance_wuji
+
+            return affordance_wuji.pick_anything_wuji_affordance_actions(
+                env, verified_only=verified_only, info_out=info, hand=spec, expert_mode=expert_mode
+            )
+        from scripts.g1d import affordance_dexhand
+
+        return affordance_dexhand.pick_anything_dexhand_affordance_actions(
+            env, verified_only=verified_only, info_out=info, hand=spec, expert_mode=expert_mode
+        )
     from scripts.g1d import scripted_demo as demo
 
     return demo.pick_anything_v4_actions(env, AffordanceGraspRobot)
@@ -1110,15 +1285,99 @@ def make_affordance_place_robot_class(task_name: str = "place"):
     return AffordancePlaceRobot
 
 
-def place_anything_affordance_actions(env):
-    """g1d_place_anything using AffordancePlaceRobot (part_tag-aware affordance grasp + v4.4 placing)."""
+def place_anything_affordance_actions(
+    env,
+    *,
+    expert_mode: str | None = None,
+    info_out: dict[str, Any] | None = None,
+    verified_only: bool = False,
+):
+    """g1d_place_anything via AffordancePlaceRobot (dex1_1) or multi-finger dexhand planner/closed-loop."""
+    spec = _resolve_dexhand_spec_for_env(env)
+    if spec is not None:
+        info = info_out if info_out is not None else {}
+        if spec.name.startswith("wuji"):
+            from scripts.g1d import affordance_wuji
+
+            return affordance_wuji.place_anything_wuji_affordance_actions(
+                env, kind="support", verified_only=verified_only, info_out=info, hand=spec, expert_mode=expert_mode
+            )
+        from scripts.g1d import affordance_dexhand
+
+        policy = TASK_PART_POLICIES["place"]
+        return affordance_dexhand.place_anything_dexhand_affordance_actions(
+            env,
+            kind="support",
+            verified_only=verified_only,
+            part_tags=policy["part_tags"],
+            exclude_tags=policy["exclude_tags"],
+            prefer_tags=policy["prefer_tags"],
+            info_out=info,
+            hand=spec,
+            expert_mode=expert_mode,
+        )
     from scripts.g1d import place_v42
 
     return place_v42.place_anything_actions(env, make_affordance_place_robot_class("place"))
 
 
-def put_anything_in_affordance_actions(env):
-    """g1d_put_anything_in using AffordancePutRobot (part_tag-aware affordance grasp + v4.4 placing)."""
+def put_anything_in_affordance_actions(
+    env,
+    *,
+    expert_mode: str | None = None,
+    info_out: dict[str, Any] | None = None,
+    verified_only: bool = False,
+):
+    """g1d_put_anything_in via AffordancePutRobot (dex1_1) or multi-finger dexhand planner/closed-loop."""
+    spec = _resolve_dexhand_spec_for_env(env)
+    if spec is not None:
+        info = info_out if info_out is not None else {}
+        if spec.name.startswith("wuji"):
+            from scripts.g1d import affordance_wuji
+
+            return affordance_wuji.put_anything_in_wuji_affordance_actions(
+                env, verified_only=verified_only, info_out=info, hand=spec, expert_mode=expert_mode
+            )
+        from scripts.g1d import affordance_dexhand
+
+        policy = TASK_PART_POLICIES["put"]
+        return affordance_dexhand.put_anything_in_dexhand_affordance_actions(
+            env,
+            verified_only=verified_only,
+            part_tags=policy["part_tags"],
+            exclude_tags=policy["exclude_tags"],
+            prefer_tags=policy["prefer_tags"],
+            info_out=info,
+            hand=spec,
+            expert_mode=expert_mode,
+        )
     from scripts.g1d import place_v42
 
     return place_v42.place_anything_actions(env, make_affordance_place_robot_class("put"))
+
+
+def handover_anything_affordance_actions(
+    env,
+    *,
+    expert_mode: str | None = None,
+    info_out: dict[str, Any] | None = None,
+    verified_only: bool = False,
+):
+    """g1d_handover_anything dispatch for registered dexterous hands (or legacy dex1_1)."""
+    spec = _resolve_dexhand_spec_for_env(env)
+    if spec is not None:
+        info = info_out if info_out is not None else {}
+        if spec.name.startswith("wuji"):
+            from scripts.g1d import affordance_wuji
+
+            return affordance_wuji.handover_anything_wuji_affordance_actions(
+                env, verified_only=verified_only, info_out=info, hand=spec, expert_mode=expert_mode
+            )
+        from scripts.g1d import affordance_dexhand
+
+        return affordance_dexhand.handover_anything_dexhand_affordance_actions(
+            env, verified_only=verified_only, info_out=info, hand=spec, expert_mode=expert_mode
+        )
+    from scripts.g1d import scripted_demo as demo
+
+    return demo.handover_anything_actions(env)

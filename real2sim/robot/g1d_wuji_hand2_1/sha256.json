@@ -1,6 +1,7 @@
 {
-  "input_sha256.json": "6a39c09e4ad8820bb1c00061a3b1d10af296886894660f32427f4fd010e9039f",
+  "input_sha256.json": "68fc11b2138596ff5de8672635cdee6e41578506d0e8d0e92dd42a711f3d9664",
   "left_robot_config.yml": "a773212d3ad897f4fffd9b5bc39dd32b71cb75e86fcc90f0ee5f5480e468d5c0",
+  "meshes/adapter/wuji_bridge_flange_13mm.STL": "c0a6f29600df25eb3ae6c9222f1fe361db85b8dca05af557dd326fdc03bc1df0",
   "meshes/g1d/m_005fb67fbd3e_head_link.STL": "005fb67fbd3eff94aa8bf4a6e83238174e9f91b6721f7111594322f223724411",
   "meshes/g1d/m_031fb6edebed_LZ_it_Link.STL": "031fb6edebed09abb62fcff327bfaaa22ab0488e61e252bc5c82581106c7e35d",
   "meshes/g1d/m_10c28c57b042_LZ_ot_Link.STL": "10c28c57b042263080dcf5b508da7142f156c6d3e696fc8a0bc59ded81287910",
@@ -70,8 +71,8 @@
   "meshes/right/m_e853df255f8d_r_ring_finger_distal.STL": "e853df255f8d3cb1fcdb6c11ef09d91c14e70881efc193980782ad0f0a5f0d53",
   "meshes/right/m_ece3f36af8ed_r_wrist.STL": "ece3f36af8ed61079d0061dd9d9b11e5eae76ce9640287d0975c1522f8731fc6",
   "meshes/right/m_f57f246a820a_r_thumb_distal.STL": "f57f246a820aac32a693e86f3dd418912ccc37cc434ac5db841270c095f6a135",
-  "model_contract.json": "8b87590d50e33517e75982e77fb1b4f916c01bd2ca872646d933d7f3e7e50c41",
+  "model_contract.json": "f1bc978e26bd626a5f9a157701ff3387b10ab6c65a83c0af8e6fdf2cd7ed0184",
   "right_robot_config.yml": "cd32e32493e31821a87b1cd99cae7d6b2e1a719d3524373ca9284fca393128b0",
-  "robot.urdf": "45a6752afe1b4cf530489ec4b065b5ad2ee3ec7682e34907d89bee951eec517d",
+  "robot.urdf": "a50eb70dd5db44d0831803debdfc471719c2d9fdcb621620ff3b0d203fab6cee",
   "vendor_dynamics.json": "e09899db39b16fc4f62ff16595a6153913d077b64161dc1cb42685c8caf40617"
 }

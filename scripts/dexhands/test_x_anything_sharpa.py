@@ -152,7 +152,7 @@ def _make_fake_env(target_pos=(-0.12, -0.42, 0.80), target_size=(0.05, 0.05, 0.1
 class SharpaPoolTests(unittest.TestCase):
     def test_committed_pool_size_commercial_and_primitives(self):
         pool = sxa.load_pool()
-        self.assertGreaterEqual(len(pool), 80)
+        self.assertGreaterEqual(len(pool), 75)
         self.assertLessEqual(len(pool), 120)
         prims = {o["primitive"] for o in pool}
         self.assertEqual(prims, set(sxa.PRIMITIVES))

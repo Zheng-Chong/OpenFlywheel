@@ -3,7 +3,7 @@
 `Articulation` assets.
 
 - plastic_bottle/00000: Real2Sim platform registration real2sim/objects/Clutter/plastic_bottle/00000 (spec.json, by
-  徐鹤鸣, 2026-10-23 10:54:15): 农夫山泉 550 ml bottle, transparent, red-and-white label, static friction 0.35,
+  contributor, 2026-10-23 10:54:15): 农夫山泉 550 ml bottle, transparent, red-and-white label, static friction 0.35,
   开口直径 29.8 mm, 底部直径 64.7 mm (measured). The user added on 2026-10-23: 总高 227 mm without cap, empty mass
   18 g (the registered 328 g included water; modelled empty, cap included), 开口直径 is the outer diameter. Shoulder,
   neck finish, label band, grip grooves and the cap are estimated from the four photos. The registration asked for the
@@ -11,7 +11,7 @@
 - plastic_bottle/00001-00005: generalization variants of 00000 (not measured; colour, material, size and shape differ):
   380 ml mini, 1 L tall, frosted rounded-square, green waisted grip bottle, amber wide-mouth juice bottle.
 - plastic_bottle/00006: Real2Sim platform registration real2sim/objects/Clutter/plastic_bottle/00006 (spec.json, by
-  徐鹤鸣, 2026-10-28 11:08:58): 东方树叶 500 ml square tea bottle, transparent with a label, 33 g with its cap,
+  contributor, 2026-10-28 11:08:58): 东方树叶 500 ml square tea bottle, transparent with a label, 33 g with its cap,
   瓶口外径 39.6 mm, 瓶身边长 62.2 mm (measured); 高度 205 mm with the cap (the registration says 20.5 mm, the user
   confirmed 205 on 2026-10-28, and asked for the real cap, removable). Built by TeaBottle from the four photos
   (estimated): chamfered-square body, short shoulder, long wide round neck, clear ribbed cap with a white top, round
@@ -20,7 +20,7 @@
 - plastic_bottle/00007-00012: generalization variants of 00006 (not measured; label, colour, material, size and shape
   differ; same construction and finish, so the 00006 cap fits all of them).
 - plastic_bottle/00013: Real2Sim platform registration real2sim/objects/Clutter/plastic_bottle/00013 (spec.json, by
-  徐鹤鸣, 2026-10-28 14:28:39): unlabelled transparent PP bottle with an oval body, 65 g with its cap, 开口外径
+  contributor, 2026-10-28 14:28:39): unlabelled transparent PP bottle with an oval body, 65 g with its cap, 开口外径
   40.1 mm, 短边 70 mm, 长边 104.1 mm (measured); removable cap requested. Built by OvalBottle from the three photos
   (estimated): height 235 mm with the cap, superellipse section narrowing towards the rounded bottom edge, broad
   shoulder into a short round neck, star push-up, pebbled wall (normal map), wide translucent white ribbed cap.

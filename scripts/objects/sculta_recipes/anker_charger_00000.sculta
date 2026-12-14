@@ -1,0 +1,111 @@
+# OpenFlywheel Real2Sim A/B Benchmark Recipe: Rigid/wireless_charger/00000 (v2 — zero-critique)
+# Anker 3-in-1 Cube with MagSafe (Y1811), deployed state calibrated from 5 multi-view photos (IMG_5236..IMG_5240).
+# Frame: Z-up, mm; Front = -Y (MagSafe pad & ANKER logo), Back = +Y (USB-C & LED), Right = +X (Apple Watch drawer).
+# Compatible with Sculta CLI v0.4.6 (--scene --strict --critique).
+
+units("mm")
+
+# ---- Parametric dimensions (mm, estimated from Y1811 spec + 5-view photo ratios) ----
+CUBE_W = 60.0
+CUBE_D = 60.0
+CUBE_H = 50.0
+CHAMF_V = 2.2
+CHAMF_H = 1.3
+
+LID_W = 60.0
+LID_D = 60.0
+LID_T = 13.0
+LID_DEG = 55.0
+LID_CY = -23.78
+LID_CZ = 71.43
+
+TRAY_IN = 6.0
+TRAY_OUT = 38.0
+TRAY_L = TRAY_IN + TRAY_OUT
+TRAY_W = 38.0
+TRAY_H = 11.5
+TRAY_Z0 = 32.0
+TRAY_ZC = TRAY_Z0 + TRAY_H / 2.0
+PUCK_R = 14.5
+PUCK_X = CUBE_W / 2.0 + TRAY_OUT / 2.0
+
+# ---- 1. Main Cube Base (model) with real boolean recesses ----
+_base_raw = box(CUBE_W, CUBE_D, CUBE_H) | bevel(vertical, CHAMF_V, segs=1) | bevel(top_rim, CHAMF_H, segs=1) | bevel(bottom_rim, CHAMF_H, segs=1) | align_z0(0.0)
+
+# Top inset AirPods charging deck recess (54 x 54 x 1.2 mm)
+_top_recess = box(54.0, 54.0, 2.4) | bevel(vertical, 2.0, segs=1) | move(0.0, 0.0, CUBE_H)
+
+# Front upper hinge pocket recess (28 x 14 x 10.5 mm at -Y upper edge, visible below tilted lid in front view)
+_hinge_pocket = box(28.0, 14.0, 10.5) | move(0.0, -CUBE_D / 2.0 + 4.0, CUBE_H - 4.25)
+
+# Right-face Apple Watch drawer slot recess (+X face, flush depth = TRAY_IN)
+_tray_slot = box(TRAY_IN + 4.0, TRAY_W + 0.6, TRAY_H + 0.6) | move(CUBE_W / 2.0 - TRAY_IN / 2.0 + 2.0, 0.0, TRAY_ZC)
+
+# Back-face USB-C pill port recess (+Y face, z = 6.5 mm, 9.2 x 3.4 mm)
+_usbc_mid = box(5.8, 8.0, 3.4) | move(0.0, CUBE_D / 2.0 - 1.0, 6.5)
+_usbc_l = cyl(1.7, 8.0, segs=16, axis=y) | move(-2.9, CUBE_D / 2.0 - 1.0, 6.5)
+_usbc_r = cyl(1.7, 8.0, segs=16, axis=y) | move(2.9, CUBE_D / 2.0 - 1.0, 6.5)
+_usbc_cut = _usbc_mid | add(_usbc_l) | add(_usbc_r)
+
+# Back-face LED status pinhole (+Y face, z = 41.5 mm, D = 2.2 mm, deep dark pinhole)
+_led_cut = cyl(1.1, 6.0, segs=16, axis=y) | move(0.0, CUBE_D / 2.0 - 1.5, 41.5)
+
+# Front-face subtle debossed ANKER wordmark (-Y face, z = 18 mm)
+_anker_txt = text3d("ANKER", height=5.2, depth=1.0) | rot(90.0, 0.0, 0.0) | align(x, center, 0.0) | align(z, center, 18.0) | align(y, max, -CUBE_D / 2.0 + 0.35)
+
+model = _base_raw | cut(_top_recess) | cut(_hinge_pocket) | cut(_tray_slot) | cut(_usbc_cut) | cut(_led_cut) | cut(_anker_txt) | mat("AnkerSpaceGrey", color=(0.29, 0.30, 0.33), metallic=0.35, roughness=0.38)
+
+# Top matte charcoal AirPods pad seated flush in top recess
+_airpods_deck = box(53.6, 53.6, 1.0) | bevel(vertical, 1.8, segs=1) | align_z0(CUBE_H - 1.2)
+airpods_pad = _airpods_deck | cut(_hinge_pocket) | mat("CharcoalPad", color=(0.18, 0.19, 0.21), metallic=0.05, roughness=0.58)
+
+# USB-C internal dark-blue connector tongue seated flush inside back USB-C cavity
+usbc_tongue = box(5.4, 3.0, 1.0) | move(0.0, CUBE_D / 2.0 - 3.5, 6.5) | mat("UsbCBlue", color=(0.14, 0.38, 0.68), metallic=0.10, roughness=0.35)
+
+# ---- 2. Tilted MagSafe Phone Charging Pad (55 deg) ----
+_lid_raw = box(LID_W, LID_D, LID_T) | bevel(vertical, CHAMF_V, segs=1) | bevel(top_rim, CHAMF_H, segs=1) | bevel(bottom_rim, CHAMF_H, segs=1)
+
+# Front MagSafe ring: shallow outer boundary groove + 64 deeper radial serration flutes + center silicone pad recess
+_ring_outer_groove = pipe(26.6, 25.8, 1.0, segs=48) | move(0.0, 0.0, LID_T / 2.0 + 0.1)
+_ring_inner_groove = pipe(22.4, 21.6, 1.0, segs=48) | move(0.0, 0.0, LID_T / 2.0 + 0.1)
+_center_recess = cyl(21.6, 1.0, segs=48) | move(0.0, 0.0, LID_T / 2.0)
+_serration = box(0.45, 3.6, 1.0) | move(0.0, 24.1, LID_T / 2.0 + 0.05) | radial(64, r=0.0, axis=z)
+# Back mirror-gloss backplate recess on -Z face (local underside)
+_back_recess = box(51.0, 51.0, 1.6) | bevel(vertical, 2.0, segs=1) | move(0.0, 0.0, -LID_T / 2.0)
+
+_lid_world = _lid_raw | cut(_ring_outer_groove) | cut(_ring_inner_groove) | cut(_center_recess) | cut(_serration) | cut(_back_recess) | rot(LID_DEG, 0.0, 0.0) | move(0.0, LID_CY, LID_CZ)
+magsafe_lid = _lid_world | mat("AnkerSpaceGrey", color=(0.29, 0.30, 0.33), metallic=0.35, roughness=0.38)
+
+# Matte silicone center MagSafe disk + connected glossy dark Anker lightning bolt emblem seated flush on top
+_bolt_a = box(1.8, 5.4, 0.22) | rot(0.0, 0.0, -28.0) | move(-0.55, 1.1, LID_T / 2.0 + 0.11)
+_bolt_b = box(1.8, 5.4, 0.22) | rot(0.0, 0.0, -28.0) | move(0.55, -1.1, LID_T / 2.0 + 0.11)
+_bolt_bridge = box(1.4, 2.2, 0.22) | move(0.0, 0.0, LID_T / 2.0 + 0.11)
+_bolt_icon = _bolt_a | add(_bolt_b) | add(_bolt_bridge)
+magsafe_pad = cyl(21.5, 0.5, segs=48) | move(0.0, 0.0, LID_T / 2.0 - 0.25) | rot(LID_DEG, 0.0, 0.0) | move(0.0, LID_CY, LID_CZ) | mat("CharcoalPad", color=(0.21, 0.22, 0.25), metallic=0.05, roughness=0.58)
+magsafe_bolt = _bolt_icon | rot(LID_DEG, 0.0, 0.0) | move(0.0, LID_CY, LID_CZ) | mat("GlossyAccent", color=(0.07, 0.07, 0.08), metallic=0.65, roughness=0.18)
+
+# Glossy smoked mirror-black metallic underside plate of the lid
+_backplate_world = box(50.6, 50.6, 0.8) | bevel(vertical, 1.8, segs=1) | move(0.0, 0.0, -LID_T / 2.0 + 0.4) | rot(LID_DEG, 0.0, 0.0) | move(0.0, LID_CY, LID_CZ)
+lid_backplate = _backplate_world | mat("MirrorBlack", color=(0.14, 0.15, 0.17), metallic=0.88, roughness=0.06)
+
+# ---- 3. Metallic Hinge Bracket trimmed cleanly flush between base pocket and lid underside ----
+_hinge_base = box(24.0, 9.0, 6.0) | move(0.0, -24.5, CUBE_H - 2.0)
+_hinge_arm = box(24.0, 7.0, 10.0) | rot(LID_DEG, 0.0, 0.0) | move(0.0, -25.8, 52.0)
+_hinge_screws = cyl(1.1, 1.4, segs=12, axis=y) | move(-7.0, -20.2, 48.2) | array(3, (7.0, 0.0, 0.0))
+hinge_bracket = _hinge_base | add(_hinge_arm) | add(_hinge_screws) | cut(_lid_world) | cut(_backplate_world) | cut(model) | mat("DarkHingeMetal", color=(0.09, 0.095, 0.105), metallic=0.75, roughness=0.25)
+
+# ---- 4. Extended Apple Watch Charging Drawer + Concave White Puck ----
+_tray_raw = box(TRAY_L, TRAY_W, TRAY_H) | bevel(vertical, 1.0, segs=1) | bevel(top_rim, 0.6, segs=1) | bevel(bottom_rim, 0.6, segs=1) | move(CUBE_W / 2.0 - TRAY_IN + TRAY_L / 2.0, 0.0, TRAY_ZC)
+_puck_recess = cyl(PUCK_R + 0.15, 2.4, segs=40) | move(PUCK_X, 0.0, TRAY_Z0 + TRAY_H - 0.8)
+watch_tray = _tray_raw | cut(_puck_recess) | mat("AnkerSpaceGrey", color=(0.29, 0.30, 0.33), metallic=0.35, roughness=0.38)
+
+# Concave glossy white Apple Watch magnetic puck seated flush in tray recess
+watch_puck = revolve([
+    (0.0, 0.0),
+    (PUCK_R, 0.0),
+    (PUCK_R, 1.7),
+    (PUCK_R - 0.8, 2.0),
+    (PUCK_R - 2.6, 2.0),
+    (PUCK_R - 4.0, 1.5),
+    (0.0, 1.2)
+], segs=40) | move(PUCK_X, 0.0, TRAY_Z0 + TRAY_H - 2.0) | mat("WatchPuckWhite", color=(0.93, 0.93, 0.91), metallic=0.0, roughness=0.14)

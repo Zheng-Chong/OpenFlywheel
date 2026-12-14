@@ -14,8 +14,9 @@ dimensions of the README (§三 分级泛化评测集), each at a level L0 (twin
               scaled ±15%; L3 evaluation cups only (cups.json split), half of them scaled past the training range;
               the bean count a share of the smaller cup's capacity, wider with the level; red beans at L0, red,
               mung or black beans above
-    camera    L0 as configured; L1 image brightness / contrast / saturation ±10%; L2 extrinsics (head ±1 cm / ±2 deg,
-              wrists ±0.5 cm / ±2 deg), image ±25% and noise; L3 extrinsics past that, blur, over- or underexposure
+    camera    L0 as configured; L1 image brightness / contrast / saturation ±8%; L2 extrinsics (head ±1 cm / ±2 deg,
+              wrists ±0.5 cm / ±2 deg), image ±15% and noise; L3 extrinsics past that, mild blur (0.35-0.90 px),
+              or photorealistic over-/underexposure (brightness 1.19-1.28 / 0.70-0.80)
     language  L0 the canonical instruction with the short names (side names when the cups look alike); L1 any
               training template, a short or middle name or the side; L2 any name level, a same-kind distractor cup
               the names must tell apart; L3 held-out templates, a distractor differing in one attribute only
@@ -82,12 +83,7 @@ INSTRUCTIONS = ROOT / "real2sim" / "tasks" / TASK / "instructions.json"
 # (scripts/datagen/grasp_exam.py): copied into the layout entries ("grasp"), read by scripted_demo.plus_actions;
 # the cups under "drop" ({id: reason}) are never drawn
 GRASPS = ROOT / "real2sim" / "tasks" / TASK / "grasps.json"
-SCENES = {
-    "g1d": "real_scene4_school",
-    "g1d_school": "real_scene4_school",
-    "g1d_shenzhen_lab": "real_scene4_school",
-    "g1d_lab": "real_scene4_school",
-}
+SCENES = {"g1d": "real_scene1_office", "g1d_shenzhen_lab": "real_scene5_shenzhen_lab", "g1d_lab": "real_scene3_lab"}
 TRAIN_SCENES, HELD_SCENE, TWIN_SCENE = ("g1d", "g1d_shenzhen_lab"), "g1d_lab", "g1d"
 TEMPLATE = "Eval_Layout/RoboDojo/{scene}/0/g1d_pour_beans_cup_to_cup_0.json"  # the twin cups on each scene's desk
 TRAIN_MIX = (0.1, 0.3, 0.6)  # chance of L0 / L1 / L2 per dimension in a training layout
@@ -136,6 +132,14 @@ LIGHTS = {  # level -> (count, intensity factor, colour temperature K)
     1: ((1, 1), (0.1, 0.4), (4500, 6500)),
     2: ((1, 3), (0.2, 1.0), (3500, 7500)),
     3: ((2, 4), (0.2, 1.5), (2700, 9000)),
+}
+# Per-scene additive-light attenuation for bright enclosed rooms whose base lighting already exposes matte-white
+# surfaces cleanly at L0 (e.g. real_scene5_shenzhen_lab). Maps scene key / Room category / real2sim scene folder ->
+# (intensity_scale, total_intensity_cap); unlisted scenes keep 1.0x unscaled LIGHT_REF.
+SCENE_LIGHT_LIMITS = {
+    "g1d_shenzhen_lab": (0.15, 10000.0),
+    "real_scene5_shenzhen_lab": (0.15, 10000.0),
+    "real_scene5": (0.15, 10000.0),
 }
 SWAP = 0.7  # chance a surface gets a new material (L2, L3)
 CLUTTER = {2: (2, 4), 3: (6, 10)}
@@ -187,8 +191,13 @@ EXTRINSIC = {  # level -> {camera group: ((pos low, high) m, (ori low, high) deg
     2: {"head": ((0.0, 0.01), (0.0, 2.0)), "wrist": ((0.0, 0.005), (0.0, 2.0))},
     3: {"head": ((0.01, 0.02), (2.0, 5.0)), "wrist": ((0.005, 0.01), (2.0, 4.0))},
 }
-IMAGE = {1: 0.1, 2: 0.25, 3: 0.25}  # brightness / contrast / saturation factor 1 ± this
-NOISE = {2: (0.0, 0.02), 3: (0.02, 0.04)}
+IMAGE = {1: 0.08, 2: 0.15, 3: 0.20}  # brightness / contrast / saturation factor 1 ± this
+NOISE = {2: (0.002, 0.008), 3: (0.010, 0.016)}
+BLUR = (0.35, 0.90)  # L3 Gaussian blur sigma (px): mild realistic defocus, never washes out scene details
+EXPOSURE = {  # L3 brightness rings: strictly disjoint from L2 [0.85, 1.15], photorealistic (no whiteout / blackout)
+    "over": (1.19, 1.28),
+    "under": (0.70, 0.80),
+}
 
 # language
 SIDE = {"zh": ("左边的{}", "右边的{}"), "en": ("the {} on the left", "the {} on the right")}
@@ -298,10 +307,10 @@ def handle_yaw(rng, cup, out, level, by_handle=False, base_yaw=0.0):
 
 def lift_of(scene):
     """The robot's lift (m, the sum of its two stages) in the scene's robot config."""
-    cfg_path = ROOT / "env_cfg" / "robot" / f"{scene}.yml"
-    if not cfg_path.is_file():
-        cfg_path = ROOT / "env_cfg" / "robot" / "g1d_school.yml"
-    text = cfg_path.read_text()
+    path = ROOT / "env_cfg" / "robot" / f"{scene}.yml"
+    if not path.exists():
+        path = ROOT / "env_cfg" / "robot" / "g1d.yml"
+    text = path.read_text()
     return sum(float(v) for v in re.findall(r"LZ_\w+_Joint:\s*([-\d.eE]+)", text))
 
 
@@ -537,10 +546,33 @@ def draw_materials(rng, scene, level):
     return out
 
 
-def draw_lights(rng, level):
-    """(Light section or None, record) of `level`'s extra lights above the desk."""
+def scene_light_limit(scene):
+    """(intensity_scale, total_intensity_cap) for `scene`; None or unlisted scenes keep (1.0, None)."""
+    if not scene:
+        return 1.0, None
+    name = Path(scene).name
+    for ext in (".yml", ".yaml"):
+        if name.endswith(ext):
+            name = name[: -len(ext)]
+            break
+    if name in SCENE_LIGHT_LIMITS:
+        return SCENE_LIGHT_LIMITS[name]
+    for key, limit in SCENE_LIGHT_LIMITS.items():
+        if name.startswith(f"{key}_"):
+            return limit
+    return 1.0, None
+
+
+def draw_lights(rng, level, scene=None):
+    """(Light section or None, record) of `level`'s extra lights above the desk.
+
+    When `scene` matches `SCENE_LIGHT_LIMITS` (bright enclosed rooms such as `g1d_shenzhen_lab`),
+    per-light intensities are scaled and multi-light totals are proportionally capped without changing
+    the RNG draw sequence. `scene=None` keeps the unscaled behavior for backward compatibility.
+    """
     if not level:
         return None, []
+    scale, total_cap = scene_light_limit(scene)
     (low, high), power, temp = LIGHTS[level]
     out, record = {}, []
     for n in range(rng.randint(low, high)):
@@ -548,7 +580,7 @@ def draw_lights(rng, level):
         pos = [round(rng.uniform(*r), 3) for r in LIGHT_BOX]
         ori = [round(rng.uniform(-LIGHT_TILT, LIGHT_TILT), 1) for _ in range(2)] + [0.0]
         t = round(rng.uniform(*temp))
-        intensity = round(LIGHT_REF * rng.uniform(*power), 1)
+        intensity = round(LIGHT_REF * scale * rng.uniform(*power), 1)
         shape = {k: [v := round(rng.uniform(*r), 3), v] for k, r in LIGHT_SHAPE[kind].items()}
         out[f"light_{n}"] = {
             "types": kind,
@@ -560,6 +592,20 @@ def draw_lights(rng, level):
             kind: {"intensity_range": [intensity, intensity], **shape},
         }
         record.append({"type": kind, "pos": pos, "intensity": intensity, "temperature": t})
+    if total_cap is not None and record:
+        total = sum(r["intensity"] for r in record)
+        if total > total_cap:
+            factor = total_cap / total
+            for n, rec in enumerate(record):
+                capped = round(rec["intensity"] * factor, 1)
+                rec["intensity"] = capped
+                out[f"light_{n}"][rec["type"]]["intensity_range"] = [capped, capped]
+            excess = round(sum(r["intensity"] for r in record) - total_cap, 1)
+            if excess > 0:
+                brightest = max(range(len(record)), key=lambda i: record[i]["intensity"])
+                capped = round(max(0.0, record[brightest]["intensity"] - excess), 1)
+                record[brightest]["intensity"] = capped
+                out[f"light_{brightest}"][record[brightest]["type"]]["intensity_range"] = [capped, capped]
     return out, record
 
 
@@ -583,9 +629,9 @@ def draw_camera(rng, level):
     if level == 3:
         effect = rng.choice(("blur", "over", "under"))
         if effect == "blur":
-            img["blur"] = round(rng.uniform(1.0, 2.5), 2)
+            img["blur"] = round(rng.uniform(*BLUR), 2)
         else:
-            img["brightness"] = round(rng.uniform(1.35, 1.6) if effect == "over" else rng.uniform(0.45, 0.65), 3)
+            img["brightness"] = round(rng.uniform(*EXPOSURE[effect]), 3)
     img["seed"] = rng.randrange(2**31)
     return cam, img
 
@@ -639,8 +685,8 @@ class Generator:
             self.packs[kind] = dict(np.load(Path(self.assets) / BEAN_PACK.format(kind=kind)))
         return self.packs[kind]
 
-    def lights(self, rng, level):
-        return draw_lights(rng, level)
+    def lights(self, rng, level, scene=None):
+        return draw_lights(rng, level, scene=scene)
 
     def camera(self, rng, level):
         return draw_camera(rng, level)
@@ -761,7 +807,7 @@ class Generator:
         fill = rng.uniform(*(fill_range or FILL[lv["object"]]))
         beans = bean_count(pack, ca["cavity"], sa, cb["cavity"], sb, fill, yaw)
 
-        lights, light_record = self.lights(rng, 0 if "lights" in fixed else lv["visual"])
+        lights, light_record = self.lights(rng, 0 if "lights" in fixed else lv["visual"], scene=scene)
         if lights:
             layout["Light"] = lights
         camera, imaging = self.camera(rng, lv["camera"])

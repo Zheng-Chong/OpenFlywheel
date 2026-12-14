@@ -15,7 +15,7 @@
     "size": true,
     "shape": true
   },
-  "updated_by": "徐鹤鸣",
+  "updated_by": "contributor",
   "updated_at": "2026-10-28 14:28:39",
   "reference_source": "实物",
   "mass_policy": "measured",
@@ -26,7 +26,7 @@
   "modeling_confirmation": {
     "version": "real-object-v1",
     "revision": "9d65c466bb228d6fdf92a96bebade2b30188e5bef718135eb60f5779f9aec34a",
-    "by": "徐鹤鸣",
+    "by": "contributor",
     "at": 1793168919.260992
   }
 }

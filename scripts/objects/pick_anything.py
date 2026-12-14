@@ -55,7 +55,7 @@ SAME_FAMILY = 0.5
 # m, env frame of the g1d office: the target where the hands grip well (g1d_general_pickup's layouts, y -0.48 ..
 # -0.33, gave 100% expert success; blocks further out than |x| 0.19 or y -0.37 were gripped at the edge of reach,
 # build_asset.SCATTER_X/Y), the distractors around it. |x| at least TARGET_MID_GAP and y above -0.47: within 7 cm
-# of the midline and nearer than -0.46 the expert gripped 44% and 47% against 72-80% elsewhere (5090-2, 11-11, 67)
+# of the midline and nearer than -0.46 the expert gripped 44% and 47% against 72-80% elsewhere (gpu-node, 11-11, 67)
 TARGET_X, TARGET_Y, TARGET_MID_GAP = (-0.19, 0.19), (-0.47, -0.36), 0.04
 SPREAD_X, SPREAD_Y = (-0.28, 0.28), (-0.53, -0.30)
 TARGET_GAP, GAP = 0.04, 0.01  # m between footprint circles: round the target (the open fingers), between the others
@@ -92,7 +92,8 @@ def scan(
     commercial_only=False,
     exclude_multi_body=False,
     exclude_unvalidated=False,
-    dedup_sand3d_simready=False,
+    dedup_sand3d_simready=True,
+    exclude_sand3d=True,
 ):
     """Pool objects of the library at `assets`: [{cat, idx, family, size, mass}], one per (cat, idx) (the first
     library that has it, as env.global_configs.object_dir), sorted."""
@@ -114,6 +115,8 @@ def scan(
             if exclude_multi_body and src.get("physics_kind") == "multi_body":
                 continue
             if exclude_unvalidated and src.get("runtime_validated") is False:
+                continue
+            if exclude_sand3d and key[0].startswith("sand3d_"):
                 continue
             if dedup_sand3d_simready and src.get("dataset") == "Sandflow/sand3d-simready":
                 continue
@@ -331,10 +334,17 @@ def main():
     p.add_argument(
         "--dedup-sand3d-simready",
         action="store_true",
-        help="exclude low-fidelity Sandflow/sand3d-simready 64-vertex hull duplicates",
+        default=True,
+        help="exclude low-fidelity Sandflow/sand3d-simready 64-vertex hull duplicates (default: enabled)",
+    )
+    p.add_argument(
+        "--keep-sand3d-simready",
+        action="store_true",
+        help="keep Sandflow/sand3d-simready duplicates instead of using original textured SimReady assets",
     )
     p.add_argument("--release", type=int, default=None, help="asset library release number to record in metadata")
     args = parser.parse_args()
+    dedup_s3d = not args.keep_sand3d_simready
     rules = AFFORDANCE_POOL_RULES if args.affordance_rules else POOL_RULES
     found = scan(
         args.assets,
@@ -342,7 +352,7 @@ def main():
         commercial_only=args.commercial,
         exclude_multi_body=args.exclude_multi_body,
         exclude_unvalidated=args.exclude_unvalidated,
-        dedup_sand3d_simready=args.dedup_sand3d_simready,
+        dedup_sand3d_simready=dedup_s3d,
     )
     if args.commercial:
         found = commercial(found)
@@ -354,7 +364,7 @@ def main():
         payload["exclude_multi_body"] = True
     if args.exclude_unvalidated:
         payload["exclude_runtime_unvalidated"] = True
-    if args.dedup_sand3d_simready:
+    if dedup_s3d:
         payload["dedup_sand3d_simready"] = True
     if args.release is not None:
         payload["release"] = args.release

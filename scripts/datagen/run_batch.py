@@ -13,6 +13,8 @@ Started together on an H20, about half of them hang at the first camera capture;
 --start-timeout is killed and its chunk queued again, up to 3 times.
 Workers end an episode once it can no longer be accepted (scripts/datagen/early_abort.py) unless --no-early-abort;
 collection_config.json records which ("early_abort"), and --resume of a run without it runs episodes to the end.
+On a dexterous-hand env cfg only the optimized dexhand experts run (scripts/datagen/dexhand_policy.py; overrides
+--allow-legacy-dexhand / --allow-baseline-expert); the decision is recorded under "dexhand" and kept on --resume.
 --annotate [labels] has the workers record per-frame boxes and grasp points (collect.py --annotate), kept on --resume.
 
 Usage (Isaac env python, repo root):
@@ -39,7 +41,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from env.global_configs import object_dir  # noqa: E402
 from env.observation_manager.vision_utils import parse_heatmap_hw  # noqa: E402
-from scripts.datagen import experts  # noqa: E402
+from scripts.datagen import dexhand_policy, experts  # noqa: E402
 from scripts.datagen.collect import SECTIONS, code_revision, layout_dir, layout_files, load_yaml, sha256  # noqa: E402
 from scripts.datagen.layout_pool import LayoutPool  # noqa: E402
 
@@ -269,6 +271,8 @@ def main():
     parser.add_argument("--plugin", help="collect.py --plugin: another plugin of the task")
     parser.add_argument("--expert", help="collect.py --expert: expert version of the task (experts.json), e.g. v2")
     parser.add_argument("--no-early-abort", action="store_true", help="collect.py --no-early-abort")
+    parser.add_argument("--allow-legacy-dexhand", action="store_true", help="collect.py --allow-legacy-dexhand")
+    parser.add_argument("--allow-baseline-expert", action="store_true", help="collect.py --allow-baseline-expert")
     parser.add_argument(
         "--annotate", nargs="?", const="target", help="collect.py --annotate: per-frame boxes and grasp point"
     )
@@ -331,10 +335,34 @@ def main():
         config["record_tactile"] = args.record_tactile
         config.setdefault("resumed_unix", []).append(time.time())
         expert_version(args)
+        # Runs from before dexhand_policy.py keep their plugin; newer runs keep their expert mode and overrides.
+        prior = config.get("dexhand")
+        if prior is None:
+            args.allow_legacy_dexhand = True
+        else:
+            args.allow_legacy_dexhand = args.allow_legacy_dexhand or prior["overrides"].get("allow_legacy_dexhand")
+            args.allow_baseline_expert = args.allow_baseline_expert or prior["overrides"].get("allow_baseline_expert")
+            os.environ[dexhand_policy.EXPERT_MODE_ENV] = prior["expert_mode"]
+        config["dexhand"] = dexhand_policy.enforce(
+            args.task,
+            args.plugin,
+            args.env_cfg,
+            prefix="[run_batch]",
+            allow_legacy=args.allow_legacy_dexhand,
+            allow_baseline=args.allow_baseline_expert,
+        ).record()
     else:
         if None in (args.task, args.env_cfg, args.candidates, args.shards, args.target):
             parser.error("--task, --env-cfg, --candidates, --shards and --target are required without --resume")
         expert = expert_version(args)
+        dexhand = dexhand_policy.enforce(
+            args.task,
+            args.plugin,
+            args.env_cfg,
+            prefix="[run_batch]",
+            allow_legacy=args.allow_legacy_dexhand,
+            allow_baseline=args.allow_baseline_expert,
+        )
         args.output.mkdir(parents=True, exist_ok=False)
         env_cfg = load_yaml(ROOT / "env_cfg" / f"{args.env_cfg}.yml")
         config = dict(
@@ -367,6 +395,7 @@ def main():
         layouts = make_shards(args)
         config.update(source_sha256=source_hashes(), asset_sha256=asset_hashes(layouts, env_cfg))
         config["expert"] = expert
+        config["dexhand"] = dexhand.record()
     write_json(config_path, config)
     raw, stop = args.output / "raw", args.output / "STOP"
     if stop.exists() and accepted_count(raw) < args.target:
@@ -383,8 +412,8 @@ def main():
         queue = [(s, ids, None) for s, ids_all in todo.items() for s, ids in chunks(args, s, ids_all)]
         pools = {}
     env = dict(os.environ, PYTHONPATH=".:XPolicyLab", OMNI_KIT_ACCEPT_EULA="YES", **THREADS)
-    env.setdefault("BZF_NO_VIDEO", "1")
-    env["BZF_REVISION"] = env["ROBODOJO_REVISION"] = json.dumps(config["revision"])
+    env.setdefault("OFW_NO_VIDEO", "1")
+    env["OFW_REVISION"] = env["ROBODOJO_REVISION"] = json.dumps(config["revision"])
     while queue or active:
         accepted = accepted_count(raw)
         if accepted >= args.target:
@@ -406,6 +435,8 @@ def main():
             cmd += ["--plugin", args.plugin] if args.plugin else []
             cmd += ["--expert", args.expert] if args.expert else []
             cmd += ["--no-early-abort"] if args.no_early_abort else []
+            cmd += ["--allow-legacy-dexhand"] if args.allow_legacy_dexhand else []
+            cmd += ["--allow-baseline-expert"] if args.allow_baseline_expert else []
             cmd += ["--annotate", args.annotate] if args.annotate else []
             cmd += ["--record-depth"] if args.record_depth else []
             cmd += ["--depth-cameras", args.depth_cameras] if args.depth_cameras else []

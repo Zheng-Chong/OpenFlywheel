@@ -6,11 +6,13 @@ g1d_mobile, Flagship): the chassis on virtual planar joints.
 
 from collections.abc import Mapping
 import json
+import math
 import re
 import sys
 from typing import Any
 
 from env.global_configs import ROBOTS_PATH
+from env.robot_manager.robot_class.g1d_sysid import body_sysid_profile, resolve_body_sysid
 from env.robot_manager.robot_spec import ActuatorGroup, RobotSpec
 
 # Real G1-D finish (product photo + head/wrist recordings). URDF colours are diffuse-only, so links matching these names
@@ -47,6 +49,22 @@ ARM_JOINT_NAMES = tuple(
         "wrist_yaw",
     )
 )
+
+# Robot yml `wbc_s0: true` (RobotManager._attach_scene_cfg; s0 is system0, the real robot's deployment of the SuperMimic
+# whole-body controller): the arm drives that controller is trained with (scripts/g1d/supermimic_plant.py), in place of
+# kp 4400 / kd 40 / armature 0.01. They are Unitree G1 arm motors as mjlab models them: the 5020 motor's armature up to
+# the wrist roll and the 4010's after, stiffness armature x (2 pi x 10 Hz)^2, damping ratio 2. The controller's targets
+# carry the offset that holds the arms up against gravity on these gains. Effort and velocity limits are left as they
+# are (the URDF's on the dexterous-hand G1-Ds).
+_G1_ARM_MOTORS = {".*_(shoulder_.*|elbow|wrist_roll)_joint": 0.003609725, ".*_wrist_(pitch|yaw)_joint": 0.00425}
+_G1_ARM_OMEGA = 2 * math.pi * 10.0
+WBC_ARM_DRIVES = {
+    "arm": {
+        "stiffness": {joints: a * _G1_ARM_OMEGA**2 for joints, a in _G1_ARM_MOTORS.items()},
+        "damping": {joints: 2 * 2.0 * a * _G1_ARM_OMEGA for joints, a in _G1_ARM_MOTORS.items()},
+        "armature": dict(_G1_ARM_MOTORS),
+    }
+}
 
 
 def _first_not_none(mapping: Mapping[str, Any], *keys: str) -> Any:
@@ -134,8 +152,34 @@ def resolve_finger_contact(cfg_or_fc: Mapping[str, Any] | None) -> dict[str, Any
     }
 
 
-def urdf_name(mobile=False):
+def urdf_name(mobile=True):
     return "g1d_mobile_dex1" if mobile else "g1d_dex1"
+
+
+def resolve_variant(
+    cfg: Mapping[str, Any] | None = None,
+    *,
+    mobile: bool | None = None,
+    calibration: str | None = None,
+) -> tuple[str, bool, str | None]:
+    """Resolve (asset_name, mobile_flag, calibration) for the unified G1-D embodiment.
+
+    Default `g1d` unifies tabletop + Flagship mobile (virtual planar base joints; chassis holds still when
+    `base_velocity` is omitted). Real-robot unit calibration `calibration: calibrated` loads `Assets/Robots/g1d_calib` and defaults to `mobile=False` unless
+    overridden.
+    """
+    raw_calib = calibration
+    if raw_calib is None and isinstance(cfg, Mapping):
+        raw_calib = cfg.get("calibration")
+    eff_calib = str(raw_calib).strip().lower() if raw_calib else None
+    asset_name = "g1d_calib" if eff_calib == "calibrated" else "g1d"
+
+    eff_mobile = mobile
+    if eff_mobile is None and isinstance(cfg, Mapping) and cfg.get("mobile") is not None:
+        eff_mobile = bool(cfg["mobile"])
+    if eff_mobile is None:
+        eff_mobile = eff_calib != "calibrated"
+    return asset_name, bool(eff_mobile), eff_calib
 
 
 def _build_arm_actuator_groups(
@@ -271,37 +315,61 @@ def _build_arm_actuator_groups(
     return out
 
 
-def actuators(mobile=False, *, cfg: Mapping[str, Any] | None = None, **arm_overrides):
+def actuators(mobile=False, *, cfg: Mapping[str, Any] | None = None, body_sysid: bool | None = None, **arm_overrides):
+    use_sysid = resolve_body_sysid(cfg) if body_sysid is None else bool(body_sysid)
+    prof = body_sysid_profile(use_sysid)
     groups = {
-        # Official column speed 76.5 mm/s (AgvClient.HeightAdjust), shared by the two equal stages.
+        # Lift column (LZ_mt_Joint, LZ_it_Joint): in sysid mode rate-limited at 0.077 m/s in body_targets with
+        # Unitree's stable solver gains (kp=1e5, kd=1e3, effort=5000 N, vel=1.0 m/s); legacy mode caps solver vel.
         "lift": ActuatorGroup(
             joint_names_expr=["LZ_.*_Joint"],
-            effort_limit_sim=1e4,
-            velocity_limit_sim=0.0765 / 2,
-            stiffness=1e6,
-            damping=1e4,
-        ),
-        "waist": ActuatorGroup(
-            joint_names_expr=["Yaw_Joint", "torso_Joint"],
-            effort_limit_sim=1e4,
-            velocity_limit_sim=5.0,  # URDF
-            stiffness=1e6,
-            damping=1e4,
+            effort_limit_sim=prof.lift_effort_limit,
+            velocity_limit_sim=prof.lift_velocity_limit,
+            stiffness=prof.lift_stiffness,
+            damping=prof.lift_damping,
         ),
     }
+    if use_sysid:
+        # Real G1-D waist motors (unitree_ros URDF effort + unitree_sdk2 / unirobot PD gains; disable_gravity=True):
+        # torso_Joint = motor 12 WaistYaw (axis Z, 30 N*m), Yaw_Joint = motor 14 WaistPitch (axis Y, 80 N*m).
+        groups["waist_yaw"] = ActuatorGroup(
+            joint_names_expr=["torso_Joint"],
+            effort_limit_sim=prof.waist_yaw_effort_limit,
+            velocity_limit_sim=prof.waist_yaw_velocity_limit,
+            stiffness=prof.waist_yaw_stiffness,
+            damping=prof.waist_yaw_damping,
+            armature=prof.waist_armature,
+        )
+        groups["waist_pitch"] = ActuatorGroup(
+            joint_names_expr=["Yaw_Joint"],
+            effort_limit_sim=prof.waist_pitch_effort_limit,
+            velocity_limit_sim=prof.waist_pitch_velocity_limit,
+            stiffness=prof.waist_pitch_stiffness,
+            damping=prof.waist_pitch_damping,
+            armature=prof.waist_armature,
+        )
+    else:
+        groups["waist"] = ActuatorGroup(
+            joint_names_expr=["Yaw_Joint", "torso_Joint"],
+            effort_limit_sim=prof.waist_yaw_effort_limit,
+            velocity_limit_sim=prof.waist_yaw_velocity_limit,
+            stiffness=prof.waist_yaw_stiffness,
+            damping=prof.waist_yaw_damping,
+        )
     if mobile:
-        # Official chassis limits (AgvClient.Move): 1.5 m/s, 0.6 rad/s.
+        # Official chassis limits (AgvClient.Move): 1.5 m/s, 0.6 rad/s; real-robot response (delay, accel/decel,
+        # first-order lag) is applied in G1DLeft.body_targets so planar virtual joints track the filtered velocity.
         groups["base_xy"] = ActuatorGroup(
             joint_names_expr=["base_[xy]_joint"],
             effort_limit_sim=1e4,
-            velocity_limit_sim=1.5,
+            velocity_limit_sim=prof.base_limits[0],
             stiffness=1e6,
             damping=1e4,
         )
         groups["base_yaw"] = ActuatorGroup(
             joint_names_expr=["base_yaw_joint"],
             effort_limit_sim=1e4,
-            velocity_limit_sim=0.6,
+            velocity_limit_sim=prof.base_limits[1],
             stiffness=1e6,
             damping=1e4,
         )
@@ -349,13 +417,20 @@ def filtered_pairs():
     return pairs + [tuple(p) for p in contract["additional_internal_slider_carrier_pairs"]]
 
 
-def get_robot_spec(mobile=False, cfg: Mapping[str, Any] | None = None, **arm_overrides):
+def get_robot_spec(
+    mobile=None,
+    cfg: Mapping[str, Any] | None = None,
+    calibration: str | None = None,
+    body_sysid: bool | None = None,
+    **arm_overrides,
+):
     if cfg is None and not arm_overrides:
         cfg, _ = caller_robot_yml_cfg()
+    asset_name, eff_mobile, _ = resolve_variant(cfg, mobile=mobile, calibration=calibration)
     return RobotSpec(
-        urdf_path=f"{ROBOTS_PATH}/g1d/{urdf_name(mobile)}.urdf",
-        actuators=actuators(mobile, cfg=cfg, **arm_overrides),
-        init_joint_pos=init_joint_pos(mobile),
+        urdf_path=f"{ROBOTS_PATH}/{asset_name}/{urdf_name(eff_mobile)}.urdf",
+        actuators=actuators(eff_mobile, cfg=cfg, body_sysid=body_sysid, **arm_overrides),
+        init_joint_pos=init_joint_pos(eff_mobile),
         fix_base=True,
         disable_gravity=True,
         self_collisions=True,

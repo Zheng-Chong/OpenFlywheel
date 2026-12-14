@@ -1,4 +1,4 @@
-"""Wave curve cup: physical registration by 杨开元, 2026-10-29 21:25:39.
+"""Wave curve cup: physical registration by contributor, 2026-10-29 21:25:39.
 
 Usage: python scripts/objects/make_wave_curve_cup.py [RIGID_DIR]
 Metres, Z up, bounding-box centre origin. Outer lip diameter, lowest support
@@ -194,7 +194,7 @@ def main(output):
                 origin="whole visible mesh bounding-box centre",
                 units="m",
                 up_axis="Z",
-                author="杨开元",
+                author="contributor",
                 generator="scripts/objects/make_wave_curve_cup.py",
                 reference_source="physical photograph; shape and appearance reference",
                 simulation_use="rigid container; material response uncalibrated",

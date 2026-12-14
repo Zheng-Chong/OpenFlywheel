@@ -1,0 +1,52 @@
+# OpenFlywheel Real2Sim reference recipe: Rigid/ceramic_cup/00000
+# Spec: rim OD 73.1 mm, base OD 58.4 mm, height 92.0 mm (measured), 112 g, black glazed stepped ceramic cup.
+# Coordinate system: Z-up, mm (auto-converted to Y-up metres in GLB, then Z-up centred metres by sculta_to_usd.py).
+# Compatible with Sculta CLI v0.4.6 (--scene --strict --critique).
+
+units("mm")
+
+H = 92.0
+R_TOP = 36.55
+R_BOT = 29.20
+T_WALL = 4.0
+T_BOT = 7.0
+FIL = 3.0
+
+# 7 stepped rings (6 outward steps) from bottom fillet to rim, plus smooth conical inner cavity
+_r0 = R_BOT
+_r1 = R_BOT + (R_TOP - R_BOT) * (1.0 / 6.0)
+_r2 = R_BOT + (R_TOP - R_BOT) * (2.0 / 6.0)
+_r3 = R_BOT + (R_TOP - R_BOT) * (3.0 / 6.0)
+_r4 = R_BOT + (R_TOP - R_BOT) * (4.0 / 6.0)
+_r5 = R_BOT + (R_TOP - R_BOT) * (5.0 / 6.0)
+_r6 = R_TOP
+
+_z1 = 15.5
+_z2 = 28.0
+_z3 = 40.5
+_z4 = 53.0
+_z5 = 65.5
+_z6 = 78.0
+_dz = 1.5
+
+_ri_top = R_TOP - T_WALL
+_ri_bot = R_BOT - T_WALL
+
+model = revolve([
+  (0.0, 0.0),
+  (R_BOT - FIL, 0.0),
+  (R_BOT, FIL),
+  (_r0, _z1 - _dz), (_r1, _z1),
+  (_r1, _z2 - _dz), (_r2, _z2),
+  (_r2, _z3 - _dz), (_r3, _z3),
+  (_r3, _z4 - _dz), (_r4, _z4),
+  (_r4, _z5 - _dz), (_r5, _z5),
+  (_r5, _z6 - _dz), (_r6, _z6),
+  (R_TOP, H - 1.5),
+  (R_TOP - 1.5, H),
+  (_ri_top + 1.5, H),
+  (_ri_top, H - 1.5),
+  (_ri_bot, T_BOT + 4.0),
+  (_ri_bot - 4.0, T_BOT),
+  (0.0, T_BOT)
+], segs=48) | mat("BlackCeramicGlaze", color=(0.11, 0.11, 0.12), roughness=0.08, metallic=0.0)

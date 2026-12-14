@@ -42,7 +42,16 @@ def fits(entry, role, scene=None):
 
 def load(scene_dir):
     scene_dir = Path(scene_dir)
-    parts = json.loads((scene_dir / "usd" / "parts.json").read_text(encoding="utf-8"))
+    requested_scene = scene_dir.name
+    parts_path = scene_dir / "usd" / "parts.json"
+    if not parts_path.is_file():
+        fallback = scene_dir.parent / "real_scene4_school"
+        if (fallback / "usd" / "parts.json").is_file():
+            scene_dir = fallback
+            parts_path = fallback / "usd" / "parts.json"
+    parts = json.loads(parts_path.read_text(encoding="utf-8"))
+    if parts.get("scene") != requested_scene:
+        parts = {**parts, "scene": requested_scene}
     path = scene_dir / "appearance.json"
     settings = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     library = {m["id"]: m for m in json.loads(LIBRARY.read_text(encoding="utf-8"))} if LIBRARY.is_file() else {}

@@ -12,6 +12,8 @@ import transforms3d as t3d
 from env.environment.isaaclab_compat import isaaclab_quat, pose_wxyz, writable_usd_dir, wxyz
 from env.global_configs import ENV_REGEX_NAMESPACE
 from env.robot_manager.control_manager import ControlManager, MetaControl
+from env.robot_manager.registry import ROBOT_CLASS_REGISTRY, ROBOT_CONFIG_REGISTRY
+from env.robot_manager.runtime_embodiment import resolve_overlay_dir, resolve_runtime_class_spec
 from utils.ensure_usd_path import ensure_usd_path
 
 
@@ -109,6 +111,8 @@ class RobotManager:
                     # The column (76.5 mm/s) and the chassis cannot drive back within the reset steps: place them.
                     ids = robot.body_joint_indices
                     key.write_joint_state_to_sim(target_joints[:, ids], target_vel[:, ids], joint_ids=ids)
+                if hasattr(robot, "reset_body_state"):
+                    robot.reset_body_state()
 
     def _body_arrays(self, robot):
         """Measured positions, velocities and the position targets of the robot's body joints, (num_envs, n) each."""
@@ -501,7 +505,7 @@ class RobotManager:
                     q, _, target = self._body_arrays(robot)
                     pos, vel = zip(
                         *(
-                            robot.body_targets(command, target[env_idx], q[env_idx], self.control_dt)
+                            robot.body_targets(command, target[env_idx], q[env_idx], self.control_dt, env_idx=env_idx)
                             for command, env_idx in zip(body_commands, plan_lst)
                         )
                     )
@@ -762,11 +766,28 @@ class RobotManager:
                 )
             )
 
+        if cfg is not None and cfg.get("wbc_s0", False):
+            # G1-D arms on the drives of the SuperMimic whole-body controller; the yml's own actuators still win.
+            from env.robot_manager.robot_config.g1d_spec import WBC_ARM_DRIVES
+
+            actuators = override_actuators(scene_cfg.actuators, WBC_ARM_DRIVES, lambda group, **kw: group.replace(**kw))
+            scene_cfg = scene_cfg.replace(actuators=actuators)
+
         if cfg is not None and "actuators" in cfg:
             actuators = override_actuators(
                 scene_cfg.actuators, cfg["actuators"], lambda group, **kw: group.replace(**kw)
             )
             scene_cfg = scene_cfg.replace(actuators=actuators)
+
+        if cfg is not None and cfg.get("stationary_base", False):
+            base_lock = {
+                k: {"stiffness": 1e6, "damping": 1e4, "effort_limit_sim": 1e6, "velocity_limit_sim": 0.5}
+                for k in ("base_xy", "base_yaw")
+                if k in scene_cfg.actuators
+            }
+            if base_lock:
+                actuators = override_actuators(scene_cfg.actuators, base_lock, lambda group, **kw: group.replace(**kw))
+                scene_cfg = scene_cfg.replace(actuators=actuators)
 
         joint_pos = merge_init_joint_pos(scene_cfg.init_state.joint_pos, cfg)
         scene_cfg = scene_cfg.replace(
@@ -788,10 +809,10 @@ class RobotManager:
         if robot_name is None:
             raise ValueError("robot_name must be specified")
 
-        if robot_name not in ROBOT_CLASS_REGISTRY:
+        robot_info = ROBOT_CLASS_REGISTRY.get(robot_name) or resolve_runtime_class_spec(robot_name)
+        if robot_info is None:
             raise ValueError(f"No such robot: {robot_name}")
 
-        robot_info = ROBOT_CLASS_REGISTRY[robot_name]
         module_name = robot_info["module"]
         class_names = robot_info["classes"]
 
@@ -812,10 +833,14 @@ class RobotManager:
         if robot_name is None:
             raise ValueError("robot_name must be specified")
 
-        if robot_name not in ROBOT_CONFIG_REGISTRY:
+        overlay_dir = resolve_overlay_dir(robot_name)
+        if overlay_dir is not None:
+            cfg = self._import_symbol(".robot_config._g1d_dexhands", "get_config")(robot_name, directory=overlay_dir)
+        elif robot_name in ROBOT_CONFIG_REGISTRY:
+            cfg = self._robot_config_module(robot_name).get_robot_config()
+        else:
             raise ValueError(f"No such robot: {robot_name}")
 
-        cfg = self._robot_config_module(robot_name).get_robot_config()
         if getattr(getattr(cfg, "spawn", None), "usd_dir", None):
             cfg.spawn.usd_dir = writable_usd_dir(cfg.spawn.usd_dir)
         return cfg
@@ -847,55 +872,3 @@ def merge_init_joint_pos(joint_pos, cfg):
         }
         joint_pos.update(overrides)
     return joint_pos
-
-
-ROBOT_CLASS_REGISTRY = {
-    "franka": {
-        "module": "franka",
-        "classes": ("Franka",),
-    },
-    "x5": {
-        "module": "x5",
-        "classes": ("X5",),
-    },
-    "g1d": {  # tabletop: arms, waist, lift; chassis fixed
-        "module": "g1d",
-        "classes": ("G1DLeft", "G1DRight"),
-    },
-    "g1d_mobile": {  # tabletop + differential chassis
-        "module": "g1d",
-        "classes": ("G1DLeft", "G1DRight"),
-    },
-    "g1d_aurora_lite_ws": {
-        "module": "g1d_aurora_lite_ws",
-        "classes": ("G1DAuroraLeft", "G1DAuroraRight"),
-    },
-    "g1_d_jiuhuashan": {  # our calibrated G1-D (Assets/Robots/g1d_calib), tabletop
-        "module": "g1_d_jiuhuashan",
-        "classes": ("G1DJiuHuaShanLeft", "G1DJiuHuaShanRight"),
-    },
-}
-
-
-ROBOT_CONFIG_REGISTRY = {
-    "franka": "franka",
-    "x5": "x5",
-    "g1d": "g1d",
-    "g1d_mobile": "g1d_mobile",
-    "g1d_aurora_lite_ws": "g1d_aurora_lite_ws",
-    "g1_d_jiuhuashan": "g1_d_jiuhuashan",
-}
-
-# Complete G1-D dexterous hand variants; existing embodiment entries are retained.
-for _dex_model in (
-    "g1d_wuji_hand2_1",
-    "g1d_wuji_hand2_1_with_glove",
-    "g1d_wuji_hand2_2",
-    "g1d_wuji_hand2_2_with_glove",
-    "g1d_sharpa_wave",
-    "g1d_inspire_rh56dftp",
-):
-    ROBOT_CLASS_REGISTRY[_dex_model] = {"module": "g1d_dexhands", "classes": ("DexHandLeft", "DexHandRight")}
-    ROBOT_CONFIG_REGISTRY[_dex_model] = _dex_model
-
-ROBOT_CLASS_REGISTRY["g1d_inspire_rh56dftp"] = {"module": "g1d_inspire", "classes": ("InspireLeft", "InspireRight")}

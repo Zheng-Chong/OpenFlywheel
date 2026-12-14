@@ -43,6 +43,7 @@ class DexHandTargets:
 class DexHandLeft(DexHandTargets, G1DLeft):
     finger_coupling = None
     preserve_joint_order = True
+    mobile_base = True
 
     def __init__(self, cfg):
         self.asset_name = cfg["robot_name"]

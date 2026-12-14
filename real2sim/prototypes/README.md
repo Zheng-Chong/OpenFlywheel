@@ -96,4 +96,4 @@ python -m pytest scripts/prototypes -q
 
 原始STEP、派生USD/MJCF/STL和法兰资料只传到服务器私有研究目录 `/data/robodojo-assets/research/yangkaiyuan-20261022/`；不放进共享 `Assets`、不提交厂商大文件到公开Git。各条目 `runtime_files.json` 记录实际文件哈希与存储路径。预览在 `preview/`，不入Git，部署时单独同步。
 
-外部部署后要用既有 `Store.update` 写入平台账号显示名并注明agent代更新，自动扫描只刷新auto，不会自动生成最近操作署名。本次署名为“杨开元（agent 代更新）”。
+外部部署后要用既有 `Store.update` 写入平台账号显示名并注明agent代更新，自动扫描只刷新auto，不会自动生成最近操作署名。本次署名为“contributor（agent 代更新）”。

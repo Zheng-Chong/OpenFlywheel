@@ -379,7 +379,7 @@ class PlaceAnythingR96RulesTests(unittest.TestCase):
         added = [r for r in recs if r.get("added_in") == "r96"]
         self.assertGreaterEqual(len(added), 120)
 
-        self.assertGreaterEqual(len(pa_place.of_kind(recs, "support", "train")), 75)
+        self.assertGreaterEqual(len(pa_place.of_kind(recs, "support", "train")), 65)
         self.assertGreaterEqual(len(pa_place.of_kind(recs, "support", "eval")), 12)
         self.assertGreaterEqual(len(pa_place.of_kind(recs, "container", "train")), 350)
         self.assertGreaterEqual(len(pa_place.of_kind(recs, "container", "eval")), 60)
@@ -423,13 +423,8 @@ class PlaceAnythingR96RulesTests(unittest.TestCase):
                     seen_recs.add(lay["Generalization"]["receptacle"])
                 self.assertTrue(seen_recs & r96_only_ids, f"{task} should draw from newly added R96 receptacles")
 
-        sharpa_cfg = (
-            "g1d_office_sharpa_x_anything_wb"
-            if (ROOT / "env_cfg/g1d_office_sharpa_x_anything_wb.yml").is_file()
-            else "g1d_sharpa_x_anything_wb"
-        )
         needs = needed_assets.needed(
-            env_cfg=sharpa_cfg,
+            env_cfg="g1d_sharpa_x_anything_wb",
             task="g1d_put_anything_in",
             pools=[sxa.POOL_SAFF95, pa_place.RECEPTACLES_R96],
         )
@@ -519,8 +514,10 @@ class SharpaSAff95PoolTests(unittest.TestCase):
             _write_asset(tmp, "RoboDojo", "heavy_mug", 0, (0.06, 0.06, 0.09), 0.55, "mug", "mug")
             _write_asset(tmp, "RoboDojo", "too_wide", 0, (0.105, 0.12, 0.10), 0.25, "box", "box")
 
-            dedup = {o["cat"]: o for o in sxa.scan_saff95(tmp, dedup_sand3d_simready=True)}
-            full = {o["cat"]: o for o in sxa.scan_saff95(tmp, dedup_sand3d_simready=False)}
+            default_no_s3d = {o["cat"]: o for o in sxa.scan_saff95(tmp)}
+            dedup = {o["cat"]: o for o in sxa.scan_saff95(tmp, dedup_sand3d_simready=True, exclude_sand3d=False)}
+            full = {o["cat"]: o for o in sxa.scan_saff95(tmp, dedup_sand3d_simready=False, exclude_sand3d=False)}
+            self.assertEqual(set(default_no_s3d), {"obja_mug", "obja_tool", "obja_ball"})
             self.assertEqual(set(dedup), {"obja_mug", "obja_tool", "obja_ball", "sand3d_art"})
             self.assertEqual(dedup["obja_mug"]["primitive"], "power_cylindrical")
             self.assertEqual(dedup["obja_tool"]["primitive"], "tripod_pinch")
@@ -559,13 +556,35 @@ class SharpaSAff95PoolTests(unittest.TestCase):
         self.assertEqual(names["Rigid/dex_cup_lid/00000"]["en"][-1], "blue cup lid with a knob")
         self.assertEqual(names["Rigid/dex_cup_lid/00000"]["zh"][-1], "带提钮的蓝色杯盖")
 
-        sharpa_cfg = (
-            "g1d_office_sharpa_x_anything_wb"
-            if (ROOT / "env_cfg/g1d_office_sharpa_x_anything_wb.yml").is_file()
-            else "g1d_sharpa_x_anything_wb"
-        )
+        # Verify ALL committed pools contain zero untextured Sand3D entries
+        from scripts.objects import handover_anything as ho
+
+        obj_dir = ROOT / "scripts/objects"
+        for pool_path in (
+            pa_pick.POOL,
+            pa_pick.POOL_R80,
+            pa_pick.POOL_AFFORDANCE_R96,
+            ho.POOL,
+            ho.POOL_R80,
+            sxa.POOL,
+            sxa.POOL_R80,
+            sxa.POOL_SAFF95,
+            obj_dir / "sharpa_x_anything_pool_saff95_verified.json",
+            obj_dir / "wuji_x_anything_pool_saff95_verified.json",
+            obj_dir / "wuji_handover_pool_saff95_verified.json",
+            pa_place.RECEPTACLES,
+            pa_place.RECEPTACLES_R2,
+            pa_place.RECEPTACLES_R80,
+            pa_place.RECEPTACLES_R96,
+        ):
+            pdoc = json.loads(pool_path.read_text())
+            entries = pdoc.get("objects", pdoc.get("receptacles", []))
+            for item in entries:
+                cat = item.get("cat") or ""
+                self.assertFalse(cat.startswith("sand3d_"), f"{pool_path.name} still contains sand3d entry {cat}")
+
         needs = needed_assets.needed(
-            env_cfg=sharpa_cfg,
+            env_cfg="g1d_sharpa_x_anything_wb",
             task="g1d_pick_anything",
             pools=[sxa.POOL_SAFF95],
         )

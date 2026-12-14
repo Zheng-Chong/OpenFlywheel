@@ -3,14 +3,16 @@ import os
 import yaml
 
 from env.global_configs import *
+from env.robot_manager.runtime_embodiment import resolve_robot_dir, runtime_action_dim_info
 from utils.load_file import *
 
 
 def get_embodiment_config(robot_name, key=None):
+    robot_dir = resolve_robot_dir(robot_name, ROBOTS_PATH)
     if key is not None:
-        config_path = os.path.join(ROBOTS_PATH, f"{robot_name}/{key}_robot_config.yml")
+        config_path = os.path.join(robot_dir, f"{key}_robot_config.yml")
     else:
-        config_path = os.path.join(ROBOTS_PATH, f"{robot_name}/robot_config.yml")
+        config_path = os.path.join(robot_dir, "robot_config.yml")
     with open(config_path, encoding="utf-8") as f:
         embodiment_args = yaml.load(f.read(), Loader=yaml.FullLoader)
     return embodiment_args
@@ -19,7 +21,7 @@ def get_embodiment_config(robot_name, key=None):
 def get_embodiment_config_by_robot_type(robot_type, robot_name, key=None):
     robot_args = dict()
     robot_args["robot_config"] = get_embodiment_config(robot_name, key=key)
-    robot_args["robot_file"] = os.path.join(ROBOTS_PATH, robot_name)
+    robot_args["robot_file"] = str(resolve_robot_dir(robot_name, ROBOTS_PATH))
     robot_args["robot_name"] = robot_name
     robot_args["robot_type"] = robot_type
     return robot_args
@@ -27,8 +29,20 @@ def get_embodiment_config_by_robot_type(robot_type, robot_name, key=None):
 
 def get_robot_action_dim_info(env_cfg):
     robot_config_name = env_cfg["config"]["robot"]
-    robot_action_dim_info = load_json(os.path.join(ENV_CONFIG_PATH, "robot", "_robot_info.json"))[robot_config_name]
-    return robot_action_dim_info
+    all_info = load_json(os.path.join(ENV_CONFIG_PATH, "robot", "_robot_info.json"))
+    robots = (env_cfg.get("robot") or {}).get("robots") or []
+    for entry in robots:
+        rname = entry.get("robot_name") if isinstance(entry, dict) else None
+        if rname:
+            overlay_dim = runtime_action_dim_info(rname)
+            if overlay_dim is not None:
+                return overlay_dim
+    if robot_config_name in all_info:
+        return all_info[robot_config_name]
+    overlay_dim = runtime_action_dim_info(robot_config_name)
+    if overlay_dim is not None:
+        return overlay_dim
+    raise KeyError(robot_config_name)
 
 
 def process_randomization(env_cfg):
@@ -62,6 +76,7 @@ def resolve_random_task_num_envs(task_name, num_envs, sim_cfg):
     scene_cfg = sim_cfg.get("scene", {}) if sim_cfg is not None else {}
     limit = scene_cfg.get("clutter_env_limit", 5)
     return min(int(num_envs), int(limit))
+
 
 def _task_setting(task_info, common_info, key, default):
     return task_info.get(key, common_info.get(key, default))

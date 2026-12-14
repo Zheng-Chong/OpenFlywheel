@@ -15,7 +15,7 @@
   "horizon_s": 40,
   "owner": {
     "username": "yangkaiyuan",
-    "name": "杨开元"
+    "name": "contributor"
   },
   "objects": [
     {
@@ -38,16 +38,16 @@
   "lock_history": [
     {
       "action": "edit",
-      "by": "杨开元",
+      "by": "contributor",
       "at": 1793672995.930349
     },
     {
       "action": "lock",
-      "by": "杨开元",
+      "by": "contributor",
       "at": 1793672996.158087,
       "note": "用户确认按五阶段config，提起后放回桌面并松手；采用已展示的候选阈值与物体角色"
     }
   ],
-  "updated_by": "杨开元",
+  "updated_by": "contributor",
   "updated_at": "2026-11-03 10:29:56"
 }

@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
     "model",
     [
         "g1d_sharpa_wave",
+        "g1d_sharpa_wave_w01_se",
         "g1d_wuji_hand2_1",
         "g1d_wuji_hand2_1_with_glove",
         "g1d_wuji_hand2_2",

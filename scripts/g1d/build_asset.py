@@ -8,7 +8,7 @@ Writes:
     Assets/Robots/g1d/                     g1d_dex1.urdf (tabletop, robot g1d), g1d_mobile_dex1.urdf (mobile chassis,
                                            robot g1d_mobile), meshes/, physics_contract.json (self-collision filters),
                                            {left,right}_robot_config.yml
-    Assets/Room/real_scene{1,...,6}/      the scenes in SCENES (office, counter, lab, school, ShenZhen lab, HIMA store):
+    Assets/Room/real_scene4/              the calibrated tabletop lab scene:
                                            <room>.usd + usd/
     Assets/Eval_Layout/RoboDojo/<config>/  per scene config in SCENES, layouts for the G1-D tasks in G1D_TASKS (bottle
                                            swapped for our pitcher of red beans or two cups, set in the real scene);

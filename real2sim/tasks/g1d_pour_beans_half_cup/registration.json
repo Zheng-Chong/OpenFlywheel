@@ -15,7 +15,7 @@
   "horizon_s": 35,
   "owner": {
     "username": "contributor",
-    "name": "种政"
+    "name": "contributor"
   },
   "objects": [
     {
@@ -39,11 +39,11 @@
   "lock_history": [
     {
       "action": "lock",
-      "by": "种政",
+      "by": "contributor",
       "at": 1793462279.2966437,
       "note": "agent 代负责人确认：草稿按真机第 0、184 回合起草"
     }
   ],
-  "updated_by": "种政",
+  "updated_by": "contributor",
   "updated_at": "2026-10-31 23:57:59"
 }

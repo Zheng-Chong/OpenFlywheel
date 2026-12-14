@@ -15,7 +15,7 @@
   "horizon_s": 60,
   "owner": {
     "username": "contributor",
-    "name": "种政"
+    "name": "contributor"
   },
   "objects": [
     {
@@ -73,11 +73,11 @@
   "lock_history": [
     {
       "action": "lock",
-      "by": "种政",
+      "by": "contributor",
       "at": 1793518163.6194472,
       "note": "登记"
     }
   ],
-  "updated_by": "种政",
+  "updated_by": "contributor",
   "updated_at": "2026-11-01 15:29:23"
 }

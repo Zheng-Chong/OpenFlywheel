@@ -36,8 +36,8 @@ class Pool(unittest.TestCase):
         self.assertFalse({c for c, _ in kept} & {"game_controller", "hammer", "mallet"})
         self.assertNotIn("sand3d_vehicle", {c for c, _ in kept})
         # car parts filed elsewhere are back unless the screening or round 1 took them out (the chain tensioner, 4/4
-        # missed; a fuse, 10/126 accepted in round 1)
-        self.assertIn(("sand3d_machine_or_industrial", 15), kept)
+        # missed; a fuse, 10/126 accepted in round 1); shaped hose now uses its textured SimReady counterpart
+        self.assertIn(("simready_consumable_hose_shaped_a02", 0), kept)
         self.assertFalse({("sand3d_machine_or_industrial", 35), ("sand3d_fastener_or_hardware", 2)} & kept)
 
     def test_pool_is_the_rule(self):
@@ -46,7 +46,7 @@ class Pool(unittest.TestCase):
         everything = json.loads(ho.POOL.read_text())["objects"]
         self.assertEqual(len(everything), len(ho.scan(pick)))
         self.assertEqual(len(pool), sum(not o.get("screened_out") for o in everything))
-        self.assertGreater(len(pool), 35)
+        self.assertGreaterEqual(len(pool), 25)
         for o in pool:
             self.assertFalse(o["cat"].startswith(pa.NONCOMMERCIAL), o)
             self.assertFalse(ho.excluded(o), o)

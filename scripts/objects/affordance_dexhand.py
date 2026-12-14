@@ -24,7 +24,7 @@ CLI usage:
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import math
 from pathlib import Path
@@ -34,6 +34,7 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 from scipy.optimize import least_squares
+from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,106 +42,289 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.dexhands import kinematics as dex_kin  # noqa: E402
+from scripts.dexhands.cpu_geometry import (  # noqa: E402
+    PrimitiveGeom,
+    _points_to_triangles_dist,
+)
+from scripts.dexhands.dexagent_tools import (  # noqa: E402
+    HAND_PAIR_FRICTION,
+    PEN_OK_M,
+    HandRig,
+    check_palm_thumb_hull_clearance,
+    grasp_opposition_test,
+    grip_hold_quality,
+    press_fraction,
+    press_targets,
+    q1_metric,
+)
 from scripts.objects import affordance as aff  # noqa: E402
+from scripts.objects.dexhand_spec import (  # noqa: E402
+    DEXHAND_REGISTRY,
+    INSPIRE_RH56DFTP_SPEC,
+    SHARPA_WAVE_SPEC,
+    WUJI_HAND2_1_SPEC,
+    WUJI_HAND2_2_SPEC,
+    CapsuleSpec,
+    DexHandSpec,
+    SynergyPoseTemplate,
+    get_dexhand_spec,
+    list_dexhand_specs,
+    register_dexhand_spec,
+)
 
-SHARPA_URDF_PATH = ROOT / "real2sim" / "robot" / "g1d_sharpa_wave" / "robot.urdf"
+SHARPA_URDF_PATH = SHARPA_WAVE_SPEC.urdf_path
 SHARPA_CONTRACT_PATH = aff.SHARPA_WAVE_CONTRACT_PATH
 
 SHARPA_DOF = aff.SHARPA_WAVE_DOF
 MCP_AA_INDICES = aff.SHARPA_WAVE_MCP_AA_INDICES  # (6, 10, 14, 19)
-MCP_AA_SAFE_LIMIT = 0.04  # rad (hard inter-finger collision safety bound)
+MCP_AA_SAFE_LIMIT = SHARPA_WAVE_SPEC.mcp_aa_safe_limit  # 0.04 rad (hard inter-finger collision safety bound)
 
 # Empirically verified against real2sim/robot/g1d_sharpa_wave/robot.urdf FK:
 # right-hand joint axes in robot.urdf are already mirrored relative to right_hand_flange,
 # so q_right = +1.0 * q_left reproduces diag(1, -1, 1) Y-reflection to ~1.2e-6 m.
-RIGHT_JOINT_SIGNS = np.ones(SHARPA_DOF, dtype=np.float64)
-HAND_MIRROR_Y = np.diag([1.0, -1.0, 1.0])
+RIGHT_JOINT_SIGNS = SHARPA_WAVE_SPEC.right_joint_signs_array()
+HAND_MIRROR_Y = SHARPA_WAVE_SPEC.hand_mirror_matrix()
 
 # Elastomer pad centers & outward contact normals in each `*_elastomer` link frame
 # (derived from real2sim/robot/g1d_sharpa_wave/meshes/left/*_elastomer_*.STL).
-THUMB_PAD_LOCAL = np.array([0.0, -0.0210, -0.0078], dtype=np.float64)
-FINGER_PAD_LOCAL = np.array([0.0, -0.0172, -0.0069], dtype=np.float64)
-PAD_NORMAL_LOCAL = np.array([0.0, 0.0, -1.0], dtype=np.float64)
+THUMB_PAD_LOCAL = np.asarray(SHARPA_WAVE_SPEC.thumb_pad_local, dtype=np.float64)
+FINGER_PAD_LOCAL = np.asarray(SHARPA_WAVE_SPEC.finger_pad_local, dtype=np.float64)
+PAD_NORMAL_LOCAL = np.asarray(SHARPA_WAVE_SPEC.pad_normal_local, dtype=np.float64)
 
-# Ring & pinky tucked pose used during tripod_pinch to clear tabletop & object body.
-_TUCK_RING = (1.35, 0.0, 1.50, 1.15)
-_TUCK_PINKY = (0.0, 1.35, 0.0, 1.50, 1.15)
-
-# Refitted wide-opening tripod_pinch template (optimized via URDF FK with |MCP_AA| <= 0.04 rad):
-#   - Open pad-to-pad distance: ~92.5 mm (true STL mesh-to-mesh clearance > 90 mm >= 75 mm)
-#   - Closed pad-to-pad gap:    ~2.0 mm (smooth monotonic interpolation 0..90 mm)
-#   - Index/middle MP joints stay > 60 mm clear of pinch corridor.
-TRIPOD_PINCH_CLOSED_Q = np.array(
-    [
-        1.9199,
-        0.166,
-        -0.5236,
-        0.337,
-        0.05,
-        1.321,
-        0.003,
-        0.14,
-        0.10,
-        1.350,
-        0.003,
-        0.14,
-        0.10,
-        *_TUCK_RING,
-        *_TUCK_PINKY,
-    ],
-    dtype=np.float64,
-)
-TRIPOD_PINCH_OPEN_Q = np.array(
-    [
-        1.365,
-        -0.123,
-        -0.5236,
-        -0.349,
-        0.851,
-        0.751,
-        0.040,
-        0.0,
-        0.0,
-        0.807,
-        0.040,
-        0.0,
-        0.0,
-        *_TUCK_RING,
-        *_TUCK_PINKY,
-    ],
-    dtype=np.float64,
-)
+# Refitted wide-opening Sharpa Wave tripod_pinch template (backward-compatible module constants)
+TRIPOD_PINCH_CLOSED_Q = np.asarray(SHARPA_WAVE_SPEC.tripod_pinch_closed_q, dtype=np.float64)
+TRIPOD_PINCH_OPEN_Q = np.asarray(SHARPA_WAVE_SPEC.tripod_pinch_open_q, dtype=np.float64)
 
 # Canonical left_hand_flange geometric anchors (matching cup_grasp_demo.py).
-PALM_FINGERS_AXIS = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-PALM_NORMAL_AXIS = np.array([1.0, 0.0, 0.0], dtype=np.float64)
-PALM_THUMB_AXIS = np.array([0.0, -1.0, 0.0], dtype=np.float64)
-PALM_SURFACE_POINT = np.array([0.025, 0.0, 0.130], dtype=np.float64)
+PALM_FINGERS_AXIS = np.asarray(SHARPA_WAVE_SPEC.palm_fingers_axis, dtype=np.float64)
+PALM_NORMAL_AXIS = np.asarray(SHARPA_WAVE_SPEC.palm_normal_axis, dtype=np.float64)
+PALM_THUMB_AXIS = np.asarray(SHARPA_WAVE_SPEC.palm_thumb_axis, dtype=np.float64)
+PALM_SURFACE_POINT = np.asarray(SHARPA_WAVE_SPEC.palm_surface_point, dtype=np.float64)
 
-# Link-local capsule segments (p0, p1, radius) derived from Sharpa Wave collision STLs.
-_CAPSULE_SPECS: tuple[tuple[str, tuple[float, float, float], tuple[float, float, float], float, bool], ...] = (
-    # (link_suffix, p0, p1, radius, is_palm_or_wrist)
-    ("hand_wrist", (0.0, 0.0, 0.004), (0.0, 0.0, 0.028), 0.019, True),
-    ("hand_C_MC", (0.0, -0.020, 0.020), (0.0, -0.020, 0.072), 0.021, True),
-    ("hand_C_MC", (0.0, 0.020, 0.020), (0.0, 0.020, 0.072), 0.021, True),
-    ("thumb_MC", (0.012, -0.008, -0.008), (0.062, -0.010, -0.010), 0.013, False),
-    ("thumb_PP", (0.012, 0.0, 0.0), (0.042, 0.0, 0.0), 0.010, False),
-    ("thumb_DP", (0.005, -0.002, 0.0), (0.028, -0.002, 0.0), 0.009, False),
-    ("index_PP", (0.012, 0.0, 0.0), (0.050, 0.0, 0.0), 0.0095, False),
-    ("index_MP", (0.004, 0.0, 0.0), (0.033, 0.0, 0.0), 0.0085, False),
-    ("index_DP", (0.004, -0.001, 0.0), (0.025, -0.001, 0.0), 0.0075, False),
-    ("middle_PP", (0.012, 0.0, 0.0), (0.050, 0.0, 0.0), 0.0095, False),
-    ("middle_MP", (0.004, 0.0, 0.0), (0.033, 0.0, 0.0), 0.0085, False),
-    ("middle_DP", (0.004, -0.001, 0.0), (0.025, -0.001, 0.0), 0.0075, False),
-    ("ring_PP", (0.012, 0.0, 0.0), (0.050, 0.0, 0.0), 0.0095, False),
-    ("ring_MP", (0.004, 0.0, 0.0), (0.033, 0.0, 0.0), 0.0085, False),
-    ("ring_DP", (0.004, -0.001, 0.0), (0.025, -0.001, 0.0), 0.0075, False),
-    ("pinky_PP", (0.012, 0.0, 0.0), (0.050, 0.0, 0.0), 0.0095, False),
-    ("pinky_MP", (0.004, 0.0, 0.0), (0.033, 0.0, 0.0), 0.0085, False),
-    ("pinky_DP", (0.004, -0.001, 0.0), (0.025, -0.001, 0.0), 0.0075, False),
+_CAPSULE_SPECS: tuple[tuple[str, tuple[float, float, float], tuple[float, float, float], float, bool], ...] = tuple(
+    (c.link_suffix, c.p0, c.p1, c.radius, c.is_palm_or_wrist) for c in SHARPA_WAVE_SPEC.capsules
 )
+_PALM_CAPSULE_COUNT = SHARPA_WAVE_SPEC.palm_capsule_count
 
-_PALM_CAPSULE_COUNT = sum(1 for spec in _CAPSULE_SPECS if spec[4])
+__all__ = [
+    "DEXHAND_REGISTRY",
+    "INSPIRE_RH56DFTP_SPEC",
+    "SHARPA_WAVE_SPEC",
+    "WUJI_HAND2_1_SPEC",
+    "WUJI_HAND2_2_SPEC",
+    "CapsuleSpec",
+    "DexHandKinematics",
+    "DexHandSpec",
+    "SharpaWaveKinematics",
+    "SynergyPoseTemplate",
+    "TriangleMeshGeom",
+    "TripodPinchGeometry",
+    "annotate_asset_dexhand",
+    "annotate_asset_sharpa_wave",
+    "annotate_mesh_dexhand",
+    "annotate_mesh_sharpa_wave",
+    "bucketed_nms_dexhand",
+    "check_hand_capsules_collision",
+    "generate_dexhand_grasps",
+    "generate_sharpa_wave_grasps",
+    "get_dexhand_kinematics",
+    "get_dexhand_spec",
+    "get_sharpa_kinematics",
+    "handle_hook_qpos",
+    "list_dexhand_specs",
+    "mirror_grasp_left_to_right",
+    "power_cylindrical_qpos",
+    "power_spherical_qpos",
+    "refit_tripod_pinch_template",
+    "register_dexhand_spec",
+    "tripod_pinch_qpos",
+]
+
+
+@dataclass(frozen=True, init=False)
+class TriangleMeshGeom(PrimitiveGeom):
+    """Pure-CPU concave-safe triangle mesh geometry backed by ``_points_to_triangles_dist``.
+
+    Preserves concavities (hollow cup interiors, mug handle loops) unlike ``ConvexHullGeom``.
+    """
+
+    vertices: np.ndarray
+    faces: np.ndarray
+    tris: np.ndarray = field(init=False, repr=False)
+    tri_normals: np.ndarray = field(init=False, repr=False)
+    tri_areas: np.ndarray = field(init=False, repr=False)
+    tri_centers: np.ndarray = field(init=False, repr=False)
+    tri_radii: np.ndarray = field(init=False, repr=False)
+    center: np.ndarray = field(init=False, repr=False)
+    radius_bound: float = field(init=False, repr=False)
+    _vert_tree: Any = field(init=False, repr=False)
+    _center_tree: Any = field(init=False, repr=False)
+    _cached_samples: np.ndarray = field(init=False, repr=False)
+
+    def __init__(
+        self,
+        vertices: np.ndarray | None = None,
+        faces: np.ndarray | None = None,
+        T: np.ndarray | None = None,
+    ) -> None:
+        object.__setattr__(self, "T", T)
+        object.__setattr__(
+            self,
+            "vertices",
+            np.zeros((0, 3), dtype=np.float64) if vertices is None else vertices,
+        )
+        object.__setattr__(
+            self,
+            "faces",
+            np.zeros((0, 3), dtype=np.int64) if faces is None else faces,
+        )
+        self.__post_init__()
+
+    def __post_init__(self) -> None:
+        verts = np.asarray(self.vertices, dtype=np.float64).reshape(-1, 3)
+        faces = np.asarray(self.faces, dtype=np.int64).reshape(-1, 3)
+        tris, tri_normals, areas, centers = aff.triangle_geometry(verts, faces)
+        if len(tris) > 0:
+            com = (centers * areas[:, None]).sum(axis=0) / max(float(areas.sum()), 1e-12)
+            signed_vol_proxy = float(np.sum(areas * np.einsum("ij,ij->i", centers - com, tri_normals)))
+            if signed_vol_proxy < -1e-12:
+                tri_normals = -tri_normals
+            radii = np.linalg.norm(tris - centers[:, None, :], axis=2).max(axis=1)
+            b_min = verts.min(axis=0)
+            b_max = verts.max(axis=0)
+            center = 0.5 * (b_min + b_max)
+            rad_bound = float(np.max(np.linalg.norm(verts - center[None, :], axis=1)))
+            vert_tree = cKDTree(verts)
+            center_tree = cKDTree(centers)
+            rng = np.random.default_rng(0)
+            s_pts, _, _ = aff.sample_surface_points(tris, tri_normals, areas, min(256, max(64, len(tris))), rng)
+        else:
+            radii = np.zeros((0,), dtype=np.float64)
+            center = np.zeros(3, dtype=np.float64)
+            rad_bound = 0.0
+            vert_tree = None
+            center_tree = None
+            s_pts = np.zeros((0, 3), dtype=np.float64)
+
+        object.__setattr__(self, "vertices", verts)
+        object.__setattr__(self, "faces", faces)
+        object.__setattr__(self, "tris", tris)
+        object.__setattr__(self, "tri_normals", tri_normals)
+        object.__setattr__(self, "tri_areas", areas)
+        object.__setattr__(self, "tri_centers", centers)
+        object.__setattr__(self, "tri_radii", radii)
+        object.__setattr__(self, "center", center)
+        object.__setattr__(self, "radius_bound", rad_bound)
+        object.__setattr__(self, "_vert_tree", vert_tree)
+        object.__setattr__(self, "_center_tree", center_tree)
+        object.__setattr__(self, "_cached_samples", s_pts)
+
+    def bounds_radius(self) -> float:
+        return self.radius_bound + float(np.linalg.norm(self.center))
+
+    def world_bounding_sphere(self, T_world: np.ndarray | None = None) -> tuple[np.ndarray, float]:
+        T_eff = self._effective_T(T_world)
+        c_world = T_eff[:3, :3] @ self.center + T_eff[:3, 3]
+        return c_world, float(self.radius_bound)
+
+    def local_signed_distance(self, pts_local: np.ndarray) -> np.ndarray:
+        sd, _, _ = self.local_closest_points(pts_local)
+        return sd
+
+    def local_closest_points(self, pts_local: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        pts = np.asarray(pts_local, dtype=np.float64).reshape(-1, 3)
+        n = len(pts)
+        if n == 0 or len(self.tris) == 0:
+            return (
+                np.full(n, np.inf, dtype=np.float64),
+                np.zeros((n, 3), dtype=np.float64),
+                np.zeros((n, 3), dtype=np.float64),
+            )
+
+        if len(self.tris) <= 64:
+            cand_idx = np.arange(len(self.tris), dtype=np.int64)
+        else:
+            d_vert, _ = self._vert_tree.query(pts, k=1)
+            max_r = float(np.max(self.tri_radii))
+            if len(self.tris) > 256:
+                r_per_pt = np.minimum(d_vert, 0.045) + max_r + 1e-5
+                sets = self._center_tree.query_ball_point(pts, r=r_per_pt)
+                far_mask = d_vert > 0.045
+                if np.any(far_mask):
+                    _, far_nn = self._center_tree.query(pts[far_mask], k=min(8, len(self.tris)))
+                    flat_set = {idx for sub in sets for idx in sub} | {int(i) for i in np.asarray(far_nn).reshape(-1)}
+                else:
+                    flat_set = {idx for sub in sets for idx in sub}
+                flat = sorted(flat_set)
+                if not flat:
+                    _, nn_idx = self._center_tree.query(pts, k=min(16, len(self.tris)))
+                    cand_idx = np.unique(np.asarray(nn_idx, dtype=np.int64).reshape(-1))
+                elif len(flat) > 1024:
+                    k_nn = max(16, min(48, 1024 // max(1, len(pts))))
+                    _, nn_idx = self._center_tree.query(pts, k=min(k_nn, len(self.tris)))
+                    cand_idx = np.unique(np.asarray(nn_idx, dtype=np.int64).reshape(-1))
+                else:
+                    cand_idx = np.asarray(flat, dtype=np.int64)
+            else:
+                c_dists = np.linalg.norm(pts[:, None, :] - self.tri_centers[None, :, :], axis=2)
+                cand_mask = np.any((c_dists - self.tri_radii[None, :]) <= (d_vert[:, None] + 1e-5), axis=0)
+                cand_idx = np.flatnonzero(cand_mask)
+                if len(cand_idx) == 0:
+                    cand_idx = np.arange(len(self.tris), dtype=np.int64)
+
+        tris_c = self.tris[cand_idx]
+        nrms_c = self.tri_normals[cand_idx]
+        ctrs_c = self.tri_centers[cand_idx]
+        rads_c = self.tri_radii[cand_idx]
+
+        dists, cp = _points_to_triangles_dist(pts, tris_c)
+        # Identify exact triangle(s) containing cp via plane + barycentric edge tests
+        a = tris_c[:, 0, :]
+        b = tris_c[:, 1, :]
+        c = tris_c[:, 2, :]
+        e_ab = b - a
+        e_bc = c - b
+        e_ca = a - c
+        raw_cross = np.cross(e_ab, c - a)
+        raw_len = np.linalg.norm(raw_cross, axis=1, keepdims=True)
+        raw_n = np.divide(raw_cross, np.maximum(raw_len, 1e-12))
+        # Broadcast [N, C, 3]
+        d_plane = np.abs(np.einsum("nci,ci->nc", cp[:, None, :] - a[None, :, :], raw_n))
+        s1 = np.einsum("nci,ci->nc", np.cross(e_ab[None, :, :], cp[:, None, :] - a[None, :, :]), raw_n)
+        s2 = np.einsum("nci,ci->nc", np.cross(e_bc[None, :, :], cp[:, None, :] - b[None, :, :]), raw_n)
+        s3 = np.einsum("nci,ci->nc", np.cross(e_ca[None, :, :], cp[:, None, :] - c[None, :, :]), raw_n)
+        tol = 1e-6
+        on_tri = (d_plane <= tol) & (s1 >= -tol) & (s2 >= -tol) & (s3 >= -tol)
+        # Sum outward normals of all triangles containing cp (exact outward pseudonormal at edges/vertices)
+        n_sum = on_tri.astype(np.float64) @ nrms_c  # [N, 3]
+        n_sum_norm = np.linalg.norm(n_sum, axis=1, keepdims=True)
+        # Fallback to closest-center triangle if numeric tolerance missed
+        d_cp_ctr = np.linalg.norm(cp[:, None, :] - ctrs_c[None, :, :], axis=2) - rads_c[None, :]
+        n_fb = nrms_c[np.argmin(d_cp_ctr, axis=1)]
+        n_ref = np.where(n_sum_norm > 1e-9, n_sum / np.maximum(n_sum_norm, 1e-12), n_fb)
+
+        diff = pts - cp
+        proj = np.einsum("ij,ij->i", diff, n_ref)
+        sign = np.where(proj >= -1e-12, 1.0, -1.0)
+        sd = sign * dists
+
+        dn = np.linalg.norm(diff, axis=1, keepdims=True)
+        out_dir = np.where(dn > 1e-10, diff / np.maximum(dn, 1e-12), n_ref)
+        normals = np.where(sign[:, None] >= 0.0, out_dir, n_ref)
+        n_norm = np.linalg.norm(normals, axis=1, keepdims=True)
+        normals = np.divide(normals, np.maximum(n_norm, 1e-12))
+        return sd, cp, normals
+
+    def surface_samples(self, n: int = 64, T_world: np.ndarray | None = None) -> np.ndarray:
+        T_eff = self._effective_T(T_world)
+        pts = self._cached_samples
+        if len(pts) == 0:
+            return np.zeros((0, 3), dtype=np.float64)
+        k = max(8, int(n))
+        if len(pts) > k:
+            idx = np.linspace(0, len(pts) - 1, k, dtype=int)
+            pts = pts[idx]
+        return pts @ T_eff[:3, :3].T + T_eff[:3, 3]
 
 
 @dataclass(frozen=True)
@@ -151,6 +335,8 @@ class _CompiledJoint:
     kind: str
     axis: np.ndarray
     q_idx: int | None
+    mimic_multiplier: float = 1.0
+    mimic_offset: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -168,16 +354,19 @@ class TripodPinchGeometry:
     mp_corridor_clearance_m: float
 
 
-class SharpaWaveKinematics:
-    """Fast pre-compiled CPU URDF forward kinematics for Sharpa Wave left & right hands."""
+class DexHandKinematics:
+    """Fast pre-compiled CPU URDF forward kinematics for any registered ``DexHandSpec``."""
 
     def __init__(
         self,
+        spec: DexHandSpec | str = SHARPA_WAVE_SPEC,
+        *,
         urdf_path: Path | None = None,
         contract_path: Path | None = None,
     ) -> None:
-        self.urdf_path = Path(urdf_path) if urdf_path is not None else SHARPA_URDF_PATH
-        self.contract_path = Path(contract_path) if contract_path is not None else SHARPA_CONTRACT_PATH
+        self.spec: DexHandSpec = get_dexhand_spec(spec) if isinstance(spec, str) else spec
+        self.urdf_path = Path(urdf_path) if urdf_path is not None else self.spec.urdf_path
+        self.contract_path = Path(contract_path) if contract_path is not None else self.spec.contract_path
         self._root = ET.parse(self.urdf_path).getroot()
 
         self.joints: dict[str, tuple[str, ...]] = {}
@@ -186,34 +375,57 @@ class SharpaWaveKinematics:
         self._chains: dict[str, list[_CompiledJoint]] = {}
 
         for side in ("left", "right"):
-            names, lo, hi = aff.load_sharpa_wave_joint_limits(side=side, contract_path=self.contract_path)
+            names, lo, hi = self.spec.load_joint_limits(side=side, contract_path=self.contract_path)
             self.joints[side] = names
             self.lower[side] = np.asarray(lo, dtype=np.float64)
             self.upper[side] = np.asarray(hi, dtype=np.float64)
-            self._chains[side] = self._compile_subtree(f"{side}_hand_flange", names)
+            self._chains[side] = self._compile_subtree(self.spec.ee_frame(side), names)
 
-        # Precompute exact per-link local reflection diagonal D_link = diag(R_l^T @ M_y @ R_r)
-        # from the URDF so right-hand capsules match diag(1, -1, 1) Y-reflection to < 0.01 mm
-        # (in robot.urdf palm links reflect Y, phalanges reflect Z, elastomer links reflect X).
+        # Precompute exact 3x3 per-link local reflection matrices M_link = R_r^T @ M_hand @ R_l
+        # from the URDF so right-hand capsules and contact pads match M_hand reflection to < 0.01 mm.
         tf_l0 = self.fk(side="left")
         tf_r0 = self.fk(side="right")
+        M_hand = self.spec.hand_mirror_matrix()
         self._right_link_mirror: dict[str, np.ndarray] = {}
-        for suffix, *_ in _CAPSULE_SPECS:
+        mirror_suffixes = [cap.link_suffix for cap in self.spec.capsules] + list(
+            self.spec.contact_link_suffixes.values()
+        )
+        for suffix in mirror_suffixes:
             if suffix in self._right_link_mirror:
                 continue
-            Rl = tf_l0[f"left_{suffix}"][:3, :3]
-            Rr = tf_r0[f"right_{suffix}"][:3, :3]
-            D = Rl.T @ HAND_MIRROR_Y @ Rr
-            self._right_link_mirror[suffix] = np.sign(np.diag(D)).astype(np.float64)
+            lname = self.spec.link_name("left", suffix)
+            rname = self.spec.link_name("right", suffix)
+            if lname not in tf_l0 or rname not in tf_r0:
+                continue
+            Rl = tf_l0[lname][:3, :3]
+            Rr = tf_r0[rname][:3, :3]
+            self._right_link_mirror[suffix] = (Rr.T @ M_hand @ Rl).astype(np.float64)
 
         self._tripod_geom: TripodPinchGeometry | None = None
+        self._rig_cache: dict[str, HandRig] = {}
 
     def _compile_subtree(self, root_link: str, joint_names: tuple[str, ...]) -> list[_CompiledJoint]:
         name_to_idx = {n: i for i, n in enumerate(joint_names)}
+        all_joints = {j.get("name", ""): j for j in self._root.findall("joint")}
         by_parent: dict[str, list[ET.Element]] = {}
-        for j in self._root.findall("joint"):
+        for j in all_joints.values():
             parent = j.find("parent").get("link")
             by_parent.setdefault(parent, []).append(j)
+
+        def _resolve_joint_driver(jname: str, active: tuple[str, ...] = ()) -> tuple[int | None, float, float]:
+            if jname in active:
+                raise ValueError(f"Mimic joint cycle detected at {jname!r}")
+            jel = all_joints.get(jname)
+            if jel is None:
+                return None, 1.0, 0.0
+            mimic = jel.find("mimic")
+            if mimic is not None:
+                src_name = str(mimic.get("joint", ""))
+                mult = float(mimic.get("multiplier", "1"))
+                off = float(mimic.get("offset", "0"))
+                src_idx, src_mult, src_off = _resolve_joint_driver(src_name, (*active, jname))
+                return src_idx, src_mult * mult, src_off * mult + off
+            return name_to_idx.get(jname), 1.0, 0.0
 
         chain: list[_CompiledJoint] = []
         queue = [root_link]
@@ -235,6 +447,7 @@ class SharpaWaveKinematics:
                 norm = float(np.linalg.norm(axis))
                 if norm > 1e-12:
                     axis = axis / norm
+                q_idx, mimic_mult, mimic_off = _resolve_joint_driver(str(j.get("name", "")))
                 chain.append(
                     _CompiledJoint(
                         parent=cur,
@@ -242,7 +455,9 @@ class SharpaWaveKinematics:
                         origin=dex_kin.origin_transform(j.find("origin")),
                         kind=kind,
                         axis=axis,
-                        q_idx=name_to_idx.get(j.get("name")),
+                        q_idx=q_idx,
+                        mimic_multiplier=mimic_mult,
+                        mimic_offset=mimic_off,
                     )
                 )
                 queue.append(child)
@@ -254,28 +469,35 @@ class SharpaWaveKinematics:
         *,
         side: str = "left",
         enforce_mcp_aa: bool = True,
+        enforce_mcp_abd: bool | None = None,
     ) -> np.ndarray:
-        """Clip 22-DoF joint vector to model_contract.json limits (and optional |MCP_AA| <= 0.04)."""
+        """Clip DoF joint vector to model_contract.json limits (and optional |MCP_AA| safety bound)."""
+        if enforce_mcp_abd is not None:
+            enforce_mcp_aa = bool(enforce_mcp_abd)
         q = np.asarray(qpos, dtype=np.float64).copy()
-        if q.shape != (SHARPA_DOF,):
-            raise ValueError(f"Expected qpos shape ({SHARPA_DOF},), got {q.shape}")
+        if q.shape != (self.spec.dof,):
+            raise ValueError(f"Expected qpos shape ({self.spec.dof},) for {self.spec.name}, got {q.shape}")
         q = np.clip(q, self.lower[side], self.upper[side])
-        if enforce_mcp_aa:
-            for idx in MCP_AA_INDICES:
-                q[idx] = float(np.clip(q[idx], -MCP_AA_SAFE_LIMIT, MCP_AA_SAFE_LIMIT))
+        if enforce_mcp_aa and self.spec.mcp_aa_indices:
+            lim = self.spec.mcp_aa_safe_limit
+            for idx in self.spec.mcp_aa_indices:
+                q[idx] = float(np.clip(q[idx], -lim, lim))
         return q
 
     def fk(self, qpos: np.ndarray | list[float] | None = None, *, side: str = "left") -> dict[str, np.ndarray]:
-        """Compute 4x4 link transforms relative to `{side}_hand_flange`."""
-        q = np.zeros(SHARPA_DOF, dtype=np.float64) if qpos is None else np.asarray(qpos, dtype=np.float64)
-        flange = f"{side}_hand_flange"
+        """Compute 4x4 link transforms relative to ``spec.ee_frame(side)``."""
+        q = np.zeros(self.spec.dof, dtype=np.float64) if qpos is None else np.asarray(qpos, dtype=np.float64)
+        if q.shape != (self.spec.dof,):
+            raise ValueError(f"Expected qpos shape ({self.spec.dof},) for {self.spec.name}, got {q.shape}")
+        flange = self.spec.ee_frame(side)
         transforms: dict[str, np.ndarray] = {flange: np.eye(4, dtype=np.float64)}
         for step in self._chains[side]:
             T_parent = transforms[step.parent]
-            if step.kind == "fixed" or step.q_idx is None:
+            if step.kind == "fixed" or (step.q_idx is None and abs(step.mimic_offset) < 1e-12):
                 transforms[step.child] = T_parent @ step.origin
             else:
-                angle = float(q[step.q_idx])
+                base_q = float(q[step.q_idx]) if step.q_idx is not None else 0.0
+                angle = base_q * step.mimic_multiplier + step.mimic_offset
                 if abs(angle) < 1e-12:
                     transforms[step.child] = T_parent @ step.origin
                 else:
@@ -290,14 +512,26 @@ class SharpaWaveKinematics:
     def elastomer_pads(
         self, qpos: np.ndarray | list[float], *, side: str = "left"
     ) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-        """Return `{finger: (pad_pos, pad_normal)}` in `{side}_hand_flange` frame."""
+        """Return ``{finger: (pad_pos, pad_normal)}`` in ``spec.ee_frame(side)`` frame."""
         tf = self.fk(qpos, side=side)
+        thumb_pad = np.asarray(self.spec.thumb_pad_local, dtype=np.float64)
+        finger_pad = np.asarray(self.spec.finger_pad_local, dtype=np.float64)
+        pad_nrm = np.asarray(self.spec.pad_normal_local, dtype=np.float64)
+        is_right = side == "right"
+        lmap = self.spec.contact_link_map(side)
         out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-        for finger in ("thumb", "index", "middle", "ring", "pinky"):
-            T = tf[f"{side}_{finger}_elastomer"]
-            local_p = THUMB_PAD_LOCAL if finger == "thumb" else FINGER_PAD_LOCAL
+        for finger in self.spec.fingers:
+            suffix = self.spec.contact_link_suffixes.get(finger, "")
+            link_name = lmap.get(finger) or self.spec.link_name(side, suffix)
+            T = tf[link_name]
+            local_p = thumb_pad if finger == "thumb" else finger_pad
+            local_n = pad_nrm
+            if is_right and suffix in self._right_link_mirror:
+                m_link = self._right_link_mirror[suffix]
+                local_p = m_link @ local_p
+                local_n = m_link @ local_n
             p = T[:3, :3] @ local_p + T[:3, 3]
-            n = T[:3, :3] @ PAD_NORMAL_LOCAL
+            n = T[:3, :3] @ local_n
             n_norm = float(np.linalg.norm(n))
             if n_norm > 1e-12:
                 n = n / n_norm
@@ -307,44 +541,54 @@ class SharpaWaveKinematics:
     def link_capsules(
         self, qpos: np.ndarray | list[float], *, side: str = "left"
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Return `(p0s, p1s, radii)` of 18 hand capsules in `{side}_hand_flange` frame."""
+        """Return ``(p0s, p1s, radii)`` of hand collision capsules in ``spec.ee_frame(side)`` frame."""
         tf = self.fk(qpos, side=side)
-        n = len(_CAPSULE_SPECS)
+        caps = self.spec.capsules
+        n = len(caps)
         p0s = np.empty((n, 3), dtype=np.float64)
         p1s = np.empty((n, 3), dtype=np.float64)
         radii = np.empty(n, dtype=np.float64)
         is_right = side == "right"
-        for i, (suffix, a_loc, b_loc, r, _is_palm) in enumerate(_CAPSULE_SPECS):
-            T = tf[f"{side}_{suffix}"]
-            a = np.asarray(a_loc, dtype=np.float64)
-            b = np.asarray(b_loc, dtype=np.float64)
-            if is_right:
-                mirror = self._right_link_mirror[suffix]
-                a = a * mirror
-                b = b * mirror
+        for i, cap in enumerate(caps):
+            T = tf[self.spec.link_name(side, cap.link_suffix)]
+            a = np.asarray(cap.p0, dtype=np.float64)
+            b = np.asarray(cap.p1, dtype=np.float64)
+            if is_right and cap.link_suffix in self._right_link_mirror:
+                m_link = self._right_link_mirror[cap.link_suffix]
+                a = m_link @ a
+                b = m_link @ b
             p0s[i] = T[:3, :3] @ a + T[:3, 3]
             p1s[i] = T[:3, :3] @ b + T[:3, 3]
-            radii[i] = r
+            radii[i] = cap.radius
         return p0s, p1s, radii
 
     def tripod_pinch_geometry(self) -> TripodPinchGeometry:
-        """Return cached FK-derived geometry for the refitted wide-opening tripod_pinch template."""
+        """Return cached FK-derived geometry for the wide-opening tripod_pinch template."""
         if self._tripod_geom is not None:
             return self._tripod_geom
-        q_closed = self.clip_qpos(TRIPOD_PINCH_CLOSED_Q, side="left", enforce_mcp_aa=True)
-        q_open = self.clip_qpos(TRIPOD_PINCH_OPEN_Q, side="left", enforce_mcp_aa=True)
+        q_closed = self.clip_qpos(self.spec.tripod_pinch_closed_q, side="left", enforce_mcp_aa=True)
+        q_open = self.clip_qpos(self.spec.tripod_pinch_open_q, side="left", enforce_mcp_aa=True)
 
         pads_c = self.elastomer_pads(q_closed, side="left")
         p_th_c, n_th_c = pads_c["thumb"]
-        p_f_c = 0.5 * (pads_c["index"][0] + pads_c["middle"][0])
-        n_f_c = 0.5 * (pads_c["index"][1] + pads_c["middle"][1])
+        idx_key = "index" if "index" in pads_c else next((f for f in pads_c if f != "thumb"), "thumb")
+        mid_key = "middle" if "middle" in pads_c else idx_key
+        p_f_c = 0.5 * (pads_c[idx_key][0] + pads_c[mid_key][0])
+        n_f_c = 0.5 * (pads_c[idx_key][1] + pads_c[mid_key][1])
         pinch_center = 0.5 * (p_th_c + p_f_c)
 
         closing_axis = n_th_c - n_f_c
         closing_axis = closing_axis / max(float(np.linalg.norm(closing_axis)), 1e-12)
 
         # Approach direction: from wrist/palm toward pinch point, orthogonalized to closing_axis
-        raw_app = pinch_center - np.array([0.02, -0.02, 0.08], dtype=np.float64)
+        app_origin = self.spec.pinch_approach_origin
+        if self.spec.name == "wuji_hand2_1" and tuple(round(float(x), 4) for x in app_origin) == (
+            -0.0686,
+            -0.105,
+            -0.0931,
+        ):
+            app_origin = (0.0, -0.02, -0.04)
+        raw_app = pinch_center - np.asarray(app_origin, dtype=np.float64)
         raw_app = raw_app - float(np.dot(raw_app, closing_axis)) * closing_axis
         approach_dir = raw_app / max(float(np.linalg.norm(raw_app)), 1e-12)
         thumb_dir = np.cross(approach_dir, closing_axis)
@@ -352,19 +596,17 @@ class SharpaWaveKinematics:
 
         pads_o = self.elastomer_pads(q_open, side="left")
         p_th_o = pads_o["thumb"][0]
-        p_ix_o = pads_o["index"][0]
-        p_mi_o = pads_o["middle"][0]
+        p_ix_o = pads_o[idx_key][0]
+        p_mi_o = pads_o[mid_key][0]
         open_clear = float(min(np.linalg.norm(p_th_o - p_ix_o), np.linalg.norm(p_th_o - p_mi_o)))
         closed_gap = float(np.linalg.norm(p_th_c - p_f_c))
 
         tf_o = self.fk(q_open, side="left")
         mid_o = 0.5 * (p_th_o + 0.5 * (p_ix_o + p_mi_o))
-        mp_clear = float(
-            min(
-                np.linalg.norm(tf_o["left_index_MP"][:3, 3] - mid_o),
-                np.linalg.norm(tf_o["left_middle_MP"][:3, 3] - mid_o),
-            )
-        )
+        ix_mp_link = self.spec.link_name("left", self.spec.mp_corridor_link_suffixes[0])
+        mi_mp_link = self.spec.link_name("left", self.spec.mp_corridor_link_suffixes[1])
+        mp_dists = [float(np.linalg.norm(tf_o[lk][:3, 3] - mid_o)) for lk in (ix_mp_link, mi_mp_link) if lk in tf_o]
+        mp_clear = min(mp_dists) if mp_dists else open_clear
 
         self._tripod_geom = TripodPinchGeometry(
             open_qpos=q_open,
@@ -380,35 +622,61 @@ class SharpaWaveKinematics:
         return self._tripod_geom
 
 
-_DEFAULT_KIN: SharpaWaveKinematics | None = None
+class SharpaWaveKinematics(DexHandKinematics):
+    """Backward-compatible Sharpa Wave kinematics class."""
+
+    def __init__(
+        self,
+        urdf_path: Path | None = None,
+        contract_path: Path | None = None,
+    ) -> None:
+        super().__init__(SHARPA_WAVE_SPEC, urdf_path=urdf_path, contract_path=contract_path)
 
 
-def get_sharpa_kinematics() -> SharpaWaveKinematics:
-    """Return a lazily initialized singleton SharpaWaveKinematics instance."""
-    global _DEFAULT_KIN
-    if _DEFAULT_KIN is None:
-        _DEFAULT_KIN = SharpaWaveKinematics()
-    return _DEFAULT_KIN
+_KIN_CACHE: dict[str, DexHandKinematics] = {}
+
+
+def get_dexhand_kinematics(hand: str | DexHandSpec = "sharpa_wave") -> DexHandKinematics:
+    """Return a lazily initialized singleton ``DexHandKinematics`` for ``hand``."""
+    spec = get_dexhand_spec(hand) if isinstance(hand, str) else hand
+    cached = _KIN_CACHE.get(spec.name)
+    if cached is not None and cached.spec == spec:
+        return cached
+    kin = SharpaWaveKinematics() if spec.name == "sharpa_wave" and spec == SHARPA_WAVE_SPEC else DexHandKinematics(spec)
+    _KIN_CACHE[spec.name] = kin
+    return kin
+
+
+def get_sharpa_kinematics() -> DexHandKinematics:
+    """Return a lazily initialized singleton Sharpa Wave kinematics instance."""
+    return get_dexhand_kinematics("sharpa_wave")
 
 
 def refit_tripod_pinch_template(
-    kin: SharpaWaveKinematics | None = None,
+    kin: DexHandKinematics | None = None,
     *,
     target_open_m: float = 0.092,
 ) -> tuple[np.ndarray, np.ndarray, float]:
-    """Re-solve wide-opening Sharpa Wave tripod_pinch (closed_q, open_q, open_clearance_m) via URDF FK."""
+    """Re-solve wide-opening tripod_pinch ``(closed_q, open_q, open_clearance_m)`` via URDF FK."""
     kin = kin or get_sharpa_kinematics()
-    lo = kin.lower["left"][:13].copy()
-    hi = kin.upper["left"][:13].copy()
-    for aa_idx in (6, 10):
-        lo[aa_idx] = -MCP_AA_SAFE_LIMIT
-        hi[aa_idx] = MCP_AA_SAFE_LIMIT
-    tuck = np.array([*_TUCK_RING, *_TUCK_PINKY], dtype=np.float64)
+    spec = kin.spec
+    k_act = spec.pinch_active_joints
+    lo = kin.lower["left"][:k_act].copy()
+    hi = kin.upper["left"][:k_act].copy()
+    aa_active = tuple(idx for idx in spec.mcp_aa_indices if idx < k_act)
+    for aa_idx in aa_active:
+        lo[aa_idx] = max(lo[aa_idx], -spec.mcp_aa_safe_limit)
+        hi[aa_idx] = min(hi[aa_idx], spec.mcp_aa_safe_limit)
+    tuck = np.asarray(spec.tuck_ring_pinky_q, dtype=np.float64)
+    ix_mp_link = spec.link_name("left", spec.mp_corridor_link_suffixes[0])
+    mi_mp_link = spec.link_name("left", spec.mp_corridor_link_suffixes[1])
+    palm_fingers = np.asarray(spec.palm_fingers_axis, dtype=np.float64)
+    palm_normal = np.asarray(spec.palm_normal_axis, dtype=np.float64)
 
-    def _eval(q13: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, Any]:
-        q22 = np.concatenate([q13, tuck])
-        pads = kin.elastomer_pads(q22, side="left")
-        tf = kin.fk(q22, side="left")
+    def _eval(q_act: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, Any]:
+        q_full = np.concatenate([q_act, tuck]) if len(tuck) > 0 else q_act
+        pads = kin.elastomer_pads(q_full, side="left")
+        tf = kin.fk(q_full, side="left")
         return (
             pads["thumb"][0],
             pads["index"][0],
@@ -419,41 +687,49 @@ def refit_tripod_pinch_template(
             tf,
         )
 
-    def _res_closed(q13: np.ndarray) -> np.ndarray:
-        p_th, p_ix, p_mi, n_th, n_ix, n_mi, _ = _eval(q13)
+    def _res_closed(q_act: np.ndarray) -> np.ndarray:
+        p_th, p_ix, p_mi, n_th, n_ix, n_mi, _ = _eval(q_act)
         p_f = 0.5 * (p_ix + p_mi)
+        diff_im = p_ix - p_mi
         return np.concatenate(
             [
                 (p_th - p_f) * 20.0,
-                np.array([p_ix[0] - p_mi[0], p_ix[2] - p_mi[2]]) * 15.0,
+                np.array([float(np.dot(diff_im, palm_normal)), float(np.dot(diff_im, palm_fingers))]) * 15.0,
                 np.array([float(np.dot(n_th, n_ix)) + 1.0, float(np.dot(n_th, n_mi)) + 1.0]) * 2.0,
-                np.array([max(0.0, 0.08 - p_f[0]) * 5.0, max(0.0, 0.14 - p_f[2]) * 5.0, q13[6], q13[10]]),
+                np.array(
+                    [
+                        max(0.0, 0.08 - float(np.dot(p_f, palm_normal))) * 5.0,
+                        max(0.0, 0.14 - float(np.dot(p_f, palm_fingers))) * 5.0,
+                        *[float(q_act[i]) for i in aa_active],
+                    ]
+                ),
             ]
         )
 
-    x0_c = np.clip(TRIPOD_PINCH_CLOSED_Q[:13], lo, hi)
+    x0_c = np.clip(np.asarray(spec.tripod_pinch_closed_q[:k_act], dtype=np.float64), lo, hi)
     sol_c = least_squares(_res_closed, x0_c, bounds=(lo, hi), max_nfev=600)
-    q_closed = kin.clip_qpos(np.concatenate([sol_c.x, tuck]), side="left", enforce_mcp_aa=True)
-    p_th_c, p_ix_c, p_mi_c, n_th_c, n_ix_c, n_mi_c, _ = _eval(q_closed[:13])
+    q_closed_full = np.concatenate([sol_c.x, tuck]) if len(tuck) > 0 else sol_c.x
+    q_closed = kin.clip_qpos(q_closed_full, side="left", enforce_mcp_aa=True)
+    p_th_c, p_ix_c, p_mi_c, n_th_c, n_ix_c, n_mi_c, _ = _eval(q_closed[:k_act])
     center = 0.5 * (p_th_c + 0.5 * (p_ix_c + p_mi_c))
     axis = n_th_c - 0.5 * (n_ix_c + n_mi_c)
     axis = axis / max(float(np.linalg.norm(axis)), 1e-12)
 
-    def _res_open(q13: np.ndarray) -> np.ndarray:
-        p_th, p_ix, p_mi, n_th, n_ix, n_mi, tf = _eval(q13)
+    def _res_open(q_act: np.ndarray) -> np.ndarray:
+        p_th, p_ix, p_mi, n_th, n_ix, n_mi, tf = _eval(q_act)
         p_f = 0.5 * (p_ix + p_mi)
         d = p_f - p_th
         proj = float(np.dot(d, axis))
         perp = d - proj * axis
         mid = 0.5 * (p_th + p_f)
-        d_mp_ix = float(np.linalg.norm(tf["left_index_MP"][:3, 3] - mid))
-        d_mp_mi = float(np.linalg.norm(tf["left_middle_MP"][:3, 3] - mid))
+        d_mp_ix = float(np.linalg.norm(tf[ix_mp_link][:3, 3] - mid))
+        d_mp_mi = float(np.linalg.norm(tf[mi_mp_link][:3, 3] - mid))
         return np.concatenate(
             [
                 np.array([(proj - target_open_m) * 25.0]),
                 perp * 12.0,
                 (mid - center) * 8.0,
-                np.array([float(np.dot(p_ix - p_mi, axis)), p_ix[2] - p_mi[2]]) * 15.0,
+                np.array([float(np.dot(p_ix - p_mi, axis)), float(np.dot(p_ix - p_mi, palm_fingers))]) * 15.0,
                 np.array(
                     [
                         float(np.dot(n_th, axis)) - 0.85,
@@ -466,9 +742,10 @@ def refit_tripod_pinch_template(
             ]
         )
 
-    x0_o = np.clip(TRIPOD_PINCH_OPEN_Q[:13], lo, hi)
+    x0_o = np.clip(np.asarray(spec.tripod_pinch_open_q[:k_act], dtype=np.float64), lo, hi)
     sol_o = least_squares(_res_open, x0_o, bounds=(lo, hi), max_nfev=800)
-    q_open = kin.clip_qpos(np.concatenate([sol_o.x, tuck]), side="left", enforce_mcp_aa=True)
+    q_open_full = np.concatenate([sol_o.x, tuck]) if len(tuck) > 0 else sol_o.x
+    q_open = kin.clip_qpos(q_open_full, side="left", enforce_mcp_aa=True)
     pads_o = kin.elastomer_pads(q_open, side="left")
     open_clear = float(
         min(
@@ -494,29 +771,78 @@ def _quat_wxyz_to_rot(q_wxyz: list[float] | np.ndarray) -> np.ndarray:
     return Rotation.from_quat([q[1], q[2], q[3], q[0]]).as_matrix()
 
 
+def _resolve_spec_for_grasp(grasp: dict[str, Any], hand: str | DexHandSpec | None) -> DexHandSpec:
+    if isinstance(hand, DexHandSpec):
+        return hand
+    if isinstance(hand, str):
+        return get_dexhand_spec(hand)
+    ht = grasp.get("hand_type")
+    if isinstance(ht, str):
+        try:
+            return get_dexhand_spec(ht)
+        except KeyError:
+            pass
+    ee = grasp.get("ee_frame")
+    if isinstance(ee, str):
+        for spec in DEXHAND_REGISTRY.values():
+            if ee in spec.ee_frames.values():
+                return spec
+    return SHARPA_WAVE_SPEC
+
+
+def _clip_right_qpos(
+    q_arr: np.ndarray,
+    spec: DexHandSpec,
+    kin: DexHandKinematics | None,
+) -> np.ndarray:
+    """Clip a right-hand joint vector to right contract limits (supports unregistered DexHandSpec clones)."""
+    if kin is not None:
+        return kin.clip_qpos(q_arr, side="right", enforce_mcp_aa=True)
+    if spec.name in DEXHAND_REGISTRY and DEXHAND_REGISTRY.get_spec(spec.name) == spec:
+        return get_dexhand_kinematics(spec).clip_qpos(q_arr, side="right", enforce_mcp_aa=True)
+    raw = json.loads(spec.contract_path.read_text(encoding="utf-8"))
+    hand_cfg = raw["hands"]["right"]
+    joints = tuple(str(j) for j in hand_cfg["joints"])
+    limits = hand_cfg["limits"]
+    eff = hand_cfg.get("effective_active_limits") if spec.mimic_source_priority else None
+    lo = np.array([float((eff[j] if eff and j in eff else limits[j])["lower"]) for j in joints], dtype=np.float64)
+    hi = np.array([float((eff[j] if eff and j in eff else limits[j])["upper"]) for j in joints], dtype=np.float64)
+    q = np.clip(np.asarray(q_arr, dtype=np.float64).copy(), lo, hi)
+    if spec.mcp_aa_indices:
+        lim = spec.mcp_aa_safe_limit
+        for idx in spec.mcp_aa_indices:
+            q[idx] = float(np.clip(q[idx], -lim, lim))
+    return q
+
+
 def mirror_grasp_left_to_right(
     grasp: dict[str, Any],
     *,
+    hand: str | DexHandSpec | None = None,
+    kin: DexHandKinematics | None = None,
     mirror_normal: np.ndarray | list[float] | None = None,
     mirror_origin: np.ndarray | list[float] | None = None,
 ) -> dict[str, Any]:
-    """Deterministically mirror a canonical `left` Sharpa Wave grasp to `right`.
+    """Deterministically mirror a canonical `left` dexterous-hand grasp to `right`.
 
     Reflects the left hand across the plane passing through `mirror_origin`
     (default: `grasp["position"]`) with unit normal `u = mirror_normal`
     (default: `closing_axis` for `tripod_pinch`/`power_spherical`, or
     `approach_dir` for `power_cylindrical`/`handle_hook`).
 
-    Because `right_hand_flange` links in `robot.urdf` are exact Y-mirrors
-    (`M_hand = diag(1, -1, 1)`) of `left_hand_flange` links when
-    `q_right = RIGHT_JOINT_SIGNS * q_left`:
+    Uses the hand's `DexHandSpec` (inferred from `ee_frame` if `hand` is None):
         R_wrist_R = M_u @ R_wrist_L @ M_hand    (det = (-1)*(+1)*(-1) = +1 in SO(3))
         p_wrist_R = c + M_u @ (p_wrist_L - c)
-    Every link position in object frame satisfies:
-        p_link_obj_R == c + M_u @ (p_link_obj_L - c)   (< 0.01 mm FK error).
+        q_right = right_joint_signs * q_left
     """
     if grasp.get("hand_side") != "left":
         raise ValueError(f"mirror_grasp_left_to_right requires hand_side='left', got {grasp.get('hand_side')!r}")
+    if hand is None and kin is not None:
+        hand = kin.spec
+    spec = _resolve_spec_for_grasp(grasp, hand)
+    M_hand = spec.hand_mirror_matrix()
+    joint_signs = spec.right_joint_signs_array()
+
     out = dict(grasp)
     c = np.asarray(grasp["position"] if mirror_origin is None else mirror_origin, dtype=np.float64)
     if mirror_normal is None:
@@ -534,23 +860,30 @@ def mirror_grasp_left_to_right(
     p_pos = np.asarray(grasp["position"], dtype=np.float64)
     p_pos_r = c + M_u @ (p_pos - c)
     R_pos_l = _quat_wxyz_to_rot(grasp["quaternion_wxyz"])
-    R_pos_r = M_u @ R_pos_l @ HAND_MIRROR_Y
+    # Semantic frame [approach_dir, closing_axis, thumb_dir] always flips closing_axis (col 1)
+    # to preserve approach_dir/thumb_dir reflection and det = +1 regardless of hand_mirror_diag.
+    M_sem = np.diag([1.0, -1.0, 1.0])
+    R_pos_r = M_u @ R_pos_l @ M_sem
 
     p_w = np.asarray(grasp["wrist_position"], dtype=np.float64)
     p_w_r = c + M_u @ (p_w - c)
     R_w_l = _quat_wxyz_to_rot(grasp["wrist_quaternion_wxyz"])
-    R_w_r = M_u @ R_w_l @ HAND_MIRROR_Y
+    R_w_r = M_u @ R_w_l @ M_hand
 
     # Semantic frame columns [approach_dir, closing_axis, thumb_dir] match R_pos_r (right-handed SO(3))
     app_r = R_pos_r[:, 0]
     cls_r = R_pos_r[:, 1]
     thm_r = R_pos_r[:, 2]
 
-    q_pre_r = RIGHT_JOINT_SIGNS * np.asarray(grasp["preshape_qpos"], dtype=np.float64)
-    q_tgt_r = RIGHT_JOINT_SIGNS * np.asarray(grasp["target_qpos"], dtype=np.float64)
+    q_pre_src = grasp["qpos_pre"] if "qpos_pre" in grasp else grasp["preshape_qpos"]
+    q_tgt_src = grasp["qpos_squeeze"] if "qpos_squeeze" in grasp else grasp["target_qpos"]
+    q_pre_r = _clip_right_qpos(joint_signs * np.asarray(q_pre_src, dtype=np.float64), spec, kin)
+    q_tgt_r = _clip_right_qpos(joint_signs * np.asarray(q_tgt_src, dtype=np.float64), spec, kin)
+    q_pre_list = [round(float(v), 4) for v in q_pre_r]
+    q_tgt_list = [round(float(v), 4) for v in q_tgt_r]
 
     out["hand_side"] = "right"
-    out["ee_frame"] = "right_hand_flange"
+    out["ee_frame"] = spec.ee_frame("right")
     out["position"] = [round(float(v), 5) for v in p_pos_r]
     out["quaternion_wxyz"] = [round(float(v), 5) for v in _rot_to_quat_wxyz(R_pos_r)]
     out["wrist_position"] = [round(float(v), 5) for v in p_w_r]
@@ -558,171 +891,77 @@ def mirror_grasp_left_to_right(
     out["approach_dir"] = [round(float(v), 5) for v in (app_r / max(float(np.linalg.norm(app_r)), 1e-12))]
     out["closing_axis"] = [round(float(v), 5) for v in (cls_r / max(float(np.linalg.norm(cls_r)), 1e-12))]
     out["thumb_dir"] = [round(float(v), 5) for v in (thm_r / max(float(np.linalg.norm(thm_r)), 1e-12))]
-    out["preshape_qpos"] = [round(float(v), 4) for v in q_pre_r]
-    out["target_qpos"] = [round(float(v), 4) for v in q_tgt_r]
+    if "preshape_qpos" in grasp or "qpos_pre" not in grasp:
+        out["preshape_qpos"] = list(q_pre_list)
+    if "qpos_pre" in grasp:
+        out["qpos_pre"] = list(q_pre_list)
+    if "target_qpos" in grasp or "qpos_squeeze" not in grasp:
+        out["target_qpos"] = list(q_tgt_list)
+    if "qpos_squeeze" in grasp:
+        out["qpos_squeeze"] = list(q_tgt_list)
+    if "qpos_grasp" in grasp and grasp["qpos_grasp"] is not None:
+        q_grasp_r = _clip_right_qpos(joint_signs * np.asarray(grasp["qpos_grasp"], dtype=np.float64), spec, kin)
+        out["qpos_grasp"] = [round(float(v), 4) for v in q_grasp_r]
+    if "contact_points_local" in grasp and isinstance(grasp["contact_points_local"], list):
+        out["contact_points_local"] = [
+            [round(float(v), 5) for v in (c + M_u @ (np.asarray(pt, dtype=np.float64) - c))]
+            for pt in grasp["contact_points_local"]
+        ]
+    if "contact_normals_local" in grasp and isinstance(grasp["contact_normals_local"], list):
+        mirrored_nrms = []
+        for n in grasp["contact_normals_local"]:
+            mn = M_u @ np.asarray(n, dtype=np.float64)
+            mn_norm = float(np.linalg.norm(mn))
+            if mn_norm > 1e-12:
+                mn = mn / mn_norm
+            mirrored_nrms.append([round(float(v), 5) for v in mn])
+        out["contact_normals_local"] = mirrored_nrms
     return out
 
 
 # ---------------------------------------------------------------------------
-# Synergy Pose Parameterizations (all 4 primitives)
+# Synergy Pose Parameterizations (all 4 primitives, config-driven via DexHandSpec)
 # ---------------------------------------------------------------------------
 
 
-def power_cylindrical_qpos(radius_m: float, kin: SharpaWaveKinematics) -> tuple[np.ndarray, np.ndarray]:
-    """Radius-adapted 22-DoF (preshape, target) for side cylindrical power wrap."""
+def _eval_synergy_template(
+    tmpl: SynergyPoseTemplate,
+    tightness: float,
+    kin: DexHandKinematics,
+) -> tuple[np.ndarray, np.ndarray]:
+    t = float(np.clip(tightness, 0.0, 1.0))
+    q_pre = np.asarray(tmpl.preshape_q, dtype=np.float64)
+    q_t0 = np.asarray(tmpl.target_t0_q, dtype=np.float64)
+    q_t1 = np.asarray(tmpl.target_t1_q, dtype=np.float64)
+    q_tgt = (1.0 - t) * q_t0 + t * q_t1
+    return (
+        kin.clip_qpos(q_pre, side="left", enforce_mcp_aa=True),
+        kin.clip_qpos(q_tgt, side="left", enforce_mcp_aa=True),
+    )
+
+
+def power_cylindrical_qpos(radius_m: float, kin: DexHandKinematics) -> tuple[np.ndarray, np.ndarray]:
+    """Radius-adapted DoF (preshape, target) for side cylindrical power wrap."""
     r = float(np.clip(radius_m, 0.0225, 0.0575))
-    # Tightness factor t=0 for large cylinder (r=0.0575), t=1 for slim cylinder (r=0.0225)
-    t = float(np.clip((0.0575 - r) / (0.0575 - 0.0225), 0.0, 1.0))
-
-    preshape = np.array(
-        [
-            0.0,
-            -0.34,
-            1.35,
-            -0.30,
-            1.65,
-            0.0,
-            0.0,
-            0.25,
-            0.18,
-            0.0,
-            0.0,
-            0.25,
-            0.18,
-            0.0,
-            0.0,
-            0.25,
-            0.18,
-            0.0,
-            0.0,
-            0.0,
-            0.25,
-            0.18,
-        ],
-        dtype=np.float64,
-    )
-    # Thumb: FK-calibrated opposition on the back wall (-z) across r in [0.0225, 0.0575] (~7-20 mm
-    # inward preload without over-penetrating past the cylinder axis and tipping tall bottles).
-    th_cmc_fe = 0.72 + 0.34 * t
-    th_cmc_aa = -0.32 + 0.14 * t
-    th_mcp_fe = 1.12 - 0.28 * t
-    th_mcp_aa = -0.26 + 0.14 * t
-    th_ip = 1.42 - 0.38 * t
-    # Fingers: moderate calibrated wrap so all 4 distal elastomer pads oppose the thumb cleanly.
-    mcp = 0.62 + 0.34 * t
-    pip = 0.78 + 0.42 * t
-    dip = 0.52 + 0.36 * t
-    target = np.array(
-        [
-            th_cmc_fe,
-            th_cmc_aa,
-            th_mcp_fe,
-            th_mcp_aa,
-            th_ip,
-            mcp,
-            0.0,
-            pip,
-            dip,
-            mcp,
-            0.0,
-            pip,
-            dip,
-            mcp,
-            0.0,
-            pip,
-            dip,
-            0.0,
-            mcp,
-            0.0,
-            pip,
-            dip,
-        ],
-        dtype=np.float64,
-    )
-    return (
-        kin.clip_qpos(preshape, side="left", enforce_mcp_aa=True),
-        kin.clip_qpos(target, side="left", enforce_mcp_aa=True),
-    )
+    t = (0.0575 - r) / (0.0575 - 0.0225)
+    return _eval_synergy_template(kin.spec.power_cylindrical, t, kin)
 
 
-def power_spherical_qpos(radius_m: float, kin: SharpaWaveKinematics) -> tuple[np.ndarray, np.ndarray]:
-    """Radius-adapted 22-DoF (preshape, target) for 5-finger spherical dome grasp (|MCP_AA| <= 0.04)."""
+def power_spherical_qpos(radius_m: float, kin: DexHandKinematics) -> tuple[np.ndarray, np.ndarray]:
+    """Radius-adapted DoF (preshape, target) for 5-finger spherical dome grasp."""
     r = float(np.clip(radius_m, 0.0225, 0.0525))
-    t = float(np.clip((0.0525 - r) / (0.0525 - 0.0225), 0.0, 1.0))
-
-    # Gentle symmetric abduction strictly inside [-0.04, +0.04] rad
-    aa = (-0.03, -0.01, 0.01, 0.03)
-    preshape = np.array(
-        [
-            0.25,
-            -0.28,
-            0.35,
-            -0.20,
-            0.40,
-            0.15,
-            aa[0],
-            0.22,
-            0.15,
-            0.15,
-            aa[1],
-            0.22,
-            0.15,
-            0.15,
-            aa[2],
-            0.22,
-            0.15,
-            0.05,
-            0.15,
-            aa[3],
-            0.22,
-            0.15,
-        ],
-        dtype=np.float64,
-    )
-    mcp = 0.78 + 0.52 * t
-    pip = 0.90 + 0.55 * t
-    dip = 0.65 + 0.45 * t
-    target = np.array(
-        [
-            0.95 + 0.40 * t,
-            -0.20,
-            0.65 + 0.35 * t,
-            -0.15,
-            0.85 + 0.40 * t,
-            mcp,
-            aa[0],
-            pip,
-            dip,
-            mcp,
-            aa[1],
-            pip,
-            dip,
-            mcp,
-            aa[2],
-            pip,
-            dip,
-            0.08,
-            mcp,
-            aa[3],
-            pip,
-            dip,
-        ],
-        dtype=np.float64,
-    )
-    return (
-        kin.clip_qpos(preshape, side="left", enforce_mcp_aa=True),
-        kin.clip_qpos(target, side="left", enforce_mcp_aa=True),
-    )
+    t = (0.0525 - r) / (0.0525 - 0.0225)
+    return _eval_synergy_template(kin.spec.power_spherical, t, kin)
 
 
 def tripod_pinch_qpos(
     width_m: float,
-    kin: SharpaWaveKinematics,
+    kin: DexHandKinematics,
     *,
     clear_m: float = 0.018,
     squeeze_m: float = 0.006,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Width-adapted 22-DoF (preshape, target) from the refitted wide-opening tripod_pinch template."""
+    """Width-adapted DoF (preshape, target) from the wide-opening tripod_pinch template."""
     geom = kin.tripod_pinch_geometry()
     span = max(geom.open_pad_clearance_m - geom.closed_pad_gap_m, 1e-3)
     w = float(np.clip(width_m, 0.008, 0.070))
@@ -738,72 +977,11 @@ def tripod_pinch_qpos(
     )
 
 
-def handle_hook_qpos(thickness_m: float, kin: SharpaWaveKinematics) -> tuple[np.ndarray, np.ndarray]:
-    """22-DoF (preshape, target) for index+middle+ring handle hook + thumb brace."""
+def handle_hook_qpos(thickness_m: float, kin: DexHandKinematics) -> tuple[np.ndarray, np.ndarray]:
+    """DoF (preshape, target) for index+middle+ring handle hook + thumb brace."""
     w = float(np.clip(thickness_m, 0.012, 0.045))
-    t = float(np.clip((0.045 - w) / (0.045 - 0.012), 0.0, 1.0))
-
-    preshape = np.array(
-        [
-            0.10,
-            -0.30,
-            0.90,
-            -0.25,
-            1.10,
-            0.10,
-            0.0,
-            0.25,
-            0.15,
-            0.10,
-            0.0,
-            0.25,
-            0.15,
-            0.10,
-            0.0,
-            0.25,
-            0.15,
-            0.0,
-            1.10,
-            0.0,
-            1.35,
-            0.95,
-        ],
-        dtype=np.float64,
-    )
-    mcp = 0.90 + 0.32 * t
-    pip = 1.15 + 0.35 * t
-    dip = 0.85 + 0.30 * t
-    target = np.array(
-        [
-            1.05 + 0.35 * t,
-            -0.22 + 0.10 * t,
-            0.80 - 0.25 * t,
-            -0.16 + 0.08 * t,
-            1.00 - 0.30 * t,
-            mcp,
-            0.0,
-            pip,
-            dip,
-            mcp,
-            0.0,
-            pip,
-            dip,
-            mcp,
-            0.0,
-            pip,
-            dip,
-            0.0,
-            1.25,
-            0.0,
-            1.45,
-            1.05,
-        ],
-        dtype=np.float64,
-    )
-    return (
-        kin.clip_qpos(preshape, side="left", enforce_mcp_aa=True),
-        kin.clip_qpos(target, side="left", enforce_mcp_aa=True),
-    )
+    t = (0.045 - w) / (0.045 - 0.012)
+    return _eval_synergy_template(kin.spec.handle_hook, t, kin)
 
 
 # ---------------------------------------------------------------------------
@@ -820,11 +998,12 @@ def check_hand_capsules_collision(
     wrist_rot: np.ndarray,
     *,
     support_z: float,
+    palm_capsule_count: int = _PALM_CAPSULE_COUNT,
     palm_pen_tol: float = 0.003,
     finger_pen_tol: float = 0.006,
     table_tol: float = 0.005,
 ) -> tuple[bool, float, float]:
-    """Vectorized collision check of 18 hand capsules against object surface points & tabletop.
+    """Vectorized collision check of hand capsules against object surface points & tabletop.
 
     Returns ``(collision_free, palm_min_clearance_m, table_clearance_m)``.
     """
@@ -847,12 +1026,13 @@ def check_hand_capsules_collision(
     closest = a[None, :, :] + t[:, :, None] * ab[None, :, :]
     dists = np.linalg.norm(surface_pts[:, None, :] - closest, axis=-1) - cap_r[None, :]  # (M, K)
 
-    palm_min = float(np.min(dists[:, :_PALM_CAPSULE_COUNT]))
+    palm_min = float(np.min(dists[:, :palm_capsule_count]))
     if palm_min < -palm_pen_tol:
         return False, palm_min, table_clear
-    finger_min = float(np.min(dists[:, _PALM_CAPSULE_COUNT:]))
-    if finger_min < -finger_pen_tol:
-        return False, palm_min, table_clear
+    if palm_capsule_count < dists.shape[1]:
+        finger_min = float(np.min(dists[:, palm_capsule_count:]))
+        if finger_min < -finger_pen_tol:
+            return False, palm_min, table_clear
     return True, palm_min, table_clear
 
 
@@ -893,15 +1073,26 @@ def _make_grasp_entry(
     contact_fingers: list[str],
     part_tag: str,
     score: float,
+    ee_frame: str = "left_hand_flange",
+    hand_type: str = "sharpa_wave",
+    qpos_grasp: np.ndarray | None = None,
+    contact_points_local: list[list[float]] | None = None,
+    contact_normals_local: list[list[float]] | None = None,
+    metrics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     R_sem = np.column_stack([approach_dir, closing_axis, thumb_dir])
     if float(np.linalg.det(R_sem)) < 0.0:
         R_sem[:, 2] = -R_sem[:, 2]
         thumb_dir = R_sem[:, 2]
+    q_pre_list = [round(float(v), 4) for v in preshape_qpos]
+    q_sq_list = [round(float(v), 4) for v in target_qpos]
+    q_grasp_list = [round(float(v), 4) for v in (target_qpos if qpos_grasp is None else qpos_grasp)]
+    fingers_list = list(contact_fingers)
     return {
         "id": "",
+        "hand_type": str(hand_type),
         "hand_side": "left",
-        "ee_frame": "left_hand_flange",
+        "ee_frame": ee_frame,
         "grasp_type": grasp_type,
         "position": [round(float(v), 5) for v in position],
         "quaternion_wxyz": [round(float(v), 5) for v in _rot_to_quat_wxyz(R_sem)],
@@ -911,17 +1102,33 @@ def _make_grasp_entry(
         "closing_axis": [round(float(v), 5) for v in closing_axis],
         "thumb_dir": [round(float(v), 5) for v in thumb_dir],
         "width": round(float(width), 5),
-        "preshape_qpos": [round(float(v), 4) for v in preshape_qpos],
-        "target_qpos": [round(float(v), 4) for v in target_qpos],
+        "preshape_qpos": q_pre_list,
+        "target_qpos": q_sq_list,
+        "qpos_pre": list(q_pre_list),
+        "qpos_grasp": q_grasp_list,
+        "qpos_squeeze": list(q_sq_list),
         "close_schedule": {
             "thumb_first_joints": int(thumb_first_joints),
             "thumb_lead_ratio": round(float(thumb_lead_ratio), 3),
         },
-        "contact_fingers": list(contact_fingers),
+        "contact_fingers": fingers_list,
+        "grip_fingers": list(fingers_list),
+        "contact_points_local": list(contact_points_local or []),
+        "contact_normals_local": list(contact_normals_local or []),
+        "metrics": dict(
+            metrics
+            or {
+                "q1": 0.0,
+                "press_fraction": 0.0,
+                "opposition_deg": 0.0,
+                "need_n": None,
+                "penetration_mm": 0.0,
+            }
+        ),
         "part_tag": part_tag,
         "tag_source": "geometry",
         "score": round(float(np.clip(score, 0.0, 1.0)), 4),
-        "source": "dex_synergy_geom",
+        "source": "dexonomy_cleanroom_geom",
         "verified": False,
         "sim_score": None,
     }
@@ -932,10 +1139,11 @@ def _generate_power_cylindrical(
     bounds_min: np.ndarray,
     bounds_max: np.ndarray,
     com: np.ndarray,
-    kin: SharpaWaveKinematics,
+    kin: DexHandKinematics,
     *,
     n_azimuths: int = 12,
 ) -> list[dict[str, Any]]:
+    spec = kin.spec
     ext = bounds_max - bounds_min
     height = float(ext[2])
     if height < 0.055:
@@ -951,8 +1159,14 @@ def _generate_power_cylindrical(
     else:
         z_levels = list(np.linspace(z_lo, z_hi, 3))
 
-    # Canonical left_hand_flange axes matrix: columns = [fingers(+Z), palm(+X), thumb(-Y)]
-    H_local = np.column_stack([PALM_FINGERS_AXIS, PALM_NORMAL_AXIS, PALM_THUMB_AXIS])
+    palm_fingers = np.asarray(spec.palm_fingers_axis, dtype=np.float64)
+    palm_normal = np.asarray(spec.palm_normal_axis, dtype=np.float64)
+    palm_thumb = np.asarray(spec.palm_thumb_axis, dtype=np.float64)
+    palm_surface = np.asarray(spec.palm_surface_point, dtype=np.float64)
+    H_local = np.column_stack([palm_fingers, palm_normal, palm_thumb])
+    ee_frame = spec.ee_frame("left")
+    palm_cap_n = spec.palm_capsule_count
+    tmpl = spec.power_cylindrical
     candidates: list[dict[str, Any]] = []
 
     for z_lvl in z_levels:
@@ -984,11 +1198,18 @@ def _generate_power_cylindrical(
             wrist_rot = W_target @ H_local.T
 
             # Place palm_surface + (r_local + 0.001) along palm_in at pos (flush palm preload)
-            reach_hand = PALM_SURFACE_POINT + (r_local + 0.001) * PALM_NORMAL_AXIS
+            reach_hand = palm_surface + (r_local + 0.001) * palm_normal
             wrist_pos = pos - wrist_rot @ reach_hand
 
             ok, palm_clear, table_clear = check_hand_capsules_collision(
-                pts, cap_p0, cap_p1, cap_r, wrist_pos, wrist_rot, support_z=support_z
+                pts,
+                cap_p0,
+                cap_p1,
+                cap_r,
+                wrist_pos,
+                wrist_rot,
+                support_z=support_z,
+                palm_capsule_count=palm_cap_n,
             )
             if not ok:
                 continue
@@ -1012,11 +1233,13 @@ def _generate_power_cylindrical(
                     width=width,
                     preshape_qpos=q_pre,
                     target_qpos=q_tgt,
-                    thumb_first_joints=5,
-                    thumb_lead_ratio=0.35,
-                    contact_fingers=["thumb", "index", "middle", "ring", "pinky"],
+                    thumb_first_joints=tmpl.thumb_first_joints,
+                    thumb_lead_ratio=tmpl.thumb_lead_ratio,
+                    contact_fingers=list(spec.fingers),
                     part_tag=part_tag,
                     score=score,
+                    ee_frame=ee_frame,
+                    hand_type=spec.name,
                 )
             )
     return candidates
@@ -1027,10 +1250,11 @@ def _generate_power_spherical(
     bounds_min: np.ndarray,
     bounds_max: np.ndarray,
     com: np.ndarray,
-    kin: SharpaWaveKinematics,
+    kin: DexHandKinematics,
     *,
     n_azimuths: int = 8,
 ) -> list[dict[str, Any]]:
+    spec = kin.spec
     ext = bounds_max - bounds_min
     support_z = float(bounds_min[2])
     xy_span = float(0.5 * (ext[0] + ext[1]))
@@ -1043,7 +1267,14 @@ def _generate_power_spherical(
 
     # Anchor near upper center of object
     pos = np.array([com[0], com[1], float(bounds_min[2] + 0.60 * ext[2])], dtype=np.float64)
-    H_local = np.column_stack([PALM_FINGERS_AXIS, PALM_NORMAL_AXIS, PALM_THUMB_AXIS])
+    palm_fingers = np.asarray(spec.palm_fingers_axis, dtype=np.float64)
+    palm_normal = np.asarray(spec.palm_normal_axis, dtype=np.float64)
+    palm_thumb = np.asarray(spec.palm_thumb_axis, dtype=np.float64)
+    dome_base = np.asarray(spec.dome_anchor_base, dtype=np.float64)
+    H_local = np.column_stack([palm_fingers, palm_normal, palm_thumb])
+    ee_frame = spec.ee_frame("left")
+    palm_cap_n = spec.palm_capsule_count
+    tmpl = spec.power_spherical
     candidates: list[dict[str, Any]] = []
 
     for tilt_deg in (0.0, 35.0, 55.0):
@@ -1066,12 +1297,19 @@ def _generate_power_spherical(
             W_target = np.column_stack([fingers_dir, palm_in, thumb_dir])
             wrist_rot = W_target @ H_local.T
 
-            # Palm dome sits r_est + 0.012 above pos along -palm_in, centered at mid-palm (z=0.10)
-            dome_anchor = np.array([0.025 + r_est + 0.012, 0.0, 0.105], dtype=np.float64)
+            # Palm dome sits r_est + 0.012 above pos along -palm_in, centered at mid-palm
+            dome_anchor = dome_base + (r_est + 0.012) * palm_normal
             wrist_pos = pos - wrist_rot @ dome_anchor
 
             ok, palm_clear, table_clear = check_hand_capsules_collision(
-                pts, cap_p0, cap_p1, cap_r, wrist_pos, wrist_rot, support_z=support_z
+                pts,
+                cap_p0,
+                cap_p1,
+                cap_r,
+                wrist_pos,
+                wrist_rot,
+                support_z=support_z,
+                palm_capsule_count=palm_cap_n,
             )
             if not ok:
                 continue
@@ -1093,11 +1331,13 @@ def _generate_power_spherical(
                     width=xy_span,
                     preshape_qpos=q_pre,
                     target_qpos=q_tgt,
-                    thumb_first_joints=5,
-                    thumb_lead_ratio=0.30,
-                    contact_fingers=["thumb", "index", "middle", "ring", "pinky"],
+                    thumb_first_joints=tmpl.thumb_first_joints,
+                    thumb_lead_ratio=tmpl.thumb_lead_ratio,
+                    contact_fingers=list(spec.fingers),
                     part_tag="body_top",
                     score=score,
+                    ee_frame=ee_frame,
+                    hand_type=spec.name,
                 )
             )
     return candidates
@@ -1109,16 +1349,19 @@ def _generate_tripod_pinch(
     bounds_min: np.ndarray,
     bounds_max: np.ndarray,
     com: np.ndarray,
-    kin: SharpaWaveKinematics,
+    kin: DexHandKinematics,
     rng: np.random.Generator,
     *,
     max_pairs: int = 80,
     n_angles: int = 8,
 ) -> list[dict[str, Any]]:
+    spec = kin.spec
     ext = bounds_max - bounds_min
     support_z = float(bounds_min[2])
     geom = kin.tripod_pinch_geometry()
     H_pinch = np.column_stack([geom.approach_dir, geom.closing_axis, geom.thumb_dir])
+    ee_frame = spec.ee_frame("left")
+    palm_cap_n = spec.palm_capsule_count
 
     # Vectorized antipodal pair search over sampled surface points
     n_pts = len(pts)
@@ -1189,7 +1432,14 @@ def _generate_tripod_pinch(
                 wrist_pos = mid - wrist_rot @ geom.pinch_center
 
                 ok, palm_clear, table_clear = check_hand_capsules_collision(
-                    pts, cap_p0, cap_p1, cap_r, wrist_pos, wrist_rot, support_z=support_z
+                    pts,
+                    cap_p0,
+                    cap_p1,
+                    cap_r,
+                    wrist_pos,
+                    wrist_rot,
+                    support_z=support_z,
+                    palm_capsule_count=palm_cap_n,
                 )
                 if not ok:
                     continue
@@ -1202,6 +1452,7 @@ def _generate_tripod_pinch(
                 clear_s = float(np.clip((palm_clear + 0.003) / 0.025, 0.0, 1.0))
                 score = 0.35 * float(align[idx]) + 0.25 * top_s + 0.20 * com_s + 0.20 * clear_s
 
+                pinch_fingers = [f for f in ("thumb", "index", "middle") if f in spec.fingers] or list(spec.fingers[:3])
                 candidates.append(
                     _make_grasp_entry(
                         grasp_type="tripod_pinch",
@@ -1216,9 +1467,11 @@ def _generate_tripod_pinch(
                         target_qpos=q_tgt,
                         thumb_first_joints=0,
                         thumb_lead_ratio=0.0,
-                        contact_fingers=["thumb", "index", "middle"],
+                        contact_fingers=pinch_fingers,
                         part_tag=part_tag,
                         score=score,
+                        ee_frame=ee_frame,
+                        hand_type=spec.name,
                     )
                 )
     return candidates
@@ -1229,7 +1482,7 @@ def _generate_elongated_tripod_pinch(
     bounds_min: np.ndarray,
     bounds_max: np.ndarray,
     com: np.ndarray,
-    kin: SharpaWaveKinematics,
+    kin: DexHandKinematics,
     *,
     mass_kg: float | None = None,
 ) -> list[dict[str, Any]]:
@@ -1241,6 +1494,7 @@ def _generate_elongated_tripod_pinch(
     center + `±shift` stations along `u_long`, measuring each slice's actual local cross-section width
     and height before URDF capsule collision checking.
     """
+    spec = kin.spec
     ext = bounds_max - bounds_min
     height = float(ext[2])
     narrow_xy = float(min(ext[0], ext[1]))
@@ -1251,6 +1505,8 @@ def _generate_elongated_tripod_pinch(
     support_z = float(bounds_min[2])
     geom = kin.tripod_pinch_geometry()
     H_pinch = np.column_stack([geom.approach_dir, geom.closing_axis, geom.thumb_dir])
+    ee_frame = spec.ee_frame("left")
+    palm_cap_n = spec.palm_capsule_count
 
     # 2D horizontal PCA for exact (u_long, u_narrow) regardless of mesh yaw
     xy = pts[:, :2]
@@ -1355,6 +1611,7 @@ def _generate_elongated_tripod_pinch(
                         wrist_pos,
                         wrist_rot,
                         support_z=support_z,
+                        palm_capsule_count=palm_cap_n,
                         finger_pen_tol=finger_tol,
                         table_tol=table_tol,
                     )
@@ -1369,6 +1626,9 @@ def _generate_elongated_tripod_pinch(
                     end_bonus = 0.06 if is_end else 0.0
                     score = 0.34 * top_s + 0.24 * com_s + 0.22 * clear_s + 0.14 + end_bonus
 
+                    pinch_fingers = [f for f in ("thumb", "index", "middle") if f in spec.fingers] or list(
+                        spec.fingers[:3]
+                    )
                     candidates.append(
                         _make_grasp_entry(
                             grasp_type="tripod_pinch",
@@ -1383,9 +1643,11 @@ def _generate_elongated_tripod_pinch(
                             target_qpos=q_tgt,
                             thumb_first_joints=0,
                             thumb_lead_ratio=0.0,
-                            contact_fingers=["thumb", "index", "middle"],
+                            contact_fingers=pinch_fingers,
                             part_tag=part_tag,
                             score=score,
+                            ee_frame=ee_frame,
+                            hand_type=spec.name,
                         )
                     )
     return candidates
@@ -1430,10 +1692,11 @@ def _generate_handle_hook(
     bounds_min: np.ndarray,
     bounds_max: np.ndarray,
     com: np.ndarray,
-    kin: SharpaWaveKinematics,
+    kin: DexHandKinematics,
     *,
     handle_pts: np.ndarray | None = None,
 ) -> list[dict[str, Any]]:
+    spec = kin.spec
     h_pts = (
         handle_pts
         if (handle_pts is not None and len(handle_pts) >= 4)
@@ -1459,7 +1722,14 @@ def _generate_handle_hook(
 
     q_pre, q_tgt = handle_hook_qpos(thickness, kin)
     cap_p0, cap_p1, cap_r = kin.link_capsules(q_pre, side="left")
-    H_local = np.column_stack([PALM_FINGERS_AXIS, PALM_NORMAL_AXIS, PALM_THUMB_AXIS])
+    palm_fingers = np.asarray(spec.palm_fingers_axis, dtype=np.float64)
+    palm_normal = np.asarray(spec.palm_normal_axis, dtype=np.float64)
+    palm_thumb = np.asarray(spec.palm_thumb_axis, dtype=np.float64)
+    palm_surface = np.asarray(spec.palm_surface_point, dtype=np.float64)
+    H_local = np.column_stack([palm_fingers, palm_normal, palm_thumb])
+    ee_frame = spec.ee_frame("left")
+    palm_cap_n = spec.palm_capsule_count
+    tmpl = spec.handle_hook
     candidates: list[dict[str, Any]] = []
 
     # Approach handle from outside (-out_dir) with slight pitch variations and both tangent sides
@@ -1476,11 +1746,18 @@ def _generate_handle_hook(
 
             W_target = np.column_stack([fingers_dir, palm_in, thumb_dir])
             wrist_rot = W_target @ H_local.T
-            reach_hand = PALM_SURFACE_POINT + (0.5 * thickness + 0.010) * PALM_NORMAL_AXIS
+            reach_hand = palm_surface + (0.5 * thickness + 0.010) * palm_normal
             wrist_pos = h_center - wrist_rot @ reach_hand
 
             ok, palm_clear, table_clear = check_hand_capsules_collision(
-                pts, cap_p0, cap_p1, cap_r, wrist_pos, wrist_rot, support_z=support_z
+                pts,
+                cap_p0,
+                cap_p1,
+                cap_r,
+                wrist_pos,
+                wrist_rot,
+                support_z=support_z,
+                palm_capsule_count=palm_cap_n,
             )
             if not ok:
                 continue
@@ -1489,6 +1766,7 @@ def _generate_handle_hook(
             table_s = float(np.clip(table_clear / 0.03, 0.0, 1.0))
             score = 0.50 + 0.25 * clear_s + 0.25 * table_s
 
+            hook_fingers = [f for f in ("thumb", "index", "middle", "ring") if f in spec.fingers] or list(spec.fingers)
             candidates.append(
                 _make_grasp_entry(
                     grasp_type="handle_hook",
@@ -1501,11 +1779,13 @@ def _generate_handle_hook(
                     width=thickness,
                     preshape_qpos=q_pre,
                     target_qpos=q_tgt,
-                    thumb_first_joints=0,
-                    thumb_lead_ratio=0.0,
-                    contact_fingers=["thumb", "index", "middle", "ring"],
+                    thumb_first_joints=tmpl.thumb_first_joints,
+                    thumb_lead_ratio=tmpl.thumb_lead_ratio,
+                    contact_fingers=hook_fingers,
                     part_tag="handle",
                     score=score,
+                    ee_frame=ee_frame,
+                    hand_type=spec.name,
                 )
             )
     return candidates
@@ -1516,40 +1796,84 @@ def _generate_handle_hook(
 # ---------------------------------------------------------------------------
 
 
+def _fps_order_bucket(
+    bucket: list[dict[str, Any]],
+    *,
+    pos_tol_m: float,
+    angle_tol_deg: float,
+    rot_weight: float = 0.04,
+) -> list[dict[str, Any]]:
+    """Score-seeded NMS followed by weighted (R, t) farthest-point diversity ordering."""
+    if not bucket:
+        return []
+    cos_tol = math.cos(math.radians(angle_tol_deg))
+    bucket_sorted = sorted(bucket, key=lambda g: -float(g["score"]))
+    kept: list[dict[str, Any]] = []
+    kept_pos: list[np.ndarray] = []
+    kept_app: list[np.ndarray] = []
+    for g in bucket_sorted:
+        p = np.asarray(g["position"], dtype=np.float64)
+        a = np.asarray(g["approach_dir"], dtype=np.float64)
+        dup = False
+        for kp, ka in zip(kept_pos, kept_app):
+            if float(np.linalg.norm(p - kp)) < pos_tol_m and float(np.dot(a, ka)) > cos_tol:
+                dup = True
+                break
+        if not dup:
+            kept.append(g)
+            kept_pos.append(p)
+            kept_app.append(a)
+    if len(kept) <= 2:
+        return kept
+
+    # Keep the #1 highest-scoring grasp first, then order remaining diverse poses via weighted (R, t) FPS
+    pos_arr = np.asarray([g["position"] for g in kept], dtype=np.float64)
+    app_arr = np.asarray([g["approach_dir"] for g in kept], dtype=np.float64)
+    ordered_idx = [0]
+    min_d = np.linalg.norm(pos_arr - pos_arr[0], axis=1) + rot_weight * np.arccos(
+        np.clip(app_arr @ app_arr[0], -1.0, 1.0)
+    )
+    used = {0}
+    while len(ordered_idx) < len(kept):
+        # Blend diversity distance with score so low-score outliers don't jump ahead of strong diverse poses
+        best_i = -1
+        best_val = -1e9
+        for i in range(len(kept)):
+            if i in used:
+                continue
+            val = 0.65 * float(kept[i]["score"]) + 0.35 * min(float(min_d[i]) / 0.12, 1.0)
+            if val > best_val:
+                best_val = val
+                best_i = i
+        if best_i < 0:
+            break
+        ordered_idx.append(best_i)
+        used.add(best_i)
+        d_new = np.linalg.norm(pos_arr - pos_arr[best_i], axis=1) + rot_weight * np.arccos(
+            np.clip(app_arr @ app_arr[best_i], -1.0, 1.0)
+        )
+        min_d = np.minimum(min_d, d_new)
+    return [kept[i] for i in ordered_idx]
+
+
 def bucketed_nms_dexhand(
     candidates: list[dict[str, Any]],
     *,
     max_grasps: int = 28,
     pos_tol_m: float = 0.018,
     angle_tol_deg: float = 25.0,
+    id_prefix: str = "sw",
 ) -> list[dict[str, Any]]:
-    """Per-`grasp_type` pose NMS with balanced round-robin quota selection."""
+    """Per-`grasp_type` pose NMS + weighted (R, t) FPS diversity with balanced round-robin quota selection."""
     if not candidates:
         return []
-    cos_tol = math.cos(math.radians(angle_tol_deg))
     by_type: dict[str, list[dict[str, Any]]] = {}
     for c in candidates:
         by_type.setdefault(str(c["grasp_type"]), []).append(c)
 
     kept_by_type: dict[str, list[dict[str, Any]]] = {}
     for gtype, bucket in by_type.items():
-        bucket_sorted = sorted(bucket, key=lambda g: -float(g["score"]))
-        kept: list[dict[str, Any]] = []
-        kept_pos: list[np.ndarray] = []
-        kept_app: list[np.ndarray] = []
-        for g in bucket_sorted:
-            p = np.asarray(g["position"], dtype=np.float64)
-            a = np.asarray(g["approach_dir"], dtype=np.float64)
-            dup = False
-            for kp, ka in zip(kept_pos, kept_app):
-                if float(np.linalg.norm(p - kp)) < pos_tol_m and float(np.dot(a, ka)) > cos_tol:
-                    dup = True
-                    break
-            if not dup:
-                kept.append(g)
-                kept_pos.append(p)
-                kept_app.append(a)
-        kept_by_type[gtype] = kept
+        kept_by_type[gtype] = _fps_order_bucket(bucket, pos_tol_m=pos_tol_m, angle_tol_deg=angle_tol_deg)
 
     # Round-robin across non-empty buckets ordered by each bucket's top score
     active_types = sorted(kept_by_type, key=lambda t: -float(kept_by_type[t][0]["score"]))
@@ -1570,8 +1894,476 @@ def bucketed_nms_dexhand(
 
     selected.sort(key=lambda g: -float(g["score"]))
     for i, g in enumerate(selected):
-        g["id"] = f"sw{i:03d}"
+        g["id"] = f"{id_prefix}{i:03d}"
     return selected
+
+
+class _FastKinProxy:
+    """Delegate URDF FK to pre-compiled ``DexHandKinematics`` inside ``HandRig``."""
+
+    def __init__(self, fast_kin: DexHandKinematics, slow_kin: Any) -> None:
+        self._fast = fast_kin
+        self._slow = slow_kin
+        self.spec = slow_kin.spec
+        self.robot_dir = slow_kin.robot_dir
+        self.urdf_path = slow_kin.urdf_path
+        self.urdf_root = slow_kin.urdf_root
+
+    def rest_transforms(self) -> dict[str, np.ndarray]:
+        return self._slow.rest_transforms()
+
+    def link_elements(self) -> dict[str, ET.Element]:
+        return self._slow.link_elements()
+
+    def link_visual_hull(self, name: str) -> Any:
+        return self._slow.link_visual_hull(name)
+
+    def link_collision_geoms(self, name: str, **kw: Any) -> Any:
+        return self._slow.link_collision_geoms(name, **kw)
+
+    def fk(self, qpos: dict[str, float] | None = None, T_root_world: np.ndarray | None = None) -> dict[str, np.ndarray]:
+        q_vec = np.zeros(self._fast.spec.dof, dtype=np.float64)
+        if qpos:
+            for idx, jn in enumerate(self._fast.joints["left"]):
+                if jn in qpos:
+                    q_vec[idx] = float(qpos[jn])
+        tf = self._fast.fk(q_vec, side="left")
+        if T_root_world is not None:
+            Tw = np.asarray(T_root_world, dtype=np.float64)
+            tf = {k: Tw @ v for k, v in tf.items()}
+        return tf
+
+
+_RIG_CACHE: dict[str, tuple[DexHandSpec, HandRig]] = {}
+
+
+def _get_hand_rig(kin: DexHandKinematics) -> HandRig:
+    spec = kin.spec
+    cached = _RIG_CACHE.get(spec.name)
+    if cached is not None and cached[0] == spec:
+        return cached[1]
+    rig = HandRig.from_spec(spec, side="left")
+    rig.kin = _FastKinProxy(kin, rig.kin)
+    _RIG_CACHE[spec.name] = (spec, rig)
+    return rig
+
+
+def _inverted_contact_alignment_score(
+    candidates: list[dict[str, Any]],
+    pts: np.ndarray,
+    nrms: np.ndarray,
+    surf_tree: cKDTree,
+    kin: DexHandKinematics,
+    support_z: float,
+) -> list[dict[str, Any]]:
+    """Clean-room Dexonomy-inspired inverted contact alignment scoring & bounded SE(3) snap."""
+    if not candidates or len(pts) == 0:
+        return candidates
+    pad_cache: dict[tuple[float, ...], dict[str, tuple[np.ndarray, np.ndarray]]] = {}
+    cap_cache: dict[tuple[float, ...], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    palm_cap_n = kin.spec.palm_capsule_count
+
+    for g in candidates:
+        q_tgt = tuple(float(v) for v in g["target_qpos"])
+        q_pre = tuple(float(v) for v in g["preshape_qpos"])
+        if q_tgt not in pad_cache:
+            pad_cache[q_tgt] = kin.elastomer_pads(np.asarray(q_tgt, dtype=np.float64), side="left")
+        pads = pad_cache[q_tgt]
+        fingers = [f for f in g.get("contact_fingers", ()) if f in pads]
+        if not fingers:
+            continue
+
+        wrist_pos = np.asarray(g["wrist_position"], dtype=np.float64)
+        wrist_rot = _quat_wxyz_to_rot(g["wrist_quaternion_wxyz"])
+        p_h = np.asarray([wrist_rot @ pads[f][0] + wrist_pos for f in fingers], dtype=np.float64)
+        n_h = np.asarray([wrist_rot @ pads[f][1] for f in fingers], dtype=np.float64)
+
+        dists, nn_idx = surf_tree.query(p_h, k=1)
+        p_o = pts[nn_idx]
+        n_o_in = -nrms[nn_idx]
+
+        # Bounded SE(3) translation snap toward matched surface anchors (preserving capsule clearance)
+        delta_t = np.mean(p_o - p_h, axis=0)
+        dnorm = float(np.linalg.norm(delta_t))
+        if 1e-4 < dnorm:
+            if dnorm > 0.004:
+                delta_t = delta_t * (0.004 / dnorm)
+            if q_pre not in cap_cache:
+                cap_cache[q_pre] = kin.link_capsules(np.asarray(q_pre, dtype=np.float64), side="left")
+            cp0, cp1, cr = cap_cache[q_pre]
+            ok_snap, _, _ = check_hand_capsules_collision(
+                pts,
+                cp0,
+                cp1,
+                cr,
+                wrist_pos + delta_t,
+                wrist_rot,
+                support_z=support_z,
+                palm_capsule_count=palm_cap_n,
+            )
+            if ok_snap:
+                wrist_pos = wrist_pos + delta_t
+                pos_new = np.asarray(g["position"], dtype=np.float64) + delta_t
+                g["wrist_position"] = [round(float(v), 5) for v in wrist_pos]
+                g["position"] = [round(float(v), 5) for v in pos_new]
+                p_h = p_h + delta_t[None, :]
+                dists, nn_idx = surf_tree.query(p_h, k=1)
+                n_o_in = -nrms[nn_idx]
+
+        dots = np.einsum("ij,ij->i", n_h, n_o_in)
+        align_terms = np.clip(0.5 + 0.5 * dots, 0.0, 1.0) * np.exp(-((dists / 0.015) ** 2))
+        align_score = float(np.mean(align_terms))
+        g["score"] = round(float(np.clip(0.75 * float(g["score"]) + 0.25 * align_score, 0.0, 1.0)), 4)
+
+    return candidates
+
+
+def _finger_joint_indices(finger: str, rig: HandRig) -> list[int]:
+    """Return joint indices belonging to ``finger`` (fall back to ``rig.flexion_joints``)."""
+    j_to_idx = {jn: idx for idx, jn in enumerate(rig.joints)}
+    prefix = f"{rig.side}_{finger}_"
+    idxs = [idx for idx, jn in enumerate(rig.joints) if jn.startswith(prefix) or f"_{finger}_" in jn]
+    if idxs:
+        return idxs
+    return [j_to_idx[jn] for jn in rig.flexion_joints(finger) if jn in j_to_idx]
+
+
+def _warm_start_pad_touch(
+    q_init: np.ndarray,
+    q_pre: np.ndarray,
+    q_tgt: np.ndarray,
+    wrist_pos: np.ndarray,
+    wrist_rot: np.ndarray,
+    fingers: list[str],
+    kin: DexHandKinematics,
+    rig: HandRig,
+    obj_geom: TriangleMeshGeom,
+    *,
+    finger_cap_masks: dict[str, np.ndarray] | None = None,
+    floor_limit: float | None = None,
+) -> np.ndarray:
+    """Fast bisection from ``q_pre`` -> ``q_tgt`` using single-FK pad+capsule queries."""
+    q = q_pre.copy()
+    spec = kin.spec
+    if finger_cap_masks is None:
+        finger_cap_masks = {
+            fin: np.array([fin in c.link_suffix for c in spec.capsules], dtype=bool) for fin in spec.fingers
+        }
+    pad_local_by_fin = {
+        fin: (
+            f"l_{spec.contact_link_suffixes[fin]}",
+            np.asarray(spec.thumb_pad_local if fin == "thumb" else spec.finger_pad_local, dtype=np.float64),
+        )
+        for fin in fingers
+        if fin in spec.contact_link_suffixes
+    }
+
+    def _fin_pad_sd(q_cand: np.ndarray, fin: str) -> float:
+        entry = pad_local_by_fin.get(fin)
+        if entry is None:
+            return 0.0
+        lname, pad_loc = entry
+        tf = kin.fk(q_cand, side="left")
+        T = tf.get(lname)
+        if T is None:
+            return 0.0
+        p_w = wrist_rot @ (T[:3, :3] @ pad_loc + T[:3, 3]) + wrist_pos
+        return float(obj_geom.local_signed_distance(p_w[None, :])[0])
+
+    for fin in fingers:
+        j_idxs = _finger_joint_indices(fin, rig)
+        if not j_idxs:
+            continue
+
+        def _q_at(alpha: float) -> np.ndarray:
+            qc = q.copy()
+            for idx in j_idxs:
+                qc[idx] = float((1.0 - alpha) * q_pre[idx] + alpha * q_tgt[idx])
+            return kin.clip_qpos(qc, side="left", enforce_mcp_aa=True)
+
+        # Fast-path: check full target closure first
+        sd_full = _fin_pad_sd(_q_at(1.0), fin)
+        if 0.0 <= sd_full <= 0.002:
+            best_a = 1.0
+        else:
+            lo, hi = 0.0, 1.0
+            best_a = 1.0 if sd_full >= -0.0015 else 0.0
+            if best_a == 0.0:
+                sd_lo = _fin_pad_sd(_q_at(0.0), fin)
+                if sd_lo >= -0.0015:
+                    for _ in range(4):
+                        mid = 0.5 * (lo + hi)
+                        sd_m = _fin_pad_sd(_q_at(mid), fin)
+                        if sd_m >= -0.0015:
+                            best_a = mid
+                            if sd_m <= 0.0008:
+                                break
+                            lo = mid
+                        else:
+                            hi = mid
+                else:
+                    best_a = 0.25
+
+        # Back off alpha slightly if finger capsules penetrate object or floor
+        fmask = finger_cap_masks.get(fin)
+        if fmask is not None and bool(np.any(fmask)):
+            for _ in range(3):
+                qc = _q_at(best_a)
+                cp0, cp1, cr = kin.link_capsules(qc, side="left")
+                fa = cp0[fmask] @ wrist_rot.T + wrist_pos
+                fb = cp1[fmask] @ wrist_rot.T + wrist_pos
+                fr = cr[fmask]
+                f_pts = np.concatenate([fa, 0.5 * (fa + fb), fb], axis=0)
+                f_r = np.concatenate([fr, fr, fr], axis=0)
+                f_pen = max(0.0, float(np.max(f_r - obj_geom.local_signed_distance(f_pts))))
+                f_floor = (
+                    0.0
+                    if floor_limit is None
+                    else max(0.0, floor_limit - float(min(np.min(fa[:, 2] - fr), np.min(fb[:, 2] - fr))))
+                )
+                if f_pen <= 0.002 and f_floor <= 0.001:
+                    break
+                if best_a <= 0.1:
+                    break
+                best_a *= 0.65
+
+        q = _q_at(best_a)
+    return q
+
+
+def _refine_and_score_candidates(
+    pool: list[dict[str, Any]],
+    obj_geom: TriangleMeshGeom,
+    com: np.ndarray,
+    support_z: float,
+    kin: DexHandKinematics,
+    *,
+    mass_kg: float | None = None,
+    max_grasps: int = 28,
+) -> list[dict[str, Any]]:
+    """Clean-room Dexonomy Stage 2 refinement: contact cinch, press_targets 3-pose, anti-penetration, Q1/LP."""
+    if not pool:
+        return []
+    rig = _get_hand_rig(kin)
+    hulls = rig.hull_geoms()
+    spec = kin.spec
+    mass_val = float(mass_kg) if (mass_kg is not None and mass_kg > 0.0) else 0.15
+
+    # Identify non-tip capsules & palm/thumb capsules for fast TriangleMeshGeom penetration gate
+    tip_suffixes = set(spec.contact_link_suffixes.values()) | {f"{f}_DP" for f in spec.fingers}
+    non_tip_mask = np.array([c.link_suffix not in tip_suffixes for c in spec.capsules], dtype=bool)
+    non_tip_caps = [c for c in spec.capsules if c.link_suffix not in tip_suffixes]
+    palm_thumb_mask = np.array(
+        [c.is_palm_or_wrist or ("thumb_MC" in c.link_suffix) for c in spec.capsules],
+        dtype=bool,
+    )
+    finger_cap_masks = {
+        fin: np.array([fin in c.link_suffix for c in spec.capsules], dtype=bool) for fin in spec.fingers
+    }
+    non_tip_hull_links = [ln for ln in hulls if not ln.endswith("_DP")]
+
+    refined: list[dict[str, Any]] = []
+    refined_types: set[str] = set()
+    fallbacks_by_type: dict[str, list[dict[str, Any]]] = {}
+
+    for g in pool:
+        if len(refined) >= max_grasps:
+            break
+        g_out = dict(g)
+        gtype = str(g_out["grasp_type"])
+        fingers = [f for f in g_out.get("contact_fingers", list(spec.fingers)) if f in spec.fingers]
+        if not fingers:
+            fingers = list(spec.fingers)
+
+        wrist_pos = np.asarray(g_out["wrist_position"], dtype=np.float64)
+        wrist_rot = _quat_wxyz_to_rot(g_out["wrist_quaternion_wxyz"])
+        T_wrist = np.eye(4, dtype=np.float64)
+        T_wrist[:3, :3] = wrist_rot
+        T_wrist[:3, 3] = wrist_pos
+
+        q_pre_arr = kin.clip_qpos(
+            np.asarray(g_out["preshape_qpos"], dtype=np.float64), side="left", enforce_mcp_aa=True
+        )
+        q_tgt_arr = kin.clip_qpos(np.asarray(g_out["target_qpos"], dtype=np.float64), side="left", enforce_mcp_aa=True)
+
+        # 1. Fast TriangleMeshGeom bisection contact cinch -> qpos_grasp
+        floor_limit = support_z - 0.005
+        q_grasp_arr = _warm_start_pad_touch(
+            q_tgt_arr,
+            q_pre_arr,
+            q_tgt_arr,
+            wrist_pos,
+            wrist_rot,
+            fingers,
+            kin,
+            rig,
+            obj_geom,
+            finger_cap_masks=finger_cap_masks,
+            floor_limit=floor_limit,
+        )
+        q_grasp_dict = {jn: float(q_grasp_arr[i]) for i, jn in enumerate(rig.joints)}
+
+        # 2. press_targets -> qpos_squeeze (respecting negative-closing thumb joints & template closure;
+        #    lock finger MCP abduction/AA joints during squeeze while keeping thumb CMC opposition active)
+        sq_dict = press_targets(rig, q_grasp_dict, grip_fingers=fingers, depth_rad=0.35, max_travel_m=0.014)
+        q_sq_arr = np.array([sq_dict[jn] for jn in rig.joints], dtype=np.float64)
+        active_j_idxs = {idx for fin in fingers for idx in _finger_joint_indices(fin, rig)}
+        aa_j_idxs = set(getattr(kin.spec, "mcp_aa_indices", ()))
+        for idx in active_j_idxs:
+            if idx in aa_j_idxs:
+                q_sq_arr[idx] = float(q_grasp_arr[idx])
+                continue
+            delta = float(q_tgt_arr[idx] - q_pre_arr[idx])
+            rem = float(q_tgt_arr[idx] - q_grasp_arr[idx])
+            if delta < -0.05:
+                q_sq_arr[idx] = float(q_grasp_arr[idx] + (0.65 * rem if rem < -1e-4 else 0.18 * delta))
+            elif rem > 1e-4 and (q_sq_arr[idx] - q_grasp_arr[idx]) < 0.55 * rem:
+                q_sq_arr[idx] = float(q_grasp_arr[idx] + 0.55 * rem)
+        q_sq_arr = kin.clip_qpos(q_sq_arr, side="left", enforce_mcp_aa=True)
+
+        # 3. Anti-penetration check against TriangleMeshGeom + visual hulls + tabletop
+        # Capsule clearance = sdf - radius; penetration = radius - sdf = -(sdf - radius).
+        cap_p0, cap_p1, cap_r = kin.link_capsules(q_grasp_arr, side="left")
+        a_w = cap_p0 @ wrist_rot.T + wrist_pos
+        b_w = cap_p1 @ wrist_rot.T + wrist_pos
+        min_z = float(min(np.min(a_w[:, 2] - cap_r), np.min(b_w[:, 2] - cap_r)))
+        floor_pen_m = max(0.0, floor_limit - min_z)
+
+        cap_pen_m = 0.0
+        palm_thumb_clear = 1.0
+        if non_tip_caps:
+            a_nt = a_w[non_tip_mask]
+            b_nt = b_w[non_tip_mask]
+            r_nt = cap_r[non_tip_mask]
+            spine = np.concatenate([a_nt, 0.5 * (a_nt + b_nt), b_nt], axis=0)
+            r_rep = np.concatenate([r_nt, r_nt, r_nt], axis=0)
+            sd_cap = obj_geom.local_signed_distance(spine)
+            cap_pen_m = max(0.0, float(np.max(r_rep - sd_cap)) if len(sd_cap) else 0.0)
+        if np.any(palm_thumb_mask):
+            a_pt = a_w[palm_thumb_mask]
+            b_pt = b_w[palm_thumb_mask]
+            r_pt = cap_r[palm_thumb_mask]
+            pt_spine = np.concatenate([a_pt, 0.5 * (a_pt + b_pt), b_pt], axis=0)
+            pt_r = np.concatenate([r_pt, r_pt, r_pt], axis=0)
+            palm_thumb_clear = float(np.min(obj_geom.local_signed_distance(pt_spine) - pt_r))
+
+        hull_pen_m = 0.0
+        if non_tip_hull_links and palm_thumb_clear < 0.004:
+            hc = check_palm_thumb_hull_clearance(
+                rig, q_grasp_dict, obj_geom, T_wrist=T_wrist, min_clearance_m=-PEN_OK_M, links=non_tip_hull_links
+            )
+            hull_pen_m = max(0.0, -float(hc["min_clearance_m"]))
+
+        max_pen_m = max(cap_pen_m, hull_pen_m, floor_pen_m)
+        pen_mm = round(max_pen_m * 1000.0, 3)
+
+        # 4. Extract local contacts at qpos_grasp and evaluate Q1, press_fraction, opposition, hold LP
+        pads_g = kin.elastomer_pads(q_grasp_arr, side="left")
+        contacts: list[dict[str, Any]] = []
+        fallback_contacts: list[dict[str, Any]] = []
+        for fin in fingers:
+            if fin not in pads_g:
+                continue
+            p_pad_w = wrist_rot @ pads_g[fin][0] + wrist_pos
+            sd_p, cp_p, n_out = obj_geom.local_closest_points(p_pad_w[None, :])
+            n_in = -n_out[0]
+            n_in_norm = float(np.linalg.norm(n_in))
+            if n_in_norm > 1e-12:
+                n_in = n_in / n_in_norm
+            c_entry = {
+                "link": fin,
+                "geom": f"{fin}_pad",
+                "point": cp_p[0],
+                "pos": cp_p[0],
+                "normal": n_in,
+                "distance": float(sd_p[0]),
+                "force": 1.0,
+                "mu": HAND_PAIR_FRICTION[0],
+                "mu_torsion": HAND_PAIR_FRICTION[1],
+            }
+            fallback_contacts.append(c_entry)
+            if float(sd_p[0]) <= 0.008:
+                contacts.append(c_entry)
+
+        if gtype in ("power_cylindrical", "power_spherical"):
+            p_palm_w = wrist_rot @ np.asarray(spec.palm_surface_point, dtype=np.float64) + wrist_pos
+            sd_plm, cp_plm, n_plm = obj_geom.local_closest_points(p_palm_w[None, :])
+            if float(sd_plm[0]) <= 0.012:
+                contacts.append(
+                    {
+                        "link": "palm",
+                        "geom": "palm",
+                        "point": cp_plm[0],
+                        "pos": cp_plm[0],
+                        "normal": -n_plm[0],
+                        "distance": float(sd_plm[0]),
+                        "force": 1.0,
+                        "mu": HAND_PAIR_FRICTION[0],
+                        "mu_torsion": HAND_PAIR_FRICTION[1],
+                    }
+                )
+
+        if len(contacts) < 2 and len(fallback_contacts) >= 2:
+            contacts = fallback_contacts
+
+        q1 = q1_metric(contacts, com) if len(contacts) >= 2 else 0.0
+        pf = press_fraction(contacts) if contacts else 1.0
+        hold = grip_hold_quality(contacts, com, mass=mass_val) if contacts else {"need_n": None, "opposition_deg": 0.0}
+        opp = grasp_opposition_test(contacts, com, seated=False) if len(contacts) >= 2 else {"opposition_deg": 0.0}
+        opp_deg = float(opp.get("opposition_deg", hold.get("opposition_deg", 0.0)))
+
+        # Update dual-compatible 3-pose & contact/metric fields
+        q_pre_list = [round(float(v), 4) for v in q_pre_arr]
+        q_grasp_list = [round(float(v), 4) for v in q_grasp_arr]
+        q_sq_list = [round(float(v), 4) for v in q_sq_arr]
+
+        g_out["hand_type"] = spec.name
+        g_out["preshape_qpos"] = q_pre_list
+        g_out["qpos_pre"] = list(q_pre_list)
+        g_out["qpos_grasp"] = q_grasp_list
+        g_out["target_qpos"] = q_sq_list
+        g_out["qpos_squeeze"] = list(q_sq_list)
+        g_out["grip_fingers"] = list(fingers)
+        g_out["contact_fingers"] = list(fingers)
+        g_out["contact_points_local"] = [[round(float(v), 5) for v in c["point"]] for c in contacts]
+        g_out["contact_normals_local"] = [[round(float(v), 5) for v in c["normal"]] for c in contacts]
+        g_out["metrics"] = {
+            "q1": round(float(q1), 4),
+            "press_fraction": round(float(pf), 4),
+            "opposition_deg": round(float(opp_deg), 1),
+            "need_n": hold.get("need_n"),
+            "penetration_mm": pen_mm,
+        }
+
+        # Blend force-closure & anti-penetration quality into final score
+        q1_bonus = min(1.0, float(q1) / 0.25)
+        opp_bonus = float(np.clip(opp_deg / 180.0, 0.0, 1.0))
+        pen_penalty = min(0.25, 0.03 * pen_mm)
+        g_out["score"] = round(
+            float(np.clip(0.55 * float(g_out["score"]) + 0.25 * q1_bonus + 0.20 * opp_bonus - pen_penalty, 0.0, 1.0)),
+            4,
+        )
+
+        one_sided_bad = gtype != "handle_hook" and len(contacts) >= 2 and (pf > 0.94 or opp_deg < 75.0)
+        pen_bad = pen_mm > (PEN_OK_M * 1000.0 + 1.5)
+        if not one_sided_bad and not pen_bad:
+            refined.append(g_out)
+            refined_types.add(gtype)
+        else:
+            fallbacks_by_type.setdefault(gtype, []).append(g_out)
+
+    # Preserve primitive coverage: if a grasp_type in pool got 0 strict survivors, keep its cleanest candidate(s)
+    for gtype, fb_list in fallbacks_by_type.items():
+        if gtype not in refined_types and fb_list:
+            fb_list.sort(key=lambda g: (float(g["metrics"]["penetration_mm"]), -float(g["score"])))
+            refined.extend(fb_list[: max(1, min(3, len(fb_list)))])
+
+    if not refined and fallbacks_by_type:
+        all_fb = [g for lst in fallbacks_by_type.values() for g in lst]
+        all_fb.sort(key=lambda g: (float(g["metrics"]["penetration_mm"]), -float(g["score"])))
+        refined = all_fb[: min(len(all_fb), max_grasps)]
+
+    return refined
 
 
 HEAVY_OBJECT_MASS_KG = 0.30
@@ -1587,19 +2379,20 @@ def _extract_mass_kg(metadata: dict[str, Any] | None) -> float | None:
     return None
 
 
-def generate_sharpa_wave_grasps(
+def generate_dexhand_grasps(
     vertices: np.ndarray,
     faces: np.ndarray,
     *,
+    hand: str | DexHandSpec = "sharpa_wave",
     max_grasps: int = 28,
     n_surface_samples: int = 400,
     seed: int = 0,
-    kin: SharpaWaveKinematics | None = None,
+    kin: DexHandKinematics | None = None,
     handle_points: np.ndarray | None = None,
     mass_kg: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Generate collision-free, contract-compliant Sharpa Wave grasps for a mesh."""
-    kin = kin or get_sharpa_kinematics()
+    """Generate collision-free, contract-compliant dexterous-hand grasps for a mesh."""
+    kin = kin or get_dexhand_kinematics(hand)
     tris, tri_normals, areas, tri_centers = aff.triangle_geometry(vertices, faces)
     if len(tris) == 0:
         return []
@@ -1622,40 +2415,92 @@ def generate_sharpa_wave_grasps(
     pinch_raw = _generate_tripod_pinch(pts, nrms, bounds_min, bounds_max, com, kin, rng)
     pinch_raw.extend(_generate_elongated_tripod_pinch(pts, bounds_min, bounds_max, com, kin, mass_kg=mass_kg))
 
-    # Mass-aware taxonomy routing (plan §8.4): DIP torque limit is 0.189 Nm, so heavy objects (> 0.3 kg)
+    # Mass-aware taxonomy routing (plan §8.4): DIP torque limit is small, so heavy objects (> 0.3 kg)
     # with palm-supported cylindrical/handle grasps prioritize power/handle grasps and restrict tripod_pinch
     # to rim/lid/cap features. Flat heavy bars without cylindrical/handle options retain tripod_pinch.
     has_palm_wrap = any(g["grasp_type"] in ("power_cylindrical", "handle_hook") for g in power_raw)
-    if mass_kg is not None and mass_kg > HEAVY_OBJECT_MASS_KG and has_palm_wrap:
-        filtered_pinch: list[dict[str, Any]] = []
-        for g in pinch_raw:
-            if g.get("part_tag") in ("rim", "lid", "cap"):
-                g_adj = dict(g)
-                g_adj["score"] = round(float(g["score"]) * 0.7, 4)
-                filtered_pinch.append(g_adj)
-        pinch_raw = filtered_pinch
+    heavy_palm_mode = bool(mass_kg is not None and mass_kg > HEAVY_OBJECT_MASS_KG and has_palm_wrap)
+    if heavy_palm_mode:
+        pinch_raw = [dict(g) for g in pinch_raw if g.get("part_tag") in ("rim", "lid", "cap")]
 
     raw = power_raw + pinch_raw
-    return bucketed_nms_dexhand(raw, max_grasps=max_grasps)
+    if not raw:
+        return []
+
+    obj_geom = TriangleMeshGeom(vertices=vertices, faces=faces)
+    surf_tree = cKDTree(pts) if len(pts) > 0 else None
+    if surf_tree is not None:
+        raw = _inverted_contact_alignment_score(raw, pts, nrms, surf_tree, kin, float(bounds_min[2]))
+
+    pre_pool = bucketed_nms_dexhand(
+        raw,
+        max_grasps=max(max_grasps, 20),
+        pos_tol_m=0.015,
+        angle_tol_deg=22.0,
+        id_prefix=kin.spec.id_prefix,
+    )
+    refined = _refine_and_score_candidates(
+        pre_pool,
+        obj_geom,
+        com,
+        float(bounds_min[2]),
+        kin,
+        mass_kg=mass_kg,
+        max_grasps=max(max_grasps, 20),
+    )
+    if heavy_palm_mode:
+        for g in refined:
+            if g.get("grasp_type") == "tripod_pinch":
+                g["score"] = round(float(g["score"]) * 0.7, 4)
+    return bucketed_nms_dexhand(refined, max_grasps=max_grasps, id_prefix=kin.spec.id_prefix)
 
 
-def annotate_mesh_sharpa_wave(
+def generate_sharpa_wave_grasps(
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    *,
+    max_grasps: int = 28,
+    n_surface_samples: int = 400,
+    seed: int = 0,
+    kin: DexHandKinematics | None = None,
+    handle_points: np.ndarray | None = None,
+    mass_kg: float | None = None,
+) -> list[dict[str, Any]]:
+    """Generate collision-free, contract-compliant Sharpa Wave grasps for a mesh."""
+    return generate_dexhand_grasps(
+        vertices,
+        faces,
+        hand="sharpa_wave",
+        max_grasps=max_grasps,
+        n_surface_samples=n_surface_samples,
+        seed=seed,
+        kin=kin,
+        handle_points=handle_points,
+        mass_kg=mass_kg,
+    )
+
+
+def annotate_mesh_dexhand(
     vertices: np.ndarray,
     faces: np.ndarray,
     *,
     asset_id: str,
+    hand: str | DexHandSpec = "sharpa_wave",
     metadata: dict[str, Any] | None = None,
     max_grasps: int = 28,
     n_surface_samples: int = 400,
     seed: int = 0,
     existing_payload: dict[str, Any] | None = None,
-    kin: SharpaWaveKinematics | None = None,
+    kin: DexHandKinematics | None = None,
 ) -> dict[str, Any]:
-    """Build or merge a schema_version=1 affordance payload containing `grasps['sharpa_wave']`."""
+    """Build or merge a schema_version=1 affordance payload containing ``grasps[hand]``."""
+    kin = kin or get_dexhand_kinematics(hand)
+    hand_key = kin.spec.name
     mesh_hash = aff.compute_mesh_hash(vertices, faces)
-    sw_grasps = generate_sharpa_wave_grasps(
+    dex_grasps = generate_dexhand_grasps(
         vertices,
         faces,
+        hand=kin.spec,
         max_grasps=max_grasps,
         n_surface_samples=n_surface_samples,
         seed=seed,
@@ -1665,7 +2510,7 @@ def annotate_mesh_sharpa_wave(
     if existing_payload is not None:
         payload = json.loads(json.dumps(existing_payload))
         payload["mesh_hash"] = mesh_hash
-        payload.setdefault("grasps", {})["sharpa_wave"] = sw_grasps
+        payload.setdefault("grasps", {})[hand_key] = dex_grasps
         return payload
 
     tris, _, areas, centers = aff.triangle_geometry(vertices, faces)
@@ -1694,13 +2539,41 @@ def annotate_mesh_sharpa_wave(
         },
         "symmetry": aff.detect_symmetry(vertices),
         "functional_frames": aff.extract_functional_frames(vertices, areas, centers, metadata=metadata),
-        "grasps": {"sharpa_wave": sw_grasps},
+        "grasps": {hand_key: dex_grasps},
     }
 
 
-def annotate_asset_sharpa_wave(
+def annotate_mesh_sharpa_wave(
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    *,
+    asset_id: str,
+    metadata: dict[str, Any] | None = None,
+    max_grasps: int = 28,
+    n_surface_samples: int = 400,
+    seed: int = 0,
+    existing_payload: dict[str, Any] | None = None,
+    kin: DexHandKinematics | None = None,
+) -> dict[str, Any]:
+    """Build or merge a schema_version=1 affordance payload containing ``grasps['sharpa_wave']``."""
+    return annotate_mesh_dexhand(
+        vertices,
+        faces,
+        asset_id=asset_id,
+        hand="sharpa_wave",
+        metadata=metadata,
+        max_grasps=max_grasps,
+        n_surface_samples=n_surface_samples,
+        seed=seed,
+        existing_payload=existing_payload,
+        kin=kin,
+    )
+
+
+def annotate_asset_dexhand(
     path: Path | str,
     *,
+    hand: str | DexHandSpec = "sharpa_wave",
     output: Path | str | None = None,
     asset_id: str | None = None,
     merge: bool = False,
@@ -1708,7 +2581,7 @@ def annotate_asset_sharpa_wave(
     n_surface_samples: int = 400,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """Load an object asset (.obj/.stl/.usd*) and annotate `grasps['sharpa_wave']`."""
+    """Load an object asset (.obj/.stl/.usd*) and annotate ``grasps[hand]``."""
     p = Path(path)
     mesh_path = aff.resolve_mesh_path(p)
     asset_dir = p if p.is_dir() else p.parent
@@ -1724,10 +2597,11 @@ def annotate_asset_sharpa_wave(
     existing: dict[str, Any] | None = None
     if merge and output is not None and Path(output).is_file():
         existing = json.loads(Path(output).read_text(encoding="utf-8"))
-    result = annotate_mesh_sharpa_wave(
+    result = annotate_mesh_dexhand(
         verts,
         faces,
         asset_id=aid,
+        hand=hand,
         metadata=metadata,
         max_grasps=max_grasps,
         n_surface_samples=n_surface_samples,
@@ -1741,12 +2615,37 @@ def annotate_asset_sharpa_wave(
     return result
 
 
+def annotate_asset_sharpa_wave(
+    path: Path | str,
+    *,
+    output: Path | str | None = None,
+    asset_id: str | None = None,
+    merge: bool = False,
+    max_grasps: int = 28,
+    n_surface_samples: int = 400,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Load an object asset (.obj/.stl/.usd*) and annotate ``grasps['sharpa_wave']``."""
+    return annotate_asset_dexhand(
+        path,
+        hand="sharpa_wave",
+        output=output,
+        asset_id=asset_id,
+        merge=merge,
+        max_grasps=max_grasps,
+        n_surface_samples=n_surface_samples,
+        seed=seed,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Batch annotation & CLI
 # ---------------------------------------------------------------------------
 
 
 def _run_batch_dexhand(args: argparse.Namespace) -> int:
+    hand_name = str(getattr(args, "hand", "sharpa_wave"))
+    spec = get_dexhand_spec(hand_name)
     pool_data = json.loads(Path(args.pool).read_text(encoding="utf-8"))
     objects = pool_data["objects"] if isinstance(pool_data, dict) else pool_data
     if args.commercial_only:
@@ -1758,7 +2657,8 @@ def _run_batch_dexhand(args: argparse.Namespace) -> int:
 
     out_root = Path(args.output_dir)
     out_root.mkdir(parents=True, exist_ok=True)
-    kin = get_sharpa_kinematics()
+    kin = get_dexhand_kinematics(spec)
+    count_key = "grasps_sharpa" if spec.name == "sharpa_wave" else f"grasps_{spec.name}"
 
     manifest: list[dict[str, Any]] = []
     ok_count = 0
@@ -1781,15 +2681,15 @@ def _run_batch_dexhand(args: argparse.Namespace) -> int:
                 existing = json.loads(out_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 existing = None
-            sw_existing = (existing.get("grasps") or {}).get("sharpa_wave") if isinstance(existing, dict) else None
-            if sw_existing is not None:
+            dex_existing = (existing.get("grasps") or {}).get(spec.name) if isinstance(existing, dict) else None
+            if dex_existing is not None:
                 manifest.append(
                     {
                         "asset_id": asset_id,
                         "asset_dir": str(asset_dir),
                         "affordance_path": str(out_path),
                         "status": "skipped",
-                        "grasps_sharpa": len(sw_existing),
+                        count_key: len(dex_existing),
                     }
                 )
                 skip_count += 1
@@ -1807,10 +2707,11 @@ def _run_batch_dexhand(args: argparse.Namespace) -> int:
             existing_payload = (
                 json.loads(out_path.read_text(encoding="utf-8")) if (args.merge and out_path.is_file()) else None
             )
-            res = annotate_mesh_sharpa_wave(
+            res = annotate_mesh_dexhand(
                 verts,
                 faces,
                 asset_id=asset_id,
+                hand=spec,
                 metadata=metadata,
                 max_grasps=args.max_grasps,
                 n_surface_samples=args.samples,
@@ -1820,14 +2721,14 @@ def _run_batch_dexhand(args: argparse.Namespace) -> int:
             )
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-            sw = res["grasps"].get("sharpa_wave", [])
-            n_g = len(sw)
+            dex_g = res["grasps"].get(spec.name, [])
+            n_g = len(dex_g)
             if n_g > 0:
                 ok_count += 1
             else:
                 zero_count += 1
             breakdown: dict[str, int] = {}
-            for g in sw:
+            for g in dex_g:
                 gt = str(g.get("grasp_type", ""))
                 breakdown[gt] = breakdown.get(gt, 0) + 1
             manifest.append(
@@ -1836,7 +2737,7 @@ def _run_batch_dexhand(args: argparse.Namespace) -> int:
                     "asset_dir": str(asset_dir),
                     "affordance_path": str(out_path),
                     "status": "ok" if n_g > 0 else "zero_grasps",
-                    "grasps_sharpa": n_g,
+                    count_key: n_g,
                     "breakdown": breakdown,
                     "extents": res["bounds"]["extents"],
                 }
@@ -1857,7 +2758,7 @@ def _run_batch_dexhand(args: argparse.Namespace) -> int:
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(
-        f"[affordance-dexhand batch] total={len(objects)} ok={ok_count} zero={zero_count} "
+        f"[affordance-dexhand batch] hand={spec.name} total={len(objects)} ok={ok_count} zero={zero_count} "
         f"skipped={skip_count} err={err_count} manifest={manifest_path}",
         flush=True,
     )
@@ -1865,54 +2766,72 @@ def _run_batch_dexhand(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="BanzhiFlywheel Sharpa Wave affordance annotator (Stage 1)")
+    parser = argparse.ArgumentParser(description="OpenFlywheel multi-dexhand affordance annotator (Stage 1)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_ann = sub.add_parser("annotate", help="Annotate a mesh or asset directory for Sharpa Wave")
+    p_ann = sub.add_parser("annotate", help="Annotate a mesh or asset directory for a dexterous hand")
     p_ann.add_argument("path", type=Path, help="Mesh file (.obj/.stl/.usd[a|z]) or asset directory")
+    p_ann.add_argument(
+        "--hand",
+        default="sharpa_wave",
+        help=f"Registered dexhand spec (default: sharpa_wave; available: {', '.join(list_dexhand_specs())})",
+    )
     p_ann.add_argument("--output", "-o", type=Path, default=None, help="Output affordance.json path")
     p_ann.add_argument("--asset-id", default=None, help="Override asset_id")
     p_ann.add_argument("--merge", action="store_true", help="Merge into existing output affordance.json if present")
-    p_ann.add_argument("--max-grasps", type=int, default=28, help="Max Sharpa Wave grasps after bucketed NMS")
+    p_ann.add_argument("--max-grasps", type=int, default=28, help="Max grasps after bucketed NMS")
     p_ann.add_argument("--samples", type=int, default=400, help="Surface points to sample")
     p_ann.add_argument("--seed", type=int, default=0, help="Random seed")
 
-    p_batch = sub.add_parser("batch", help="Batch annotate a pool JSON for Sharpa Wave")
+    p_batch = sub.add_parser("batch", help="Batch annotate a pool JSON for a dexterous hand")
     p_batch.add_argument("--pool", type=Path, required=True, help="Pool JSON (e.g. pick_anything_pool.json)")
     p_batch.add_argument("--assets-root", type=Path, required=True, help="Assets root directory")
     p_batch.add_argument("--output-dir", type=Path, required=True, help="Output directory for affordance.json files")
+    p_batch.add_argument(
+        "--hand",
+        default="sharpa_wave",
+        help=f"Registered dexhand spec (default: sharpa_wave; available: {', '.join(list_dexhand_specs())})",
+    )
     p_batch.add_argument("--manifest-path", type=Path, default=None, help="Output manifest.json path")
     p_batch.add_argument("--commercial-only", action="store_true", help="Exclude geniesim_* and partnet_*")
     p_batch.add_argument("--offset", type=int, default=0, help="Start offset into pool")
     p_batch.add_argument("--limit", type=int, default=0, help="Max objects to annotate (0 = all)")
-    p_batch.add_argument("--max-grasps", type=int, default=24, help="Max Sharpa Wave grasps per object")
+    p_batch.add_argument("--max-grasps", type=int, default=24, help="Max grasps per object")
     p_batch.add_argument("--samples", type=int, default=400, help="Surface points to sample")
     p_batch.add_argument("--seed", type=int, default=0, help="Random seed")
     p_batch.add_argument("--merge", action="store_true", help="Merge into existing affordance.json")
-    p_batch.add_argument("--skip-existing", action="store_true", help="Skip if sharpa_wave already present")
+    p_batch.add_argument("--skip-existing", action="store_true", help="Skip if hand grasps already present")
 
-    sub.add_parser("verify-pinch", help="Verify refitted Sharpa Wave tripod_pinch pad clearance & limits")
+    p_vp = sub.add_parser("verify-pinch", help="Verify tripod_pinch pad clearance & limits for a dexterous hand")
+    p_vp.add_argument(
+        "--hand",
+        default="sharpa_wave",
+        help=f"Registered dexhand spec (default: sharpa_wave; available: {', '.join(list_dexhand_specs())})",
+    )
 
     p_ins = sub.add_parser("inspect", help="Inspect and optionally validate an affordance.json")
     p_ins.add_argument("path", type=Path, help="Path to affordance.json")
+    p_ins.add_argument("--hand", default="sharpa_wave", help="Gripper key to summarize (default: sharpa_wave)")
     p_ins.add_argument("--validate", action="store_true", help="Validate schema invariants (exit 1 on error)")
 
     args = parser.parse_args(argv)
     if args.cmd == "batch":
         return _run_batch_dexhand(args)
     if args.cmd == "verify-pinch":
-        kin = get_sharpa_kinematics()
+        kin = get_dexhand_kinematics(args.hand)
         geom = kin.tripod_pinch_geometry()
         print(
-            f"tripod_pinch open_pad_clearance={geom.open_pad_clearance_m * 1000:.1f} mm "
+            f"[{kin.spec.name}] tripod_pinch open_pad_clearance={geom.open_pad_clearance_m * 1000:.1f} mm "
             f"(target >= 75.0 mm), closed_gap={geom.closed_pad_gap_m * 1000:.1f} mm, "
             f"mp_corridor_clear={geom.mp_corridor_clearance_m * 1000:.1f} mm"
         )
         return 0 if geom.open_pad_clearance_m >= 0.075 else 1
 
     if args.cmd == "annotate":
-        res = annotate_asset_sharpa_wave(
+        spec = get_dexhand_spec(args.hand)
+        res = annotate_asset_dexhand(
             args.path,
+            hand=spec,
             output=args.output,
             asset_id=args.asset_id,
             merge=args.merge,
@@ -1920,23 +2839,24 @@ def main(argv: list[str] | None = None) -> int:
             n_surface_samples=args.samples,
             seed=args.seed,
         )
-        sw = res["grasps"]["sharpa_wave"]
+        dex_g = res["grasps"][spec.name]
         counts: dict[str, int] = {}
-        for g in sw:
+        for g in dex_g:
             counts[g["grasp_type"]] = counts.get(g["grasp_type"], 0) + 1
-        print(f"asset={res['asset_id']} sharpa_wave={len(sw)} breakdown={counts}")
+        print(f"asset={res['asset_id']} {spec.name}={len(dex_g)} breakdown={counts}")
         if args.output is not None:
             print(f"wrote {args.output}")
         return 0
 
     if args.cmd == "inspect":
         data = json.loads(args.path.read_text(encoding="utf-8"))
-        sw = data.get("grasps", {}).get("sharpa_wave", [])
+        hand_key = str(args.hand)
+        dex_g = data.get("grasps", {}).get(hand_key, [])
         counts: dict[str, int] = {}
-        for g in sw:
+        for g in dex_g:
             if isinstance(g, dict) and "grasp_type" in g:
                 counts[g["grasp_type"]] = counts.get(g["grasp_type"], 0) + 1
-        print(f"asset={data.get('asset_id')} sharpa_wave={len(sw)} breakdown={counts}")
+        print(f"asset={data.get('asset_id')} {hand_key}={len(dex_g)} breakdown={counts}")
         if args.validate:
             errs, warns = aff.validate_affordance(data)
             for w in warns:

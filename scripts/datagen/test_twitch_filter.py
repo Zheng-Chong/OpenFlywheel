@@ -360,6 +360,32 @@ def test_scan_lerobot_16d_and_19d_and_load_excluded(tmp_path: Path):
     list_json.write_text(json.dumps([2, 5]))
     assert twitch.load_excluded_indices(list_json) == {2, 5}
 
+    openwam_json = tmp_path / "excluded_episodes.json"
+    openwam_json.write_text(json.dumps({"episode_indices": [1, 4, 9], "sources": {"imaging_quality": [1, 4]}}))
+    assert twitch.load_excluded_indices(openwam_json) == {1, 4, 9}
+
+    raw_audit_json = tmp_path / "twitch_raw_audit.json"
+    raw_audit_json.write_text(
+        json.dumps({"dropped": 1, "kept": 10, "records": [{"episode": "seed1/episode_000001", "reasons": ["x"]}]})
+    )
+    with pytest.raises(ValueError, match="Unrecognized.*raw-path"):
+        twitch.load_excluded_indices(raw_audit_json)
+
+    bad_bool = tmp_path / "bad_bool.json"
+    bad_bool.write_text(json.dumps({"episode_indices": [True]}))
+    with pytest.raises(ValueError, match="Boolean"):
+        twitch.load_excluded_indices(bad_bool)
+
+    bad_float = tmp_path / "bad_float.json"
+    bad_float.write_text(json.dumps({"episode_indices": [1.5]}))
+    with pytest.raises(ValueError, match="Float"):
+        twitch.load_excluded_indices(bad_float)
+
+    bad_neg = tmp_path / "bad_neg.json"
+    bad_neg.write_text(json.dumps({"episode_indices": [-2]}))
+    with pytest.raises(ValueError, match="Negative"):
+        twitch.load_excluded_indices(bad_neg)
+
     bad_json = tmp_path / "bad.json"
     bad_json.write_text(json.dumps({"unrelated": 1}))
     with pytest.raises(ValueError, match="Unrecognized"):
@@ -578,3 +604,102 @@ def test_qc_publish_missing_h5py_falls_back_to_lerobot_and_checks_mismatch(tmp_p
     (ds / "collection_quality.json").write_text(json.dumps(qualities[:1]))
     with pytest.raises(ValueError, match="Episode count mismatch"):
         qc_publish.run(ds, tmp_path / "out_mismatch", round_id="r1", workers=1, filter_twitch=True)
+
+
+def test_scan_lerobot_dexhand_57d_wuji_and_61d_sharpa_dynamic_slices(tmp_path: Path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    s_clean, a_clean = _smooth_v_turn()
+    s_chat, a_chat = _bang_bang_chatter()
+
+    # 57D Wuji (20D/hand -> right arm at 27:34) and 61D Sharpa (22D/hand -> right arm at 29:36)
+    for label, side_dof, right_start in (("wuji_57d", 27, 27), ("sharpa_61d", 29, 29)):
+        dim = side_dof * 2 + 3
+        names = (
+            [f"left_joint_{i}" for i in range(side_dof)]
+            + [f"right_joint_{i}" for i in range(side_dof)]
+            + ["waist_yaw", "waist_pitch", "lift_height"]
+        )
+        ds = tmp_path / label
+        (ds / "meta").mkdir(parents=True)
+        (ds / "data" / "chunk-000").mkdir(parents=True)
+        (ds / "meta" / "info.json").write_text(
+            json.dumps(
+                {
+                    "fps": 30,
+                    "total_episodes": 2,
+                    "features": {
+                        "observation.state": {"shape": [dim], "names": [names]},
+                        "action": {"shape": [dim], "names": [names]},
+                    },
+                }
+            )
+        )
+
+        # Episode 0: clean arms, but wild finger motion at [8:15] (old hardcoded right-arm slice!) -> must NOT flag
+        # Episode 1: clean left arm, chatter on right arm at [right_start : right_start + 7] -> MUST flag
+        ep_col, fr_col, st_col, ac_col = [], [], [], []
+        for ep_idx in range(2):
+            t_len = len(s_clean)
+            st_full = np.zeros((t_len, dim), dtype=np.float32)
+            ac_full = np.zeros((t_len, dim), dtype=np.float32)
+            st_full[:, 0:7] = s_clean
+            ac_full[:, 0:7] = a_clean
+            if ep_idx == 0:
+                st_full[:, 8:15] = s_chat  # left finger joints (must be ignored!)
+                ac_full[:, 8:15] = a_chat
+                st_full[:, right_start : right_start + 7] = s_clean
+                ac_full[:, right_start : right_start + 7] = a_clean
+            else:
+                st_full[:, right_start : right_start + 7] = s_chat
+                ac_full[:, right_start : right_start + 7] = a_chat
+            for fr in range(t_len):
+                ep_col.append(ep_idx)
+                fr_col.append(fr)
+                st_col.append(st_full[fr].tolist())
+                ac_col.append(ac_full[fr].tolist())
+
+        table = pa.table(
+            {
+                "episode_index": pa.array(ep_col, type=pa.int64()),
+                "frame_index": pa.array(fr_col, type=pa.int64()),
+                "observation.state": pa.array(st_col, type=pa.list_(pa.float32())),
+                "action": pa.array(ac_col, type=pa.list_(pa.float32())),
+            }
+        )
+        pq.write_table(table, ds / "data" / "chunk-000" / "file-000.parquet")
+
+        rep = twitch.scan_lerobot(ds)
+        assert rep["arm_slices"] == {
+            "left_arm_joint_state": [0, 7],
+            "right_arm_joint_state": [right_start, right_start + 7],
+        }
+        assert rep["excluded_episode_indices"] == [1]
+        assert rep["clean_episodes"] == 1
+
+    # >19D without feature names in meta/info.json must fail loudly instead of silently slicing finger joints
+    with pytest.raises(ValueError, match="without feature names"):
+        twitch.resolve_lerobot_arm_slices({}, 57)
+
+    # Mismatched action vs state arm order must raise ValueError
+    names_57 = (
+        [f"left_joint_{i}" for i in range(27)]
+        + [f"right_joint_{i}" for i in range(27)]
+        + ["waist_yaw", "waist_pitch", "lift_height"]
+    )
+    swapped_57 = (
+        [f"right_joint_{i}" for i in range(27)]
+        + [f"left_joint_{i}" for i in range(27)]
+        + ["waist_yaw", "waist_pitch", "lift_height"]
+    )
+    with pytest.raises(ValueError, match="action arm slices"):
+        twitch.resolve_lerobot_arm_slices(
+            {
+                "features": {
+                    "observation.state": {"names": [names_57]},
+                    "action": {"names": [swapped_57]},
+                }
+            },
+            57,
+        )

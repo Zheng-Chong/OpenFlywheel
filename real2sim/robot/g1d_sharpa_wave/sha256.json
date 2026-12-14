@@ -78,6 +78,6 @@
   "meshes/right/m_ed975b59e256_right_PP.STL": "ed975b59e2569759ff28a397dab71d84667161d3b90b41d625bc5e1f5ac6536c",
   "model_contract.json": "9221c71195930d9a803879fd162e587ccf685cc9bf87e7a74304ef371e7cc285",
   "right_robot_config.yml": "d9bbe9c645f4b6555221aede5ffcc7bd92c8ba17cbdc398e0b07f93ddaf79b4b",
-  "robot.urdf": "1cc391ac6acc3e5161ddc1a87ac1c3cc1e078da017db46c8813cc6ecdbe8e796",
+  "robot.urdf": "80b8cc032a495dca712ac499186f225edf0f02128c42fd2ca366f9959ab8e081",
   "vendor_dynamics.json": "6e27ccaa92cf7643fcaab521a75babec957f64c4e2f793f183e842c92b961f57"
 }

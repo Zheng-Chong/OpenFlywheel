@@ -169,6 +169,16 @@
         "en": ["plastic bottle", "slim pink bottle", "slim pink tinted oval bottle that narrows toward the bottom"],
         "zh": ["塑料瓶", "细长粉色瓶", "下端收窄、粉盖的细长淡粉色椭圆瓶"]
     },
+    "Fluid/cola/00000": {
+        "category": {"en": "soda", "zh": "饮料"},
+        "en": ["cola", "dark brown cola", "fizzy dark brown cola with white foam"],
+        "zh": ["可乐", "深棕色可乐", "冒白色泡沫的深棕色碳酸可乐"]
+    },
+    "Fluid/water/00000": {
+        "category": {"en": "liquid", "zh": "液体"},
+        "en": ["water", "clear water", "clear pourable drinking water"],
+        "zh": ["清水", "透明清水", "可倾倒的透明清水"]
+    },
     "Rigid/basket/00000": {
         "category": {"en": "basket", "zh": "篮子"},
         "en": ["storage basket", "cream storage basket", "cream perforated storage basket with grey grips"],
@@ -2112,6 +2122,11 @@
         "category": {"en": "rope", "zh": "绳子"},
         "en": ["shoelace", "white shoelace", "long thin white cotton shoelace"],
         "zh": ["鞋带", "白色鞋带", "细长的白色棉鞋带"]
+    },
+    "Dynamic/shoelace/00001": {
+        "category": {"en": "rope", "zh": "绳子"},
+        "en": ["shoelace bow", "yellow-blue shoelace bow", "yellow and blue shoelace tied in a bow knot"],
+        "zh": ["鞋带蝴蝶结", "黄蓝鞋带蝴蝶结", "系成蝴蝶结的黄蓝双色鞋带"]
     },
     "Dynamic/soft_block/00000": {
         "category": {"en": "block", "zh": "积木"},
@@ -33868,51 +33883,6 @@
         "en": ["children toy", "medium children toy", "23 by 18 by 14 cm PUNCH & DROP children toy"],
         "zh": ["儿童玩具", "中号儿童玩具", "23×18×14厘米打孔器儿童玩具"]
     },
-    "Rigid/hima_store_espresso_machine/00000": {
-        "category": {"en": "coffee machine", "zh": "咖啡机"},
-        "en": ["espresso machine", "commercial espresso machine", "three group Sanremo Opera espresso machine"],
-        "zh": ["意式咖啡机", "商用三头咖啡机", "圣雷莫三头商用半自动意式咖啡机"]
-    },
-    "Rigid/hima_store_luxeed_s7/00000": {
-        "category": {"en": "car", "zh": "汽车"},
-        "en": ["sedan", "electric sedan", "Luxeed S7 showroom electric sedan"],
-        "zh": ["轿车", "纯电轿车", "智界S7展厅纯电动中大型轿车"]
-    },
-    "Rigid/hima_store_pendant/00000": {
-        "category": {"en": "lamp", "zh": "灯具"},
-        "en": ["pendant lamp", "modern pendant lamp", "modern hanging ceiling pendant lamp"],
-        "zh": ["吊灯", "现代简约吊灯", "现代金属罩室内悬挂吸顶吊灯"]
-    },
-    "Rigid/hima_store_stelato_s9t/00000": {
-        "category": {"en": "car", "zh": "汽车"},
-        "en": ["wagon", "electric wagon", "Stelato S9T showroom electric wagon"],
-        "zh": ["旅行车", "纯电旅行车", "享界S9T展厅纯电动豪华旅行车"]
-    },
-    "Rigid/hima_store_succulent/00000": {
-        "category": {"en": "plant", "zh": "绿植"},
-        "en": ["succulent plant", "potted succulent plant", "small tabletop potted succulent plant"],
-        "zh": ["多肉盆栽", "桌面小多肉盆栽", "小号陶瓷花盆桌面多肉植物"]
-    },
-    "Rigid/hima_store_teacup/00000": {
-        "category": {"en": "cup", "zh": "杯子"},
-        "en": ["teacup", "ceramic teacup", "small glazed ceramic tabletop teacup"],
-        "zh": ["茶杯", "陶瓷茶杯", "小号白色釉面陶瓷中式茶杯"]
-    },
-    "Rigid/hima_store_teapot/00000": {
-        "category": {"en": "teapot", "zh": "茶壶"},
-        "en": ["ceramic teapot", "glazed ceramic teapot", "white glazed ceramic tabletop teapot"],
-        "zh": ["陶瓷茶壶", "釉面陶瓷茶壶", "白色釉面桌面圆腹陶瓷茶壶"]
-    },
-    "Rigid/hima_store_vase_round/00000": {
-        "category": {"en": "vase", "zh": "花瓶"},
-        "en": ["round vase", "round ceramic vase", "wide round matte ceramic vase"],
-        "zh": ["圆花瓶", "圆腹陶瓷花瓶", "宽腹圆润哑光饰面陶瓷花瓶"]
-    },
-    "Rigid/hima_store_vase_tall/00000": {
-        "category": {"en": "vase", "zh": "花瓶"},
-        "en": ["tall vase", "tall ceramic vase", "slender tall matte ceramic vase"],
-        "zh": ["高花瓶", "细高陶瓷花瓶", "细长筒形哑光饰面陶瓷花瓶"]
-    },
     "Rigid/palatial_basket/00000": {
         "category": {"en": "basket", "zh": "篮子"},
         "en": ["bamboo basket", "large bamboo basket", "28 by 28 by 38 cm large bamboo basket"],
@@ -54968,31 +54938,6 @@
         "en": ["soup bowl", "red soup bowl", "12 by 12 by 5.8 cm red bowl with a green inside"],
         "zh": ["汤碗", "红色汤碗", "12×12×5.8厘米外红内绿塑料汤碗"]
     },
-    "Rigid/huawei_display_table/00000": {
-        "category": {"en": "display table", "zh": "展桌"},
-        "en": ["Huawei display table", "oak Huawei display table", "long oak Huawei store display table with flat blade aluminum legs"],
-        "zh": ["华为展桌", "橡木华为体验展桌", "宽扁铝腿带骨架长款橡木华为门店体验展桌"]
-    },
-    "Rigid/huawei_display_table/00001": {
-        "category": {"en": "display table", "zh": "展桌"},
-        "en": ["compact Huawei display table", "medium oak Huawei display table", "three meter oak Huawei store display table with flat blade aluminum legs"],
-        "zh": ["中号华为展桌", "三米橡木华为体验展桌", "宽扁铝腿带骨架三米款橡木华为门店体验展桌"]
-    },
-    "Rigid/huawei_leather_bench/00000": {
-        "category": {"en": "bench", "zh": "长凳"},
-        "en": ["leather bench", "brown leather showroom bench", "caramel brown upholstered Huawei store leather bench with recessed plinth"],
-        "zh": ["皮质长凳", "棕色华为皮质长凳", "焦糖棕一体软包带内收踢脚华为门店皮质长凳"]
-    },
-    "Rigid/huawei_tv_cabinet/00000": {
-        "category": {"en": "cabinet", "zh": "矮柜"},
-        "en": ["Huawei TV cabinet", "modular oak top TV cabinet", "single bay oak top Huawei store Smart Screen low TV cabinet"],
-        "zh": ["华为电视矮柜", "橡木台面模块化电视矮柜", "单联橡木台面带顶暗槽华为智慧屏电视矮柜"]
-    },
-    "Rigid/huawei_wall_counter/00000": {
-        "category": {"en": "cabinet", "zh": "展柜"},
-        "en": ["Huawei wall counter", "modular oak top wall counter", "single bay oak top Huawei store wall display counter with open cubby and drawers"],
-        "zh": ["华为靠墙展柜", "橡木台面模块化靠墙展柜", "单联橡木台面带敞开格与双层抽屉华为门店靠墙展柜"]
-    },
     "Geometry/block_zone/00000": {
         "category": {"en": "zone", "zh": "区域"},
         "en": ["target zone", "teal square target zone", "flat teal-bordered square push target zone"],
@@ -55062,5 +55007,10 @@
         "category": {"en": "lid", "zh": "盖子"},
         "en": ["cup lid", "blue cup lid", "blue cup lid with a knob"],
         "zh": ["杯盖", "蓝色杯盖", "带提钮的蓝色杯盖"]
+    },
+    "Rigid/wireless_charger/00000": {
+        "category": {"en": "electronics", "zh": "电子产品"},
+        "en": ["wireless charger", "Anker 3-in-1 wireless charger", "dark grey cube-shaped Anker 3-in-1 wireless charger with tilted MagSafe pad and pull-out watch dock"],
+        "zh": ["无线充电器", "安克三合一无线充电器", "带倾斜磁吸面板和弹出式手表充电抽屉的深空灰方体安克三合一无线充电器"]
     }
 }

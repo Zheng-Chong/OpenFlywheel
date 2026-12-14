@@ -306,6 +306,9 @@ def test_affordance_dexhand_batch_cli_commercial_skip_and_corrupt_recovery(tmp_p
     idx_str = ", ".join(f"{int(f[0])}, {int(f[1])}, {int(f[2])}" for f in faces)
     usda_text = (
         "#usda 1.0\n"
+        "(\n"
+        "    metersPerUnit = 1.0\n"
+        ")\n"
         'def Xform "World" {\n'
         '    def Mesh "body" {\n'
         f"        int[] faceVertexCounts = [{counts_str}]\n"
@@ -391,3 +394,122 @@ def test_affordance_dexhand_batch_cli_commercial_skip_and_corrupt_recovery(tmp_p
     assert manifest3[0]["status"] == "ok"
     repaired = json.loads(aff_file.read_text(encoding="utf-8"))
     assert len(repaired["grasps"]["sharpa_wave"]) > 0
+
+
+def test_verify_3pose_squeeze_and_non_five_finger_scoring():
+    # 1. 4-finger hand denominator uses len(fingers)=4, not hardcoded 5.0
+    four_f = ("thumb", "index", "middle", "ring")
+    r4 = vdex.score_dexhand_trial(
+        "c4f000",
+        "power_cylindrical",
+        lift_height_m=0.16,
+        slip_m=0.0,
+        slip_deg=0.0,
+        finger_forces_n={"thumb": 3.0, "index": 1.0, "middle": 1.0, "ring": 1.0},
+        fingers=four_f,
+    )
+    assert r4.passed is True and r4.sim_score == pytest.approx(1.0)
+
+    # 2. DryRunDexHandVerifier validates 3-pose length when hand is supplied
+    bad_g = {"id": "sw000", "score": 0.9, "grasp_type": "power_cylindrical", "qpos_squeeze": [0.0] * 5}
+    res_bad = vdex.DryRunDexHandVerifier(score_threshold=0.5, hand="sharpa_wave").verify_batch(None, [bad_g])
+    assert len(res_bad) == 1 and not res_bad[0].passed and res_bad[0].reason == "dry_run_invalid_3pose"
+
+    # 3. IsaacSimDexHandVerifier records squeeze_steps & initializes cleanly for inspire_rh56dftp
+    ver_ins = vdex.IsaacSimDexHandVerifier(hand="inspire_rh56dftp", squeeze_steps=32)
+    assert ver_ins.squeeze_steps == 32
+    assert ver_ins.spec.name == "inspire_rh56dftp"
+
+
+def test_collision_exclusions_preserved_without_vendor_dynamics_and_dry_run_hardening(tmp_path: Path):
+    import dataclasses
+
+    from scripts.objects import dexhand_spec as dspec, verify_affordance_sim as vsim
+
+    # 1. inspire_rh56dftp lacks vendor_dynamics.json yet must preserve left-hand collision_exclusions
+    ins_spec = dspec.get_dexhand_spec("inspire_rh56dftp")
+    assert not ins_spec.vendor_dynamics_path.is_file()
+    ins_contract = json.loads(ins_spec.contract_path.read_text(encoding="utf-8"))
+    ins_urdf = vdex.build_left_hand_urdf(ins_spec.urdf_path, out_urdf=tmp_path / "ins_left.urdf", hand=ins_spec)
+    left_links, left_excl, _ = vdex.resolve_left_hand_links_and_exclusions(
+        ins_contract, ins_urdf, {"rigid_bodies": {}, "joints": {}}
+    )
+    assert "left_inspire_base_link" in left_links and "left_thumb_1" in left_links
+    assert ("left_inspire_base_link", "left_thumb_1") in left_excl
+    assert len(left_excl) == 1
+
+    # 2. DryRunDexHandVerifier rejects OOB joint targets, non-finite values, and high penetration_mm
+    verts, faces = _make_cylinder_mesh(radius=0.036, height=0.11)
+    payload = dex_aff.annotate_mesh_sharpa_wave(verts, faces, asset_id="Rigid/test_oob/00000", max_grasps=4, seed=0)
+    base_g = dict(payload["grasps"]["sharpa_wave"][0])
+    # Keep minimal 3-pose keys only (no preshape_qpos/target_qpos) to confirm lazy handling
+    for lk in ("preshape_qpos", "target_qpos"):
+        base_g.pop(lk, None)
+
+    oob_grasp = json.loads(json.dumps(base_g))
+    oob_grasp["id"] = "sw_oob_grasp"
+    oob_grasp["qpos_grasp"] = [999.0] * 22
+
+    oob_sq = json.loads(json.dumps(base_g))
+    oob_sq["id"] = "sw_oob_sq"
+    oob_sq["qpos_squeeze"] = [-999.0] * 22
+
+    high_pen = json.loads(json.dumps(base_g))
+    high_pen["id"] = "sw_high_pen"
+    high_pen["metrics"]["penetration_mm"] = 50.0
+
+    ver = vdex.DryRunDexHandVerifier(score_threshold=0.0, hand="sharpa_wave")
+    res = ver.verify_batch(None, [base_g, oob_grasp, oob_sq, high_pen])
+    assert res[0].passed is True and res[0].reason == "dry_run_ok"
+    assert res[1].passed is False and res[1].reason == "dry_run_invalid_3pose"
+    assert res[2].passed is False and res[2].reason == "dry_run_invalid_3pose"
+    assert res[3].passed is False and res[3].reason == "dry_run_excessive_penetration"
+
+    # 3. CLI --dry-run forwards hand=args.gripper even when grasp dict omits hand_type
+    custom_name = "test_cli_4f_dryrun"
+    custom_spec = dataclasses.replace(
+        dspec.WUJI_HAND2_2_SPEC,
+        name=custom_name,
+        id_prefix="c4d",
+        fingers=("thumb", "index", "middle", "ring"),
+    )
+    dspec.register_dexhand_spec(custom_spec)
+    try:
+        c_payload = dex_aff.annotate_mesh_dexhand(
+            verts, faces, asset_id="Rigid/test_cli4f/00000", hand=custom_name, max_grasps=3, seed=0
+        )
+        for g in c_payload["grasps"][custom_name]:
+            g.pop("hand_type", None)
+            g["metrics"]["penetration_mm"] = 0.5
+        aff_in = tmp_path / "cli4f_in.json"
+        aff_out = tmp_path / "cli4f_out.json"
+        aff_in.write_text(json.dumps(c_payload), encoding="utf-8")
+        assert vsim.main([str(aff_in), "--gripper", custom_name, "-o", str(aff_out), "--dry-run"]) == 0
+        out_data = json.loads(aff_out.read_text(encoding="utf-8"))
+        for g in out_data["grasps"][custom_name]:
+            assert set(g["sim_metrics"]["finger_forces_n"]) == {"thumb", "index", "middle", "ring"}
+    finally:
+        dspec.DEXHAND_REGISTRY.pop(custom_name, None)
+
+
+def test_unknown_gripper_rejected_and_malformed_hand_side_handled_cleanly(tmp_path: Path):
+    from scripts.objects import verify_affordance_sim as vsim
+
+    verts, faces = _make_cylinder_mesh(radius=0.036, height=0.11)
+    payload = dex_aff.annotate_mesh_sharpa_wave(verts, faces, asset_id="Rigid/test_unk/00000", max_grasps=2, seed=0)
+    aff_path = tmp_path / "aff.json"
+    aff_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    # 1. Unknown --gripper rejected with non-zero exit code in main() and ValueError in DryRunVerifier
+    rc = vsim.main([str(aff_path), "--gripper", "unknown_hand_xyz", "--dry-run"])
+    assert rc != 0
+    with pytest.raises(ValueError, match="Unknown gripper_type"):
+        vsim.DryRunVerifier().verify_batch(None, "unknown_hand_xyz", [])
+
+    # 2. Malformed hand_side in DryRunDexHandVerifier returns passed=False cleanly (no AssertionError)
+    bad_side = json.loads(json.dumps(payload["grasps"]["sharpa_wave"][0]))
+    bad_side["hand_side"] = "middle_arm"
+    res = vdex.DryRunDexHandVerifier(score_threshold=0.0, hand="sharpa_wave").verify_batch(None, [bad_side])
+    assert len(res) == 1
+    assert res[0].passed is False
+    assert res[0].reason == "dry_run_invalid_3pose"

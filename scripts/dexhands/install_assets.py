@@ -27,6 +27,7 @@ def main():
         "g1d_wuji_hand2_2",
         "g1d_wuji_hand2_2_with_glove",
         "g1d_sharpa_wave",
+        "g1d_sharpa_wave_w01_se",
     ]:
         src = a.repo / "real2sim/robot" / name
         expected = verify(src)

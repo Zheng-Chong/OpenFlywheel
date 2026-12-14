@@ -1,4 +1,4 @@
-"""Measured wooden arch, 杨开元 conversation confirmation 2026-10-29.
+"""Measured wooden arch, contributor conversation confirmation 2026-10-29.
 
 Usage: python scripts/objects/make_wooden_arch_block.py [RIGID_DIR]
 Metres, Z up, whole visible bounding-box centre. X length, Y tunnel depth.
@@ -268,7 +268,7 @@ def main(output):
         registration_revision=REVISION,
         dimension_policy="measured",
         mass_policy="measured",
-        author="杨开元",
+        author="contributor",
         generator="scripts/objects/make_wooden_arch_block.py",
         source_photo_sha256=PHOTOS,
         inertia_kg_m2=inertia.tolist(),

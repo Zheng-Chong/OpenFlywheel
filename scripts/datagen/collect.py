@@ -17,6 +17,8 @@ the acceptance has held for HOLD frames, and accepts when it holds over the last
 not vN's; without it the plugin's newest version is recorded, with the source files that differ from it.
 An episode that can no longer be accepted ends there (scripts/datagen/early_abort.py; rejected, its sidecar's
 "aborted" gives the reason and frame); --no-early-abort runs it to the end.
+On a dexterous-hand env cfg only the optimized dexhand experts run (scripts/datagen/dexhand_policy.py): legacy or
+non-dexhand plugins and OFW_EXPERT_MODE=baseline are refused unless --allow-legacy-dexhand / --allow-baseline-expert.
 --annotate [labels] (default target, comma-separated) turns on depth and the camera matrices of the recorded cameras
 and writes per frame and camera each labelled object's boxes and the episode's grasp point under annotations/ of the
 HDF5, with a summary under the sidecar's "annotation" (scripts/datagen/annotate.py).
@@ -46,11 +48,11 @@ from env.observation_manager.vision_utils import (  # noqa: E402
     parse_camera_selection,
     resolve_affordance_target,
 )
-from scripts.datagen import annotate, early_abort, experts, motion  # noqa: E402
+from scripts.datagen import annotate, dexhand_policy, early_abort, experts, motion  # noqa: E402
 from scripts.datagen.export import valid_jpeg  # noqa: E402
 from scripts.datagen.layout_pool import LayoutPool  # noqa: E402
 
-ENV_KEY = "BZF_DATAGEN"  # JSON config for the in-process policy; survives main.py's os.execv restarts
+ENV_KEY = "OFW_DATAGEN"  # JSON config for the in-process policy; survives main.py's os.execv restarts
 LEGACY_ENV_KEY = "ROBODOJO_DATAGEN"
 CAMERAS = ("cam_head", "cam_head_right", "cam_left_wrist", "cam_right_wrist")
 SECTIONS = ("Rigid", "Articulation", "Fluid", "Geometry", "Clutter", "Dynamic", "Garment")
@@ -1330,6 +1332,16 @@ def main():
     parser.add_argument("--expert", help="expert version of the task, e.g. v2 (scripts/datagen/experts.json)")
     parser.add_argument("--no-early-abort", action="store_true", help="run every episode to its end (early_abort.py)")
     parser.add_argument(
+        "--allow-legacy-dexhand",
+        action="store_true",
+        help="run a legacy / non-dexhand plugin on a dexterous-hand env cfg (dexhand_policy.py refuses it otherwise)",
+    )
+    parser.add_argument(
+        "--allow-baseline-expert",
+        action="store_true",
+        help="collect with OFW_EXPERT_MODE=baseline (A/B benchmarks only; dexhand_policy.py refuses it otherwise)",
+    )
+    parser.add_argument(
         "--annotate",
         nargs="?",
         const="target",
@@ -1388,6 +1400,13 @@ def main():
         print(f"[datagen] {args.task} has no registered expert version (scripts/datagen/experts.py add)", flush=True)
     elif expert["drift"]:
         print(f"[datagen] code differs from {args.task} {expert['version']}: {', '.join(expert['drift'])}", flush=True)
+    dexhand = dexhand_policy.enforce(
+        args.task,
+        args.plugin,
+        args.env_cfg,
+        allow_legacy=args.allow_legacy_dexhand,
+        allow_baseline=args.allow_baseline_expert,
+    )
     files = layout_files(args.env_cfg, args.seed, args.task)
     wanted = [int(i) for i in args.layout_ids.split(",") if i.strip()] or list(range(len(files)))
     args.output.mkdir(parents=True, exist_ok=True)
@@ -1415,7 +1434,7 @@ def main():
         parser.error(f"--affordance-2d-top-k must be >= 1, got {args.affordance_2d_top_k!r}")
     depth_sel = parse_camera_selection(args.depth_cameras)
     depth_cams = [c.strip() for c in args.depth_cameras.split(",") if c.strip()] if isinstance(depth_sel, set) else []
-    env_depth_sel = parse_camera_selection(os.environ.get("BZF_COLLECT_DEPTH", ""))
+    env_depth_sel = parse_camera_selection(os.environ.get("OFW_COLLECT_DEPTH", ""))
     record_depth = True if (args.record_depth or env_depth_sel) else None
     labels = [s.strip() for s in (args.annotate or "").split(",") if s.strip()]
     if labels and record_depth is None:
@@ -1423,7 +1442,7 @@ def main():
     if depth_sel is None and isinstance(env_depth_sel, set):
         depth_cams = sorted(env_depth_sel)
     aff_cli_sel = parse_camera_selection(args.affordance_2d_cameras)
-    env_aff_sel = parse_camera_selection(os.environ.get("BZF_COLLECT_AFFORDANCE", ""))
+    env_aff_sel = parse_camera_selection(os.environ.get("OFW_COLLECT_AFFORDANCE", ""))
     record_aff = True if (args.record_affordance_2d or env_aff_sel) else None
     if args.record_affordance_2d:
         if aff_cli_sel is True:
@@ -1454,30 +1473,31 @@ def main():
         affordance_2d_heatmap_hw=[hm_h, hm_w],
         affordance_2d_top_k=args.affordance_2d_top_k,
         record_tactile=args.record_tactile,
-        revision=json.loads(os.environ.get("BZF_REVISION") or os.environ.get("ROBODOJO_REVISION", "null"))
+        revision=json.loads(os.environ.get("OFW_REVISION") or os.environ.get("ROBODOJO_REVISION", "null"))
         or code_revision(),
         expert=expert,
+        dexhand=dexhand.record(),
         annotate=labels,
     )
     os.environ[ENV_KEY] = os.environ[LEGACY_ENV_KEY] = json.dumps(cfg)
     if not args.no_trajectory:
         if args.record_depth:
-            os.environ["BZF_COLLECT_DEPTH"] = ",".join(depth_cams) if depth_cams else "1"
-            os.environ.setdefault("BZF_COLLECT_CAMERA_MATRICES", "1")
+            os.environ["OFW_COLLECT_DEPTH"] = ",".join(depth_cams) if depth_cams else "1"
+            os.environ.setdefault("OFW_COLLECT_CAMERA_MATRICES", "1")
         if args.record_affordance_2d:
-            os.environ["BZF_COLLECT_AFFORDANCE"] = ",".join(aff2d_cams) if aff2d_cams else "1"
-            os.environ["BZF_AFFORDANCE_HEATMAP_SIZE"] = f"{hm_w}x{hm_h}"
-            os.environ["BZF_AFFORDANCE_TOP_K"] = str(args.affordance_2d_top_k)
-            os.environ.setdefault("BZF_COLLECT_CAMERA_MATRICES", "1")
+            os.environ["OFW_COLLECT_AFFORDANCE"] = ",".join(aff2d_cams) if aff2d_cams else "1"
+            os.environ["OFW_AFFORDANCE_HEATMAP_SIZE"] = f"{hm_w}x{hm_h}"
+            os.environ["OFW_AFFORDANCE_TOP_K"] = str(args.affordance_2d_top_k)
+            os.environ.setdefault("OFW_COLLECT_CAMERA_MATRICES", "1")
         if labels:
-            depth = parse_camera_selection(os.environ.get("BZF_COLLECT_DEPTH", ""))
+            depth = parse_camera_selection(os.environ.get("OFW_COLLECT_DEPTH", ""))
             depth = merge_camera_selections(depth, set(CAMERAS))
-            os.environ["BZF_COLLECT_DEPTH"] = "1" if depth is True else ",".join(sorted(depth))
-            os.environ.setdefault("BZF_COLLECT_CAMERA_MATRICES", "1")
-    os.environ.setdefault("BZF_NO_VIDEO", "1")
+            os.environ["OFW_COLLECT_DEPTH"] = "1" if depth is True else ",".join(sorted(depth))
+            os.environ.setdefault("OFW_COLLECT_CAMERA_MATRICES", "1")
+    os.environ.setdefault("OFW_NO_VIDEO", "1")
     os.environ["EVAL_NUM"] = str(len(todo))
     if pool_path is not None:
-        os.environ["BZF_CLAIM_POOL"] = str(pool_path)
+        os.environ["OFW_CLAIM_POOL"] = str(pool_path)
     from scripts.g1d import scripted_demo
 
     sys.argv = [sys.argv[0], "--env_cfg_type", args.env_cfg, "--task_name", args.task, "--seed", str(args.seed)]

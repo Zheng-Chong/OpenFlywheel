@@ -54,5 +54,5 @@
   "meshes/right/m_ffb32d9a51da_right_little_2.STL": "ffb32d9a51da18173f6bbe40573d8f91d7cd29126df1854193e30956371e6db9",
   "model_contract.json": "a544fd26c49ba03fee3b824874c2baf2fdec1f0caec72a370d85b7d3f623efa2",
   "right_robot_config.yml": "0c9b0938d302579c1537cd63f07aee8894c5665f887f9d60688a66439047f522",
-  "robot.urdf": "e330fae72884e7c74fa6ffea417078a34e17fef4b80fd3a7000cc13e4789d681"
+  "robot.urdf": "64305e3551fa2e3c0e1229dcb0a5814a7db880c448d7182d8fe60f0b872c81ca"
 }

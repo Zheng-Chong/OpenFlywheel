@@ -1203,3 +1203,179 @@ def test_affordance_pour_robot_allows_horizontal_handle_and_place_robot_stall_br
     assert len(cmds) < 20
     assert len(ik_calls) == len(cmds)
     assert all("right_arm" in c and "right_grip" in c for c in cmds)
+
+
+def test_affordance_planner_multifinger_3pose_and_no_asymmetric_flip():
+    from scripts.g1d.affordance_grasp import AffordancePlanner
+    from scripts.objects import affordance as aff
+    from scripts.objects.test_affordance_dexhand import _make_cylinder_mesh
+
+    verts, faces = _make_cylinder_mesh(radius=0.036, height=0.12)
+    payload = aff.annotate_mesh(
+        verts,
+        faces,
+        asset_id="Rigid/cup/00001",
+        gripper_types=("dex1_1", "sharpa_wave", "wuji_hand2_2"),
+        max_grasps=12,
+        seed=0,
+    )
+    payload["symmetry"] = {"z_axis": "none", "fold": 1}
+
+    for hand_key, dof, ee_r in (
+        ("sharpa_wave", 22, "right_hand_flange"),
+        ("wuji_hand2_2", 20, "r_mount"),
+    ):
+        planner = AffordancePlanner(gripper_type=hand_key)
+        cands_l = planner.plan_grasps(
+            payload,
+            [0.0, -0.35, 0.78],
+            [1.0, 0.0, 0.0, 0.0],
+            hand_side="left",
+            table_z=0.72,
+            top_k=24,
+        )
+        assert len(cands_l) > 0
+        for c in cands_l:
+            assert c.hand_type == hand_key
+            assert c.qpos_pre is not None and c.qpos_pre.shape == (dof,)
+            assert c.qpos_grasp is not None and c.qpos_grasp.shape == (dof,)
+            assert c.qpos_squeeze is not None and c.qpos_squeeze.shape == (dof,)
+            if c.grasp_type in ("power_cylindrical", "power_spherical", "handle_hook"):
+                assert not c.grasp_id.endswith("_f"), f"Asymmetric {c.grasp_type} must not be 180-flipped"
+
+        cands_r = planner.plan_grasps(
+            payload,
+            [0.0, -0.35, 0.78],
+            [1.0, 0.0, 0.0, 0.0],
+            hand_side="right",
+            table_z=0.72,
+            top_k=12,
+        )
+        assert len(cands_r) > 0
+        assert all(c.hand_side == "right" and c.ee_frame == ee_r for c in cands_r)
+
+
+def test_affordance_grasp_preserves_dex1_1_and_dispatches_dexhands(monkeypatch):
+    from dataclasses import replace
+
+    from scripts.datagen import early_abort
+    from scripts.datagen.plugins import (
+        g1d_pick_anything_affordance as plug_pick,
+        g1d_place_anything_affordance as plug_place,
+        g1d_put_anything_in_affordance as plug_put,
+    )
+    from scripts.dexhands.hand_registry import DEXHAND_REGISTRY, register_dexhand_spec
+    from scripts.g1d import affordance_dexhand, affordance_grasp, affordance_wuji, place_v42, scripted_demo as demo
+
+    # 1. Legacy dex1_1 keeps scripted_demo.pick_anything_v4_actions & place_v42.place_anything_actions
+    legacy_calls = []
+
+    def _fake_pick(env, cls):
+        legacy_calls.append(("pick", cls))
+        return iter([{"left_arm": [0.0]}])
+
+    def _fake_place(env, cls):
+        legacy_calls.append(("place", cls.__name__))
+        return iter([{"left_arm": [0.0]}])
+
+    monkeypatch.setattr(demo, "pick_anything_v4_actions", _fake_pick)
+    monkeypatch.setattr(place_v42, "place_anything_actions", _fake_place)
+
+    dex1_env = SimpleNamespace(
+        robot_manager=SimpleNamespace(robot_list=[SimpleNamespace(type="target", robot_name="g1d", asset_name="g1d")])
+    )
+    assert list(affordance_grasp.pick_anything_affordance_actions(dex1_env)) == [{"left_arm": [0.0]}]
+    assert list(affordance_grasp.place_anything_affordance_actions(dex1_env)) == [{"left_arm": [0.0]}]
+    assert list(affordance_grasp.put_anything_in_affordance_actions(dex1_env)) == [{"left_arm": [0.0]}]
+    assert legacy_calls[0][0] == "pick"
+    assert legacy_calls[1][0] == "place"
+    assert legacy_calls[2][0] == "place"
+
+    # Plugin Episode preserves demo.Limiter on dex1_1 and omits dexhand_stage_outcomes
+    ep_init_stub = SimpleNamespace(
+        robot_manager=SimpleNamespace(robot_list=[SimpleNamespace(type="target", robot_name="g1d", asset_name="g1d")]),
+        scene_manager=SimpleNamespace(
+            layout_manager=SimpleNamespace(
+                get_instance_pose=lambda idx, label=None: (np.zeros(3), np.array([1.0, 0.0, 0.0, 0.0]))
+            )
+        ),
+        entries=lambda idx: {"target": {}},
+    )
+
+    def _stub_ep_init(self, env):
+        self.env = env
+        self.history = {"object_poses": []}
+        self.meta = {"start": [[0.0, 0.0, 0.0], [0.2, 0.0, 0.0]]}
+        self.labels = ["target", "receptacle"]
+        self.last = True
+
+    monkeypatch.setattr(plug_pick.base.Episode, "__init__", _stub_ep_init)
+    monkeypatch.setattr(plug_place.base.Episode, "__init__", _stub_ep_init)
+    ep_d1 = plug_pick.Episode(ep_init_stub)
+    assert not ep_d1._is_dexhand
+    assert not hasattr(ep_d1, "dexhand_stage_outcomes")
+    assert early_abort.for_episode(plug_pick, ep_d1) is not None  # legacy PickAnything checker only
+    assert not hasattr(ep_d1, "dexhand_stage_monitor")
+
+    # 2. Multi-finger dispatch: sharpa_wave, wuji_hand2_2, and custom registered DexHandSpec
+    dex_calls = []
+    monkeypatch.setattr(
+        affordance_dexhand,
+        "pick_anything_dexhand_affordance_actions",
+        lambda env, **kw: (dex_calls.append(("dexhand_pick", kw)), iter([{"wb": 1}]))[1],
+    )
+    monkeypatch.setattr(
+        affordance_dexhand,
+        "place_anything_dexhand_affordance_actions",
+        lambda env, **kw: (dex_calls.append(("dexhand_place", kw)), iter([{"wb": 2}]))[1],
+    )
+    monkeypatch.setattr(
+        affordance_dexhand,
+        "put_anything_in_dexhand_affordance_actions",
+        lambda env, **kw: (dex_calls.append(("dexhand_put", kw)), iter([{"wb": 3}]))[1],
+    )
+    monkeypatch.setattr(
+        affordance_wuji,
+        "pick_anything_wuji_affordance_actions",
+        lambda env, **kw: (dex_calls.append(("wuji_pick", kw)), iter([{"wb": 4}]))[1],
+    )
+
+    sw_rb = SimpleNamespace(type="target", robot_name="g1d_sharpa_wave", asset_name="g1d_sharpa_wave")
+    sw_env = SimpleNamespace(robot_manager=SimpleNamespace(robot_list=[sw_rb]))
+    assert list(affordance_grasp.pick_anything_affordance_actions(sw_env, expert_mode="baseline")) == [{"wb": 1}]
+    assert dex_calls[-1][0] == "dexhand_pick" and dex_calls[-1][1]["expert_mode"] == "baseline"
+    assert dex_calls[-1][1]["hand"].name == "sharpa_wave"
+
+    wj22_rb = SimpleNamespace(type="target", robot_name="g1d_wuji_hand2_2", asset_name="g1d_wuji_hand2_2")
+    wj22_env = SimpleNamespace(robot_manager=SimpleNamespace(robot_list=[wj22_rb]))
+    assert list(affordance_grasp.pick_anything_affordance_actions(wj22_env, expert_mode="optimized")) == [{"wb": 4}]
+    assert dex_calls[-1][0] == "wuji_pick" and dex_calls[-1][1]["hand"].name == "wuji_hand2_2"
+
+    # Custom DexHandSpec registration dispatches dynamically & plugin skips demo.Limiter
+    base_sw = affordance_dexhand.resolve_dexhand_spec(sw_env)
+    custom_spec = replace(
+        base_sw,
+        name="custom_test_hand",
+        robot_model="g1d_custom_test_hand",
+        aliases=(),
+    )
+    register_dexhand_spec(custom_spec)
+    try:
+        cust_rb = SimpleNamespace(type="target", robot_name="g1d_custom_test_hand", asset_name="g1d_custom_test_hand")
+        cust_env = SimpleNamespace(robot_manager=SimpleNamespace(robot_list=[cust_rb]))
+        assert list(affordance_grasp.place_anything_affordance_actions(cust_env)) == [{"wb": 2}]
+        assert dex_calls[-1][1]["hand"].name == "custom_test_hand"
+
+        # Plugin Episode skips demo.Limiter and wires DexHandStageMonitor + stage_attribution
+        def _no_limiter(_env):
+            raise AssertionError("demo.Limiter must be skipped")
+
+        monkeypatch.setattr(demo, "Limiter", _no_limiter)
+        ep_sw = plug_put.Episode(sw_env)
+        assert ep_sw._is_dexhand
+        assert hasattr(ep_sw, "dexhand_stage_outcomes")
+        assert list(ep_sw.actions()) == [{"wb": 3}]
+        assert early_abort.for_episode(plug_put, ep_sw) is not None
+        assert hasattr(ep_sw, "dexhand_stage_monitor")
+    finally:
+        del DEXHAND_REGISTRY["custom_test_hand"]

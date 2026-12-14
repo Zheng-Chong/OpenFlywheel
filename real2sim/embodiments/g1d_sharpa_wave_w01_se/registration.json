@@ -1,0 +1,37 @@
+{
+  "embodiment": "g1d_sharpa_wave_w01_se",
+  "name": "G1-D · Sharpa Wave W01 SE",
+  "name_en": "G1-D Sharpa Wave W01 SE",
+  "model": "Unitree G1-D + Sharpa Wave W01 SE",
+  "variant": "完整桌面/移动 G1-D，双侧 Sharpa Wave W01 SE 哑光黑外观变体；复用官方锁定 wave_01 几何与 22 自由度运动学",
+  "dof": "双臂各7 + 双手各22；保留腰部2与升降柱1",
+  "end_effector": "双侧 Sharpa Wave W01 SE（哑光黑）",
+  "cameras": "头部双目（继承参考外参）；未沿用 Dex1 腕相机",
+  "control_hz": 10,
+  "urdf": "real2sim/robot/g1d_sharpa_wave_w01_se/robot.urdf",
+  "calib_camera": "pending",
+  "calib_joint": "pending",
+  "calib_gripper": "pending",
+  "calib_dynamics": "pending",
+  "calib_notes": "基于官方锁定 sharpa-urdf-usd-xml (0d19cac) wave_01 几何与运动学构建（上游尚未单独发布 W01 SE CAD/URDF，W01 SE 与 W01 外形尺寸 208×90×50 mm、重量 1.3 kg、22 主动自由度一致）。W01 SE 标称规格（24 kg 负载、90 N 抓握力、12 N 指尖力、2 Hz、60×60@30 fps 片上触觉推理且不输出原始图）已记入契约，单关节力矩缩放与真机腕端孔位/TCP/零位/相机/惯量/摩擦/触觉标定均未实测。",
+  "notes": "Sharpa Wave W01 SE 特别版独立本体（v4 实装转接法兰 + 真机外观精修）：对照实机照片与 `sharp_flange.stp`（ZW3D AP214）建模并装配黑色 CNC 阳极氧化铝转接法兰 `sharp_to_G1D_adapter_flange`（总高 18.0 mm：8.0 mm Ø40 内孔 base_plate 含 Ø54.55/Ø56.26 三凸台与 270° 30° 缺口套入 hand_wrist 底部颈部、6 颗银色 M4 径向内六角螺栓对齐 ±18°/±72°/±108°、8.0 mm Ø49 hub 平贴 G1-D wrist_yaw_link 端面、2.0 mm Ø45 top_step 定位，净轴向延展 +8.0 mm 至 x=0.0495 m，质量 0.042 kg，忽略腕部相机）；保留 v3 全套真机外观（连贯哑光黑指背、CAD 拆分银色铰链滚筒与掌缘 MCP 银框黑芯、深炭黑指尖硅胶、手背青蓝自发光圆环与掌侧 PIP 绿/DIP 蓝微状态灯）。2026-12-08 5090 Isaac Sim 5.1 物理与四视角白棚渲染复核通过（作业 38232，FK 最大误差 0.0259 mm，稳态误差 1.38°，复位误差 0.0 rad）。",
+  "owner": {
+    "username": "liuzhonghan",
+    "name": "liuzhonghan"
+  },
+  "updated_by": "Antigravity (simulation integration)",
+  "updated_at": "2026-12-08",
+  "model_origin": "pinned_official_urdf",
+  "model_version": "20261208.sim.w01_se.v4",
+  "wrist_mount_verified": true,
+  "tactile_response_validated": false,
+  "tactile_simulation_verified": true,
+  "full_task_simulation_verified": false,
+  "hardware_connected": false,
+  "preview_pose": {
+    "run": "slurm_38232_smoke",
+    "frame": 0,
+    "phase": "studio_thumb_opposition_demo",
+    "is_calibrated_natural_open": false
+  }
+}

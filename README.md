@@ -4,10 +4,10 @@
 
 Built on top of [RoboDojo](https://github.com/RoboDojo-Benchmark/RoboDojo) and NVIDIA Isaac Sim (with optional CPU MuJoCo backend), OpenFlywheel provides:
 
-- **Unitree G1-D** bimanual manipulation setup (`env_cfg/g1d_school.yml`, `env_cfg/g1d_wb.yml`) with ChArUco-calibrated Dex1-1 wrist cameras & parallel grippers (16-DoF tabletop & 19-DoF fixed-base wholebody with waist/lift) and optional dexterous hand embodiments (61-DoF Sharpa Wave, 57-DoF Wuji Hand 2.1/2.2 including `_with_glove` variants, and Inspire RH56DFTP).
-- **School Laboratory Scene** (`real2sim/scenes/real_scene4_school/`): a calibrated tabletop workspace tailored for university lab experiments.
-- **Object Affordance & Public Asset Adapters** (`scripts/objects/`): automated Stage 1–3 object affordance annotation (`affordance.py`, `affordance_vlm.py`, `affordance_dexhand.py`, `affordance_2d.py`), Isaac Sim physical grasp verification, and adapters for public datasets (RoboCasa, SimReady, GSO, Poly Haven, MolmoSpaces THOR/Objaverse, Palatial, USDCraft-10K, ProjectSim, ArtVIP, PartNet-Mobility, FMB, Sand3D).
-- **Scripted Data Generation & Evaluation**: reproducible layout generation, scripted & affordance-guided experts (`scripts/g1d/`, `scripts/dexhands/`), opt-in depth/intrinsics/extrinsics & 2D affordance recording (`env/observation_manager/vision_utils.py`, `scripts/datagen/collect.py`), twitch motion filtering (`scripts/datagen/twitch.py`), dynamic layout pooling, HDF5/LeRobot v3 export (`scripts/datagen/export.py`), and closed-loop policy evaluation (`src/eval_client/`).
+- **Unitree G1-D** bimanual manipulation setup (`env_cfg/g1d_school.yml`, `env_cfg/g1d_wb.yml`) with ChArUco-calibrated Dex1-1 wrist cameras, sysid-calibrated waist/lift/chassis dynamics, parallel grippers (16-DoF tabletop & 19-DoF fixed-base wholebody), and optional dexterous hand embodiments (61-DoF Sharpa Wave & matte-black W01 SE, 57-DoF Wuji Hand 2.1/2.2 including real-time knit `_with_glove` variants, and Inspire RH56DFTP), plus single-hand URDF auto-assembly (`scripts/embodiments/`).
+- **School Laboratory & Procedural Studio Scenes** (`real2sim/scenes/real_scene4_school/`, `blocks_studio{,_alt}/`): calibrated tabletop workspaces plus 3DGS tomography and BVH collider audit tools (`scripts/scenes/`).
+- **Object Affordance, Fluid/Dynamic Assets & Public Adapters** (`scripts/objects/`, `env/water/`, `env/cola/`): automated Stage 1–3 multi-hand affordance annotation (`affordance*.py`, `dexhand_spec.py`), Isaac Sim physical grasp verification, Sculta-Pipe B-Rep-to-USD conversion, experimental pourable water/cola simulation, and adapters for public datasets (RoboCasa, SimReady, GSO, Poly Haven, MolmoSpaces THOR/Objaverse, Palatial, USDCraft-10K, ProjectSim, ArtVIP, PartNet-Mobility, FMB).
+- **Scripted Data Generation & Evaluation**: reproducible layout generation, closed-loop & affordance-guided experts (`scripts/g1d/`, `scripts/dexhands/`), dexterous-hand policy gating (`dexhand_policy.py`), opt-in depth/intrinsics/extrinsics & 2D affordance recording (`env/observation_manager/vision_utils.py`, `scripts/datagen/collect.py`), offline imaging quality scanning (`imaging_quality.py`), multi-embodiment twitch filtering (`twitch.py`), dynamic layout pooling, HDF5/LeRobot v3 export (`scripts/datagen/export.py`), and closed-loop policy evaluation with demo cameras (`src/eval_client/`).
 
 ---
 
@@ -86,6 +86,7 @@ See [`scripts/datagen/SKILL.md`](scripts/datagen/SKILL.md) and [`scripts/datagen
 - **Rigid**: `basket`, `ceramic_cup`, `measuring_cup`, `plastic_box`, `plastic_cup`, `plastic_mug`, `red_bean`, `soda_can`, `wave_curve_cup`, `wooden_arch_block`
 - **Clutter**: `metal_cup`, `paper_cup`, `plastic_bottle`
 - **Garment**: `microfiber_towel`
+- **Fluid & Dynamic (experimental)**: `water`, `cola`, `shoelace`
 
 ---
 

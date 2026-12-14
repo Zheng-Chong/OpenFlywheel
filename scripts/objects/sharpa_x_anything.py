@@ -287,7 +287,7 @@ def select_primitive_saff95(size, mass=None):
     return None
 
 
-def scan_saff95(assets, *, dedup_sand3d_simready=True, cap=pick_anything.GROUP_CAP, task=None):
+def scan_saff95(assets, *, dedup_sand3d_simready=True, exclude_sand3d=True, cap=pick_anything.GROUP_CAP, task=None):
     """Scan commercial, runtime-validated, single-body Rigid objects aligned with Sharpa Wave Stage 1 primitives.
 
     Walks `pick_anything.LIBRARIES` in precedence order, deduplicates `(cat, idx)`, excludes noncommercial assets,
@@ -315,6 +315,8 @@ def scan_saff95(assets, *, dedup_sand3d_simready=True, cap=pick_anything.GROUP_C
                 continue
             src = meta.get("source") or {}
             if src.get("physics_kind") == "multi_body" or src.get("runtime_validated") is False:
+                continue
+            if exclude_sand3d and cat.startswith("sand3d_"):
                 continue
             if dedup_sand3d_simready and src.get("dataset") == SAND3D_SIMREADY_DATASET:
                 continue

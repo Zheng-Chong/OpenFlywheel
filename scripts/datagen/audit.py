@@ -20,12 +20,13 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from scripts.datagen import imaging_quality  # noqa: E402
 from scripts.datagen.export import layout_key  # noqa: E402
 
 BINS = 20
 
 
-def check_episode(path, quality, plugin):
+def check_episode(path, quality, plugin, *, check_imaging=False, imaging_opts=None):
     """(the plugin's audit metrics with the worst motion metrics, the motion violations) of one raw episode."""
     import h5py
 
@@ -44,7 +45,26 @@ def check_episode(path, quality, plugin):
     moved = motion.summarize(
         data["state"], data["action"], quality["fps"], quality["joint_names"], quality.get("joint_limits"), privileged
     )
-    return plugin.audit(privileged, quality) | motion.worst(moved), moved["violations"]
+    out = plugin.audit(privileged, quality) | motion.worst(moved)
+    if check_imaging:
+        cams, reasons = imaging_quality.check_hdf5_episode(path, quality, **(imaging_opts or {}))
+        valid_cams = [m for m in cams.values() if int(m.get("frames_sampled", 0)) > 0]
+        out["imaging_issues"] = len(reasons)
+        if reasons:
+            out["imaging_reasons"] = reasons
+        if valid_cams:
+            out["imaging_white_clip_max"] = max(float(m["white_clip_median"]) for m in valid_cams)
+            out["imaging_roi_white_clip_max"] = max(
+                float(m.get("roi_white_clip_median", m["white_clip_median"])) for m in valid_cams
+            )
+            out["imaging_ceil_clip_6_max"] = max(float(m.get("ceil_clip_6_median", 0.0)) for m in valid_cams)
+            out["imaging_sobel_mean_min"] = min(float(m.get("sobel_mean_median", 0.0)) for m in valid_cams)
+            out["imaging_black_clip_max"] = max(float(m["black_clip_median"]) for m in valid_cams)
+            out["imaging_luma_mean_min"] = min(float(m["luma_mean_median"]) for m in valid_cams)
+            out["imaging_luma_mean_max"] = max(float(m["luma_mean_median"]) for m in valid_cams)
+            out["imaging_dynamic_range_min"] = min(float(m["dynamic_range_median"]) for m in valid_cams)
+            out["imaging_sharpness_min"] = min(float(m["sharpness_median"]) for m in valid_cams)
+    return out, moved["violations"]
 
 
 def coverage(qualities):
@@ -89,6 +109,17 @@ def main():
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--strict-motion", action="store_true", help="fail if any episode exceeds the real limits")
     parser.add_argument("--strict-twitch", action="store_true", help="fail if any episode exhibits arm twitching")
+    parser.add_argument(
+        "--check-imaging",
+        action="store_true",
+        help="scan raw episode frames for overexposure, underexposure, low contrast, and severe blur",
+    )
+    parser.add_argument(
+        "--strict-imaging",
+        action="store_true",
+        help="fail if any episode exhibits severe imaging defects (implies --check-imaging)",
+    )
+    imaging_quality.add_imaging_args(parser)
     args = parser.parse_args()
     root = args.dataset
     verification = json.loads((root / "export_verification.json").read_text())
@@ -96,9 +127,17 @@ def main():
         raise SystemExit("export.py did not verify this dataset")
     qualities = json.loads((root / "collection_quality.json").read_text())
     plugin = importlib.import_module(qualities[0]["plugin"])
-    metrics, over, twitched = [], {}, {}
+    do_imaging = bool(args.check_imaging or args.strict_imaging)
+    imaging_opts = imaging_quality.imaging_kwargs_from_args(args) if do_imaging else None
+    metrics, over, twitched, imaging_bad = [], {}, {}, {}
     for i, q in enumerate(qualities):
-        episode_metrics, violations = check_episode(Path(q["raw"]), q, plugin)
+        episode_metrics, violations = check_episode(
+            Path(q["raw"]),
+            q,
+            plugin,
+            check_imaging=do_imaging,
+            imaging_opts=imaging_opts,
+        )
         metrics.append(episode_metrics)
         if violations:
             over[Path(q["raw"]).name] = violations
@@ -115,6 +154,27 @@ def main():
                 )
                 if k in episode_metrics
             }
+        if do_imaging and episode_metrics.get("imaging_issues", 0) > 0:
+            raw_path = Path(q["raw"])
+            ep_key = f"{i}:{raw_path.parent.name}/{raw_path.name}" if raw_path.parent.name else f"{i}:{raw_path.name}"
+            imaging_bad[ep_key] = {
+                "reasons": episode_metrics.get("imaging_reasons", []),
+                **{
+                    k: episode_metrics[k]
+                    for k in (
+                        "imaging_white_clip_max",
+                        "imaging_roi_white_clip_max",
+                        "imaging_ceil_clip_6_max",
+                        "imaging_sobel_mean_min",
+                        "imaging_black_clip_max",
+                        "imaging_luma_mean_min",
+                        "imaging_luma_mean_max",
+                        "imaging_dynamic_range_min",
+                        "imaging_sharpness_min",
+                    )
+                    if k in episode_metrics
+                },
+            }
         if (i + 1) % 10 == 0:
             print(f"audit {i + 1}/{len(qualities)}: pass", flush=True)
     if len({layout_key(q) for q in qualities}) != len(qualities):
@@ -123,6 +183,8 @@ def main():
         raise SystemExit(f"{len(over)} episodes exceed the real arm's limits: {json.dumps(over)}")
     if args.strict_twitch and twitched:
         raise SystemExit(f"{len(twitched)} episodes exhibit arm twitching: {json.dumps(twitched)}")
+    if args.strict_imaging and imaging_bad:
+        raise SystemExit(f"{len(imaging_bad)} episodes fail imaging quality checks: {json.dumps(imaging_bad)}")
     rows, report = coverage(qualities)
     numeric = {k for m in metrics for k, v in m.items() if isinstance(v, int | float)}
     summary = {
@@ -137,22 +199,27 @@ def main():
         motion_over_real_limits=over,
         motion_twitch=twitched,
     )
+    if do_imaging:
+        validation["imaging_issues"] = imaging_bad
     (root / "validation_raw.json").write_text(json.dumps(validation, indent=2) + "\n")
     header = "layout_seed,layout_id,label,x,y,yaw_deg\n"
     (root / "layouts.csv").write_text(header + "".join(",".join(map(str, r)) + "\n" for r in rows))
     plotted = plot(rows, root / "coverage.png")
+    audit_summary = dict(
+        episodes=len(qualities),
+        recomputed_acceptance=True,
+        distinct_layouts=True,
+        coverage_plot=plotted,
+        motion_over_real_limits=len(over),
+        motion_twitch=len(twitched),
+    )
+    if do_imaging:
+        audit_summary["imaging_issues"] = len(imaging_bad)
     final = dict(
         status="validated",
         acceptance_version=qualities[0]["acceptance_version"],
         export=verification,
-        audit=dict(
-            episodes=len(qualities),
-            recomputed_acceptance=True,
-            distinct_layouts=True,
-            coverage_plot=plotted,
-            motion_over_real_limits=len(over),
-            motion_twitch=len(twitched),
-        ),
+        audit=audit_summary,
     )
     (root / "final_validation.json").write_text(json.dumps(final, indent=2) + "\n")
     write_checksums(root)

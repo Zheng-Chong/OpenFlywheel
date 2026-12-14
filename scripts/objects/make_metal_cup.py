@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Coated metal tumblers (open, no handle) as RoboDojo `Clutter` assets.
 
-- metal_cup/00000: Real2Sim platform registration real2sim/objects/Clutter/metal_cup/00000 (spec.json, by 徐鹤鸣,
+- metal_cup/00000: Real2Sim platform registration real2sim/objects/Clutter/metal_cup/00000 (spec.json, by contributor,
   2026-10-23 16:41:51): aluminium cup, white coating outside and on the bottom, bare reflective metal inside, 65 g,
   开口外径 80.2 mm, 杯底外径 57.3 mm, 杯子高度 105.4 mm (measured). Tapered straight wall with a rolled rim; wall and
   rim thickness, bottom recess and the raised disc on the inner bottom are estimated from the four photos. Not

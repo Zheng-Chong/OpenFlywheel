@@ -2,7 +2,7 @@
 """Single-wall paper cup (black outside, white inside) and its generalization variants as RoboDojo `Clutter` assets.
 
 - paper_cup/00000: the registered cup, Real2Sim Clutter/paper_cup/00000 (spec.json updated 2026-10-29 13:46:11 by
-  徐鹤鸣): mouth outer diameter over the rim 87.9 mm, bottom diameter 60.5 mm, height 136.0 mm, 22 g (measured). Rim
+  author): mouth outer diameter over the rim 87.9 mm, bottom diameter 60.5 mm, height 136.0 mm, 22 g (measured). Rim
   bead, recessed floor and skirt, side seam and colours are estimated from the three reference photos.
 - paper_cup/00001-00006: generalization variants (not measured, VARIANTS): white classic, kraft 12 oz, red espresso,
   wide navy, sage double-wall, tall mustard 20 oz; mass scaled from 00000 by paper area.

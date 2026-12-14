@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Glazed ceramic cups (no handle) with a stepped outer wall, as RoboDojo `Rigid` assets.
 
-- ceramic_cup/00000: Real2Sim platform registration real2sim/objects/Rigid/ceramic_cup/00000 (spec.json, by 徐鹤鸣,
+- ceramic_cup/00000: Real2Sim platform registration real2sim/objects/Rigid/ceramic_cup/00000 (spec.json, by contributor,
   2026-10-23 17:21:00): black glossy ceramic cup, 112 g, 杯口外径 73.1 mm, 杯底 58.4 mm, 杯高 92 mm (measured).
   The outer wall is a stack of rings that step outward toward the rim (photos: six steps, seven rings); the inner wall
   is a smooth cone. Wall and rim thickness, foot ring and inner bottom radius are estimated from the four photos.

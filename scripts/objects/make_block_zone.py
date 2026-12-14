@@ -90,7 +90,7 @@ def main(geometry_dir: str | Path = GEOMETRY_DIR) -> None:
     (box_pts, _), _, _ = mpc.card_meshes(PAD)
     d = Path(geometry_dir) / CATEGORY / f"{INDEX:05d}"
     d.mkdir(parents=True, exist_ok=True)
-    uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"banzhiflywheel/geometry/{CATEGORY}/{INDEX}"))
+    uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"openflywheelflywheel/geometry/{CATEGORY}/{INDEX}"))
     picture = draw()
     picture.save(d / "zone.png")
     mpc.write_usdz(d / "object.usdz", picture, PAD, f"textures/{CATEGORY}_{INDEX:05d}.png")

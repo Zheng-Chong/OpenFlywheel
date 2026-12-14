@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Opened aluminium drink cans as RoboDojo `Rigid` assets.
 
-- soda_can/00006: Real2Sim platform registration real2sim/objects/Rigid/soda_can/00006 (spec.json, by 种政,
+- soda_can/00006: Real2Sim platform registration real2sim/objects/Rigid/soda_can/00006 (spec.json, by contributor,
   2026-10-28 10:48:05): Coke Zero sleek can, opened, 13 g, 直径 57.7 mm, 高度 146.5 mm (measured). The painted body
   (straight wall and neck taper) carries a texture unwrapped from the reference photos (soda_can_label.py); bottom,
   double seam, lid and ring-pull are bare aluminium. Seam, neck, countersink, the teardrop pour opening with its

@@ -4,21 +4,23 @@ Evaluates Stage 1 geometric grasp candidates by simulating approach -> close -> 
 in an empty scene with a Dex1-1 parallel-jaw gripper, recording `verified`, `sim_score`,
 and `sim_metrics` back into `affordance.json`.
 
-Usage (on 5090 Slurm inside bzf-sim, or locally with --dry-run):
+Usage (on 5090 Slurm inside ofw-sim, or locally with --dry-run):
     python scripts/objects/verify_affordance_sim.py path/to/affordance.json --dry-run
-    bzf-sim python scripts/objects/verify_affordance_sim.py path/to/affordance.json --asset path/to/object.usdz --isaac
-    bzf-sim python scripts/objects/verify_affordance_sim.py --manifest path/to/manifest.json --isaac
+    ofw-sim python scripts/objects/verify_affordance_sim.py path/to/affordance.json --asset path/to/object.usdz --isaac
+    ofw-sim python scripts/objects/verify_affordance_sim.py --manifest path/to/manifest.json --isaac
 """
 
 from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import fcntl
 import json
 import math
 import os
 from pathlib import Path
 import sys
+import tempfile
 import traceback
 from typing import Any, Protocol
 
@@ -26,6 +28,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from scripts.objects.affordance import GRIPPER_SPECS, GripperSpec
+from scripts.objects.dexhand_spec import is_dexhand_gripper
 
 
 @dataclass(frozen=True)
@@ -202,6 +205,20 @@ class GraspVerifier(Protocol):
     ) -> list[GraspVerificationResult]: ...
 
 
+def _finite_number(val: Any) -> float | None:
+    if isinstance(val, int | float) and not isinstance(val, bool):
+        fval = float(val)
+        if math.isfinite(fval):
+            return fval
+    return None
+
+
+def _is_finite_vec(val: Any, length: int) -> bool:
+    if isinstance(val, np.ndarray):
+        return val.ndim == 1 and val.shape[0] == length and val.dtype != np.bool_ and bool(np.all(np.isfinite(val)))
+    return isinstance(val, list | tuple) and len(val) == length and all(_finite_number(v) is not None for v in val)
+
+
 class DryRunVerifier:
     """CPU-only dry-run verifier that marks high-geometric-score grasps for pipeline testing."""
 
@@ -214,26 +231,76 @@ class DryRunVerifier:
         gripper_type: str,
         grasps: list[dict[str, Any]],
     ) -> list[GraspVerificationResult]:
+        if is_dexhand_gripper(gripper_type):
+            from scripts.objects import verify_affordance_dexhand_sim as _vdex
+
+            dex_results = _vdex.DryRunDexHandVerifier(
+                score_threshold=self.score_threshold, hand=gripper_type
+            ).verify_batch(asset_path, grasps)
+            return [
+                GraspVerificationResult(
+                    grasp_id=r.grasp_id,
+                    passed=r.passed,
+                    sim_score=r.sim_score,
+                    lift_height_m=r.lift_height_m,
+                    slip_m=r.slip_m,
+                    slip_deg=r.slip_deg,
+                    reason=r.reason,
+                )
+                for r in dex_results
+            ]
+        if gripper_type not in GRIPPER_SPECS:
+            raise ValueError(f"Unknown gripper_type={gripper_type!r}")
         out: list[GraspVerificationResult] = []
-        for g in grasps:
-            geom_score = float(g.get("score", 0.0))
-            passed = geom_score >= self.score_threshold
+        for idx, g in enumerate(grasps):
+            gid = str(g.get("id") or f"g{idx:03d}")
+            geom_score = _finite_number(g.get("score", 0.0))
+            pose_ok = True
+            if "width" in g:
+                w_val = _finite_number(g["width"])
+                if w_val is None or w_val <= 0.0:
+                    pose_ok = False
+            if pose_ok and "position" in g and not _is_finite_vec(g["position"], 3):
+                pose_ok = False
+            if pose_ok and "quaternion_wxyz" in g:
+                if not _is_finite_vec(g["quaternion_wxyz"], 4):
+                    pose_ok = False
+                else:
+                    q_vals = [float(v) for v in g["quaternion_wxyz"]]
+                    if math.sqrt(sum(v * v for v in q_vals)) <= 1e-8:
+                        pose_ok = False
+
+            passed = pose_ok and (geom_score is not None) and (geom_score >= self.score_threshold)
+            if passed:
+                assert geom_score is not None
+                sim_score = geom_score
+                reason = "dry_run_ok"
+            elif not pose_ok:
+                sim_score = 0.0
+                reason = "dry_run_invalid_pose"
+            elif geom_score is None:
+                sim_score = 0.0
+                reason = "dry_run_invalid_score"
+            else:
+                sim_score = 0.0
+                reason = "dry_run_below_threshold"
+
             out.append(
                 GraspVerificationResult(
-                    grasp_id=str(g["id"]),
+                    grasp_id=gid,
                     passed=passed,
-                    sim_score=geom_score if passed else 0.0,
+                    sim_score=sim_score,
                     lift_height_m=0.12 if passed else 0.0,
                     slip_m=0.002 if passed else 0.05,
                     slip_deg=1.5 if passed else 35.0,
-                    reason="dry_run_ok" if passed else "dry_run_below_threshold",
+                    reason=reason,
                 )
             )
         return out
 
 
 class IsaacSimGraspVerifier:
-    """Isaac Sim 5.1 headless concurrent physics verifier (runs on 5090 Slurm inside bzf-sim).
+    """Isaac Sim 5.1 headless concurrent physics verifier (runs on 5090 Slurm inside ofw-sim).
 
     Spawns all candidate grasps for an asset in parallel cells on a static floor in one
     SimulationContext (render=False), settles the objects, then executes:
@@ -289,7 +356,7 @@ class IsaacSimGraspVerifier:
             from isaaclab.app import AppLauncher  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "IsaacSimGraspVerifier requires Isaac Sim + IsaacLab (run via `bzf-sim` on 5090 Slurm)."
+                "IsaacSimGraspVerifier requires Isaac Sim + IsaacLab (run via `ofw-sim` on 5090 Slurm)."
             ) from exc
         launcher = AppLauncher(headless=True, enable_cameras=False)
         self._app = launcher.app
@@ -769,6 +836,27 @@ class IsaacSimGraspVerifier:
             return []
         if asset_path is None:
             raise ValueError("IsaacSimGraspVerifier requires --asset / asset_path pointing to the object USD or dir.")
+        if is_dexhand_gripper(gripper_type):
+            from scripts.objects import verify_affordance_dexhand_sim as _vdex
+
+            dex_ver = _vdex.IsaacSimDexHandVerifier(
+                hand=gripper_type,
+                device=self.device,
+                max_parallel=min(self.max_parallel, 28),
+            )
+            dex_results = dex_ver.verify_batch(Path(asset_path), grasps)
+            return [
+                GraspVerificationResult(
+                    grasp_id=r.grasp_id,
+                    passed=r.passed,
+                    sim_score=r.sim_score,
+                    lift_height_m=r.lift_height_m,
+                    slip_m=r.slip_m,
+                    slip_deg=r.slip_deg,
+                    reason=r.reason,
+                )
+                for r in dex_results
+            ]
         return self.verify_multi_assets([(Path(asset_path), gripper_type, grasps)])[0]
 
 
@@ -787,6 +875,28 @@ def apply_verification(
     sim_weight: float = 0.7,
 ) -> dict[str, Any]:
     """Run `verifier` on `affordance['grasps'][gripper_type]` and return updated dict."""
+    if is_dexhand_gripper(gripper_type) and isinstance(verifier, DryRunVerifier | IsaacSimGraspVerifier):
+        from scripts.objects import verify_affordance_dexhand_sim as _vdex
+
+        if isinstance(verifier, DryRunVerifier):
+            dex_ver: _vdex.DexHandGraspVerifier = _vdex.DryRunDexHandVerifier(
+                score_threshold=verifier.score_threshold, hand=gripper_type
+            )
+        else:
+            dex_ver = _vdex.IsaacSimDexHandVerifier(
+                hand=gripper_type,
+                device=verifier.device,
+                max_parallel=min(verifier.max_parallel, 28),
+            )
+        return _vdex.apply_dexhand_verification(
+            affordance,
+            dex_ver,
+            asset_path=asset_path,
+            gripper_type=gripper_type,
+            drop_failed=drop_failed,
+            sim_weight=sim_weight,
+        )
+
     updated = json.loads(json.dumps(affordance))
     grasps_map = updated.setdefault("grasps", {})
     grasps = list(grasps_map.get(gripper_type, []))
@@ -802,20 +912,108 @@ def apply_verification(
         if res is None:
             out_list.append(g)
             continue
-        geom_score = float(g.get("geom_score", g.get("score", 0.0)))
-        sim_score = float(max(0.0, min(1.0, res.sim_score)))
+        geom_val = _finite_number(g.get("geom_score", g.get("score", 0.0)))
+        geom_score = geom_val if geom_val is not None else 0.0
+        sim_val = _finite_number(res.sim_score)
+        sim_score = float(max(0.0, min(1.0, sim_val if sim_val is not None else 0.0)))
         g["geom_score"] = round(geom_score, 4)
         g["verified"] = bool(res.passed)
         g["sim_score"] = round(sim_score, 4)
         g["sim_metrics"] = res.to_metrics()
         if res.passed:
             g["score"] = round((1.0 - sim_weight) * geom_score + sim_weight * sim_score, 4)
+        else:
+            g["score"] = round(geom_score, 4)
         if not drop_failed or res.passed:
             out_list.append(g)
 
-    out_list.sort(key=lambda item: (bool(item.get("verified")), float(item.get("score", 0.0))), reverse=True)
+    out_list.sort(
+        key=lambda item: (bool(item.get("verified")), _finite_number(item.get("score", 0.0)) or 0.0),
+        reverse=True,
+    )
     grasps_map[gripper_type] = out_list
     return updated
+
+
+def _atomic_write_json(dest: Path, payload: Any) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=str(dest.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tmp_f:
+            tmp_f.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+            tmp_f.flush()
+            os.fsync(tmp_f.fileno())
+        os.replace(tmp_name, dest)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+
+def _locked_merge_write_affordance(
+    dest: Path,
+    gripper_type: str,
+    updated: dict[str, Any],
+) -> dict[str, Any]:
+    """Guard affordance JSON write with flock + re-read-merge + atomic replace."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = dest.with_name(f".{dest.name}.lock")
+    with open(lock_path, "a+", encoding="utf-8") as lock_f:
+        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        try:
+            merged = updated
+            if dest.is_file():
+                try:
+                    latest = json.loads(dest.read_text(encoding="utf-8"))
+                    if isinstance(latest, dict):
+                        updated_grasps = updated.get("grasps")
+                        if isinstance(updated_grasps, dict) and gripper_type in updated_grasps:
+                            latest.setdefault("grasps", {})[gripper_type] = updated_grasps[gripper_type]
+                        merged = latest
+                except (OSError, json.JSONDecodeError):
+                    merged = updated
+            _atomic_write_json(dest, merged)
+            return merged
+        finally:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+
+
+def _locked_merge_write_manifest(
+    manifest_path: Path,
+    entries: list[dict[str, Any]],
+    merge_keys: tuple[str, ...],
+) -> None:
+    """Guard manifest JSON write with flock + re-read-merge + atomic replace."""
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = manifest_path.with_name(f".{manifest_path.name}.lock")
+    updates_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    for entry in entries:
+        ident = (str(entry.get("asset_id", "")), str(entry.get("affordance_path", "")))
+        patch = {k: entry[k] for k in merge_keys if k in entry}
+        if patch:
+            updates_by_key[ident] = patch
+
+    with open(lock_path, "a+", encoding="utf-8") as lock_f:
+        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        try:
+            merged_entries = entries
+            if manifest_path.is_file():
+                try:
+                    latest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    if isinstance(latest, list):
+                        for item in latest:
+                            if not isinstance(item, dict):
+                                continue
+                            ident = (str(item.get("asset_id", "")), str(item.get("affordance_path", "")))
+                            patch = updates_by_key.get(ident)
+                            if patch:
+                                item.update(patch)
+                        merged_entries = latest
+                except (OSError, json.JSONDecodeError):
+                    merged_entries = entries
+            _atomic_write_json(manifest_path, merged_entries)
+        finally:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
 
 
 def verify_affordance_file(
@@ -837,9 +1035,7 @@ def verify_affordance_file(
         drop_failed=drop_failed,
     )
     dest = Path(output_path) if output_path is not None else Path(affordance_path)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return updated
+    return _locked_merge_write_affordance(dest, gripper_type, updated)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -866,6 +1062,40 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.affordance is None and args.manifest is None:
         parser.error("Provide either `affordance` path or `--manifest` path.")
+
+    if is_dexhand_gripper(args.gripper):
+        from scripts.objects import verify_affordance_dexhand_sim as _vdex
+
+        dex_args = []
+        if args.affordance is not None:
+            dex_args.append(str(args.affordance))
+        if args.manifest is not None:
+            dex_args.extend(["--manifest", str(args.manifest)])
+        if args.asset is not None:
+            dex_args.extend(["--asset", str(args.asset)])
+        if args.output is not None:
+            dex_args.extend(["--output", str(args.output)])
+        dex_args.extend(["--gripper", str(args.gripper)])
+        if args.drop_failed:
+            dex_args.append("--drop-failed")
+        if args.skip_verified:
+            dex_args.append("--skip-verified")
+        if args.offset:
+            dex_args.extend(["--offset", str(args.offset)])
+        if args.limit:
+            dex_args.extend(["--limit", str(args.limit)])
+        dex_args.extend(["--max-parallel", str(min(int(args.max_parallel), 28))])
+        dex_args.extend(["--device", str(args.device)])
+        dex_args.append("--dry-run" if args.dry_run else "--isaac")
+        return _vdex.main(dex_args)
+
+    if args.gripper not in GRIPPER_SPECS:
+        print(
+            f"Error: unknown --gripper {args.gripper!r} "
+            f"(expected one of {sorted(GRIPPER_SPECS)} or a registered dexhand)",
+            file=sys.stderr,
+        )
+        return 2
 
     verifier: GraspVerifier = (
         DryRunVerifier() if args.dry_run else IsaacSimGraspVerifier(device=args.device, max_parallel=args.max_parallel)
@@ -939,7 +1169,7 @@ def main(argv: list[str] | None = None) -> int:
                         gripper_type=args.gripper,
                         drop_failed=args.drop_failed,
                     )
-                    aff_path.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                    updated = _locked_merge_write_affordance(aff_path, args.gripper, updated)
                     glist = updated.get("grasps", {}).get(args.gripper, [])
                     passed = sum(1 for g in glist if g.get("verified"))
                     entry["sim_verified"] = passed
@@ -952,7 +1182,7 @@ def main(argv: list[str] | None = None) -> int:
                         f"[verify] {entry.get('asset_id')}: {passed}/{len(glist)} passed for {args.gripper}",
                         flush=True,
                     )
-                args.manifest.write_text(json.dumps(all_entries, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                _locked_merge_write_manifest(args.manifest, all_entries, ("sim_verified", "sim_total"))
             print(
                 f"[verify batch] assets_with_verified={total_verified_assets}/{len(valid_items)} "
                 f"grasps_passed={total_passed}/{total_grasps}",

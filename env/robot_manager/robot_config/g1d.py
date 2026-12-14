@@ -1,6 +1,8 @@
 from collections.abc import Mapping
 import os
+from pathlib import Path
 import re
+import tempfile
 from typing import Any
 from weakref import WeakKeyDictionary
 
@@ -18,6 +20,7 @@ except ImportError:  # standalone CPU pxr without omni.usd.schema.physx loaded
 from env.environment.isaaclab_compat import implicit_actuator_cfg
 from env.global_configs import ROBOTS_PATH
 from env.robot_manager.robot_config import g1d_spec
+from env.robot_manager.robot_config._g1d_common import apply_filtered_pairs, bind_g1d_body_material
 from env.robot_manager.robot_config._g1d_trim import (
     BLACK_FACES,
     SCREWS,
@@ -352,21 +355,22 @@ def _spawn_g1d(prim_path, cfg, *args, **kwargs):
         prim = from_files.spawn_from_usd_file(prim_path, usd, cfg, *args, **kwargs)
     else:
         prim = from_files.spawn_from_urdf.__wrapped__(prim_path, cfg, *args, **kwargs)
-    materials = {}
-    for name, material_cfg in MATERIALS.items():
-        material_cfg.func(f"{prim_path}/Looks/{name}", material_cfg)  # returns the shader, not the material
-        materials[name] = UsdShade.Material(prim.GetStage().GetPrimAtPath(f"{prim_path}/Looks/{name}"))
+    materials: dict[str, str] = {}
     for link in prim.GetChildren():
         visuals = link.GetChild("visuals")
-        name = next((m for pattern, m in LINK_MATERIALS.items() if re.fullmatch(pattern, link.GetName())), None)
-        if not visuals or name is None:
+        if not visuals:
             continue
-        visuals.SetInstanceable(False)  # material bindings are skipped on instanced prims
-        sim_utils.bind_visual_material(str(visuals.GetPath()), str(materials[name].GetPath()))
+        bind_g1d_body_material(
+            prim_path,
+            visuals,
+            link.GetName(),
+            materials_cfg=MATERIALS,
+            link_materials=LINK_MATERIALS,
+            cache=materials,
+            sim_utils_mod=sim_utils,
+        )
     add_black_trim(prim)
-    for a, b in g1d_spec.filtered_pairs():
-        rel = UsdPhysics.FilteredPairsAPI.Apply(prim.GetChild(a)).CreateFilteredPairsRel()
-        rel.AddTarget(prim.GetChild(b).GetPath())
+    apply_filtered_pairs(prim, g1d_spec.filtered_pairs(), validate=False)
     # The wrist camera's lens bezel is a solid shell 10-12 mm in front of the lens (the real one has the aperture),
     # so it blacked out the view unless the near plane sat at 3 cm, and a 3 cm near plane cut away a held cup's wall.
     # It stays a collider; only its visual is hidden, letting the camera's near plane come in to 1 cm (DEX1_RGB).
@@ -380,7 +384,19 @@ def _spawn_g1d(prim_path, cfg, *args, **kwargs):
     return prim
 
 
-def get_robot_config(mobile=False, cfg: Mapping[str, Any] | None = None, **overrides):
+def _g1d_usd_dir(asset_name: str, eff_mobile: bool) -> str:
+    """Return USD cache dir for G1-D URDF, falling back to PID-isolated temp dir when Assets is read-only."""
+    subdir = "usd_mobile" if eff_mobile else "usd"
+    directory = Path(ROBOTS_PATH) / asset_name
+    usd_dir = directory / subdir
+    if (usd_dir.is_dir() and (os.access(usd_dir, os.W_OK) or any(usd_dir.glob("*.usd")))) or (
+        not usd_dir.exists() and os.access(directory, os.W_OK)
+    ):
+        return str(usd_dir)
+    return str(Path(tempfile.gettempdir()) / f"ofw_robot_usd_{asset_name}_{subdir}_{os.getpid()}")
+
+
+def get_robot_config(mobile=None, cfg: Mapping[str, Any] | None = None, calibration: str | None = None, **overrides):
     caller_cfg, robot_idx = g1d_spec.caller_robot_yml_cfg()
     eff_cfg = cfg if cfg is not None else caller_cfg
     finger_contact_raw = overrides.pop("finger_contact", None)
@@ -388,12 +404,13 @@ def get_robot_config(mobile=False, cfg: Mapping[str, Any] | None = None, **overr
         finger_contact_raw = eff_cfg.get("finger_contact")
     fc = g1d_spec.resolve_finger_contact(finger_contact_raw)
 
-    spec = g1d_spec.get_robot_spec(mobile, cfg=eff_cfg, **overrides)
+    asset_name, eff_mobile, eff_calib = g1d_spec.resolve_variant(eff_cfg, mobile=mobile, calibration=calibration)
+    spec = g1d_spec.get_robot_spec(eff_mobile, cfg=eff_cfg, calibration=eff_calib, **overrides)
     art_cfg = ArticulationCfg(
         spawn=sim_utils.UrdfFileCfg(
             func=_spawn_g1d,
             asset_path=spec.urdf_path,
-            usd_dir=f"{ROBOTS_PATH}/g1d/{'usd_mobile' if mobile else 'usd'}",  # reused while the URDF/config hash matches
+            usd_dir=_g1d_usd_dir(asset_name, eff_mobile),  # reused while hash matches; temp fallback on :ro Assets
             fix_base=spec.fix_base,
             activate_contact_sensors=True,  # FINGER_PADS
             merge_fixed_joints=False,  # keep d435_link / *_dex1_base_link for cameras and the EE frame

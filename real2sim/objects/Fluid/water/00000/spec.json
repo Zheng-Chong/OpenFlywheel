@@ -1,0 +1,24 @@
+{
+  "id": "Fluid/water/00000",
+  "twin": true,
+  "asset_origin": "physical_object",
+  "name": "水",
+  "name_en": "water",
+  "material": "水（自来水）",
+  "color": "无色透明",
+  "features": "无色透明的液态水，没有固定形状。资产是 200 ml 的圆柱形水体（直径 60 mm、高 70.7 mm），加载时在这个体积里填 PBD 粒子，倒进容器后随容器成形。",
+  "requirements": "可倾倒的清水，用于倒水任务：水柱连续光滑，杯中水有冲击和晃动，透明容器里的水看得见；渲染要能实时用于生产（不做离线重建）。",
+  "notes": "非刚体：建模流程按 scripts/objects/SKILL.md 的约定，流体部分经用户同意。质量 200 g 由密度 x 体积估计；尺寸是资产水体的形状，不是实物测量。",
+  "updated_by": "contributor",
+  "updated_at": "2026-11-05 12:04:53",
+  "reference_source": "无照片；按水的物性（密度 1000 kg/m3、表面张力 0.072 N/m、运动粘度 1e-6 m2/s）和用户提供的倒水参考视频。",
+  "dimension_policy": "estimate",
+  "mass_policy": "estimate",
+  "physics_requirements": "流体：PBD 粒子，平台 FluidObject 可直接加载；物理步长 0.5 ms（1.0 mm 粒子、最大速度 2 m/s）。验证从容器倒入杯中：水大部分进杯、不穿容器；倒水外观用 env/water（upgrade、stream）。",
+  "modeling_confirmation": {
+    "version": "real-object-v3",
+    "revision": "701835161f5926294d701784c5e6d4ed374612000970c03290f32834f9ebe701",
+    "by": "contributor",
+    "at": 1793851493.278205
+  }
+}

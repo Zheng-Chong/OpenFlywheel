@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Perforated plastic tray basket (light blue PP) as a RoboDojo `Rigid` asset, plus generalization variants.
 
-- basket/00001: Real2Sim platform registration real2sim/objects/Rigid/basket/00001 (spec.json, by 徐鹤鸣,
+- basket/00001: Real2Sim platform registration real2sim/objects/Rigid/basket/00001 (spec.json, by contributor,
   2026-10-29 12:07:15): PP plastic, light blue, 178 g, 长 × 宽 × 高 338 × 258 × 84 mm (measured; 长/宽 are the outer
   extents including the rim flange, 高 is floor underside to rim top). Open rectangular tray, walls flaring outward,
   flat rim flange that overhangs further on the short ends and has downward tabs at the four corners, a rounded hand

@@ -16,7 +16,7 @@ checked against its LFS SHA-256, so they hold the same bytes.
 to a GPU host (`--slot user@host:port:gpu`, repeatable; one scene at a time per slot), runs render_library_scene.py
 there, brings stats.json and the jpgs back and deletes the copy. `catalog` turns the renders into the platform's
 scenes.json and
-preview/<scene>/ (publish preview/ with `r2s publish`, commit scenes.json under real2sim/scene_libraries/<lib>/).
+preview/<scene>/ (publish preview/ with `publish`, commit scenes.json under real2sim/scene_libraries/<lib>/).
 
 Downloads go through HF_ENDPOINT (default https://hf-mirror.com; huggingface.co is not reachable from our servers).
 Stdlib only: runs on <asset-server>, the 5090s and the cluster login node as they are.

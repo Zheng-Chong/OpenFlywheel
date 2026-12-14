@@ -52,6 +52,7 @@ def main():
         "g1d_wuji_hand2_1_with_glove",
         "g1d_wuji_hand2_2_with_glove",
         "g1d_sharpa_wave",
+        "g1d_sharpa_wave_w01_se",
     ):
         result[model] = {}
         for side in ("left", "right"):

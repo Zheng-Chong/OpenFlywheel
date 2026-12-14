@@ -429,3 +429,24 @@ def test_elongated_flat_and_tall_narrow_tripod_pinch_generation():
     assert errs == []
     car_tp = [g for g in res_car["grasps"]["sharpa_wave"] if g["grasp_type"] == "tripod_pinch"]
     assert len(car_tp) >= 4
+
+
+def test_sharpa_wave_3pose_squeeze_and_force_closure_metrics():
+    kin = dex_aff.get_sharpa_kinematics()
+    v_cyl, f_cyl = _make_cylinder_mesh(radius=0.036, height=0.12)
+    grasps = dex_aff.generate_sharpa_wave_grasps(v_cyl, f_cyl, max_grasps=8, seed=0, kin=kin)
+    assert len(grasps) > 0
+    for g in grasps:
+        assert g["hand_type"] == "sharpa_wave"
+        assert g["qpos_pre"] == g["preshape_qpos"]
+        assert g["qpos_squeeze"] == g["target_qpos"]
+        assert len(g["qpos_grasp"]) == 22
+        # Verify qpos_squeeze advances from qpos_grasp along target direction within limits
+        lo, hi = kin.lower["left"], kin.upper["left"]
+        q_gr = np.asarray(g["qpos_grasp"], dtype=np.float64)
+        q_sq = np.asarray(g["qpos_squeeze"], dtype=np.float64)
+        assert np.all(q_gr >= lo - 1e-4) and np.all(q_gr <= hi + 1e-4)
+        assert np.all(q_sq >= lo - 1e-4) and np.all(q_sq <= hi + 1e-4)
+        assert isinstance(g["contact_points_local"], list) and len(g["contact_points_local"]) >= 2
+        assert len(g["contact_normals_local"]) == len(g["contact_points_local"])
+        assert g["metrics"]["q1"] >= 0.0 and 0.0 <= g["metrics"]["opposition_deg"] <= 180.0

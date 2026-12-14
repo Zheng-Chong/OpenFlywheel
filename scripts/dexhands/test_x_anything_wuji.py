@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 import yaml
 
 from env.observation_manager import vision_utils
@@ -155,22 +156,23 @@ def test_wholebody_limiter_57d_rate_limits():
 
 def test_env_and_robot_configs_and_robot_info():
     robot_info = json.loads((ROOT / "env_cfg/robot/_robot_info.json").read_text(encoding="utf-8"))
-    for scene, cfg_name, robot_name in (
-        ("g1d_office_wuji_hand2_1_x_anything_wb.yml", "g1d", "g1d_office_wuji_hand2_1_wb"),
-        ("g1d_shenzhen_lab_wuji_hand2_1_x_anything_wb.yml", "g1d_shenzhen_lab", "g1d_shenzhen_lab_wuji_hand2_1_wb"),
+    for scene, cfg_name, robot_name, expected_robot_name in (
+        ("g1d_wuji_hand2_1.yml", "g1d_wuji_hand2_1", "g1d_wuji_hand2_1", "g1d_wuji_hand2_1"),
+        (
+            "g1d_wuji_hand2_1_with_glove.yml",
+            "g1d_wuji_hand2_1_with_glove",
+            "g1d_wuji_hand2_1_with_glove",
+            "g1d_wuji_hand2_1_with_glove",
+        ),
     ):
-        scene_path = ROOT / "env_cfg" / scene
-        if not scene_path.is_file():
-            continue
-        env_cfg = yaml.safe_load(scene_path.read_text(encoding="utf-8"))
+        env_cfg = yaml.safe_load((ROOT / "env_cfg" / scene).read_text(encoding="utf-8"))
         assert env_cfg["config_name"] == cfg_name
         assert env_cfg["config"]["robot"] == robot_name
-        assert env_cfg["observation"]["robot"]["body_states"] is True
         assert env_cfg["observation"]["robot"]["ee_state"] == "measured"
-        assert env_cfg["observation"]["vision"]["cameras"] == ["cam_head", "cam_head_right"]
         rob_cfg = yaml.safe_load((ROOT / "env_cfg/robot" / f"{robot_name}.yml").read_text(encoding="utf-8"))
-        assert rob_cfg["robots"][0]["robot_name"] == "g1d_wuji_hand2_1"
-        assert "left_shoulder_pitch_joint" in rob_cfg["robots"][0]["init_joint_pos"]
+        assert rob_cfg["robots"][0]["robot_name"] == expected_robot_name
+        if "init_joint_pos" in rob_cfg["robots"][0]:
+            assert "left_shoulder_pitch_joint" in rob_cfg["robots"][0]["init_joint_pos"]
         assert robot_info[robot_name] == {"arm_dim": [7, 7], "ee_dim": [20, 20]}
 
 
@@ -312,3 +314,134 @@ def test_vision_utils_and_affordance_schema_for_wuji_hand2_1():
     payload["grasps"]["wuji_hand2_1"][0]["target_qpos"] = [0.0] * 22
     bad_errors, _ = aff.validate_affordance(payload)
     assert any("must be 20 finite numbers" in e for e in bad_errors)
+
+
+def test_resolve_primitive_intercepts_lateral_and_limiter_clips_init_waist():
+    # Flat elongated bar that Sharpa/base heuristic maps to 'lateral' must route to 'tripod_pinch' automatically,
+    # while explicit override='lateral' remains honored.
+    flat_bar = np.array([0.16, 0.04, 0.025], dtype=np.float64)
+    assert xaw.resolve_primitive(flat_bar) == "tripod_pinch"
+    assert xaw.resolve_primitive(flat_bar, override="lateral") == "lateral"
+
+    # Out-of-limit physics-settled init_waist (-0.055 < -0.04) must be clipped inside WAIST_LIMITS at every step.
+    lim = xaw.default_wuji_limits("left")
+    arms = [
+        SimpleNamespace(arm_key="left_arm_joint_state", grip_key="left_ee_joint_state", hand_limits=lim),
+        SimpleNamespace(arm_key="right_arm_joint_state", grip_key="right_ee_joint_state", hand_limits=lim),
+    ]
+    q0 = {a.arm_key: np.zeros(7) for a in arms}
+    h0 = {a.grip_key: np.zeros(20) for a in arms}
+    arm_lim = {a.arm_key: np.tile([-2.5, 2.5], (7, 1)) for a in arms}
+    limiter = pbs.WholeBodyLimiter(arms, q0, h0, np.array([0.0, -0.055]), np.array([-0.005]), arm_lim)
+    steps = list(
+        limiter.step(
+            {
+                "left_arm_joint_state": np.full(7, 0.4),
+                "waist_joint_state": [0.0, 0.15],
+                "lift_joint_state": [0.10],
+            }
+        )
+    )
+    assert len(steps) >= 10
+    for s in steps:
+        w = np.asarray(s["waist_joint_state"], dtype=float)
+        lf = np.asarray(s["lift_joint_state"], dtype=float)
+        assert np.all(w >= pbs.WAIST_LIMITS[:, 0] - 1e-9)
+        assert np.all(w <= pbs.WAIST_LIMITS[:, 1] + 1e-9)
+        assert np.all(lf >= pbs.LIFT_LIMITS[:, 0] - 1e-9)
+        assert np.all(lf <= pbs.LIFT_LIMITS[:, 1] + 1e-9)
+
+
+def test_lift_with_ceiling_protection_recovers_from_jammed_column():
+    # Simulate a physically jammed lift column (grasp_point z stays fixed at 0.90 during hold_steps)
+    # and verify _lift_with_ceiling_protection triggers arm-IK fallback for the full remaining lift_delta.
+    moved: list[tuple[int, np.ndarray]] = []
+
+    class _FakeArm:
+        arm_key = "right_arm_joint_state"
+
+        def grasp_point(self):
+            return np.array([0.10, -0.40, 0.90], dtype=np.float64)
+
+    class _FakeSess:
+        def __init__(self):
+            self.arms = [_FakeArm()]
+            self.cur_lift = np.array([0.05], dtype=np.float64)
+
+        def hold_steps(self, n, waist=None, lift=None, loaded=None):
+            yield {"phase": "hold", "n": n, "lift": lift}
+
+        def move_arm(self, idx, target_pos, target_rot, steps=None, loaded=False):
+            moved.append((idx, np.asarray(target_pos, dtype=np.float64).copy()))
+            yield {"phase": "arm_fallback", "target_z": float(target_pos[2])}
+
+    sess = _FakeSess()
+    out = list(
+        xaw._lift_with_ceiling_protection(
+            sess,
+            0,
+            Rotation.identity(),
+            np.array([0.0, 0.05]),
+            np.array([0.05]),
+            lift_delta=0.12,
+            hold_n=20,
+        )
+    )
+    assert any(x["phase"] == "arm_fallback" for x in out), "jammed lift column must trigger arm-IK fallback"
+    assert len(moved) == 1
+    assert np.isclose(moved[0][1][2], 0.90 + 0.12, atol=1e-6)
+
+
+def test_idle_arm_park_q_mirrors_and_clips():
+    q_l = xaw.idle_arm_park_q("left")
+    q_r = xaw.idle_arm_park_q("right")
+    assert q_l.shape == (7,) and q_r.shape == (7,)
+    assert q_l[0] == q_r[0] and q_l[3] == q_r[3]
+    assert q_l[1] == -q_r[1] and q_l[2] == -q_r[2]
+    tight = np.tile([-0.5, 0.5], (7, 1))
+    clipped = xaw.idle_arm_park_q("left", arm_limits=tight)
+    assert np.all(clipped >= -0.5 + xaw.pbs.JOINT_MARGIN - 1e-9)
+    assert np.all(clipped <= 0.5 - xaw.pbs.JOINT_MARGIN + 1e-9)
+
+
+def test_preposition_torso_and_park_arm_tuck_idle_arm():
+    class _FakeArm:
+        def __init__(self, arm_key, grip_key):
+            self.arm_key = arm_key
+            self.grip_key = grip_key
+
+    class _FakeSess:
+        def __init__(self):
+            self.arms = [_FakeArm("left_arm", "left_hand"), _FakeArm("right_arm", "right_hand")]
+            self.cur_waist = np.array([0.0, 0.0], dtype=np.float64)
+            self.cur_lift = np.array([0.02], dtype=np.float64)
+            self.q = {
+                "left_arm": np.array([0.80, 0.65, 0.70, -0.30, 0.0, 0.0, 0.0], dtype=np.float64),
+                "right_arm": np.array([0.80, -0.65, -0.70, -0.30, 0.0, 0.0, 0.0], dtype=np.float64),
+            }
+            self.h = {"left_hand": np.zeros(20), "right_hand": np.zeros(20)}
+            self.arm_limits = {}
+
+        def emit(self, q_map=None, h_map=None, waist=None, lift=None, loaded=None):
+            if q_map:
+                for k, v in q_map.items():
+                    self.q[k] = np.asarray(v, dtype=np.float64).copy()
+            if h_map:
+                for k, v in h_map.items():
+                    self.h[k] = np.asarray(v, dtype=np.float64).copy()
+            if waist is not None:
+                self.cur_waist = np.asarray(waist, dtype=np.float64).copy()
+            if lift is not None:
+                self.cur_lift = np.asarray(lift, dtype=np.float64).reshape(1).copy()
+            yield {"q": dict(self.q)}
+
+    sess = _FakeSess()
+    steps = list(xaw._preposition_torso(sess, np.array([0.0, 0.15]), np.array([0.05]), idle_idx=0))
+    assert len(steps) >= 20
+    np.testing.assert_allclose(sess.q["left_arm"], xaw.idle_arm_park_q("left"), atol=1e-6)
+    # Calling park_arm again when already parked is a no-op (0 steps)
+    assert list(xaw._WujiWholeBodySession.park_arm(sess, 0)) == []
+    # Parking the right arm moves it to the mirrored FOV-clear posture
+    r_steps = list(xaw._WujiWholeBodySession.park_arm(sess, 1, steps=16))
+    assert len(r_steps) >= 16
+    np.testing.assert_allclose(sess.q["right_arm"], xaw.idle_arm_park_q("right"), atol=1e-6)

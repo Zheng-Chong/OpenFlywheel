@@ -16,6 +16,9 @@ fi
 python -m pytest -q --import-mode=importlib \
     scripts/datagen \
     scripts/scenes/test_appearance.py \
+    scripts/scenes/test_demo_camera.py \
+    scripts/scenes/test_reconstruct_3dgs.py \
+    scripts/scenes/test_tomography_and_bvh.py \
     scripts/objects/test_manitwin.py \
     scripts/objects/test_gso.py \
     scripts/objects/test_geniesim.py \
@@ -37,9 +40,11 @@ python -m pytest -q --import-mode=importlib \
     scripts/objects/test_affordance_dexhand.py \
     scripts/objects/test_affordance_vlm.py \
     scripts/objects/test_affordance_wuji.py \
+    scripts/objects/test_dexhand_multihand.py \
     scripts/objects/test_release80_pools.py \
     scripts/objects/test_wave6_phase_a.py \
     scripts/objects/test_verify_affordance_dexhand_sim.py \
+    scripts/objects/test_sculta_to_usd.py \
     scripts/objects/test_polyhaven_models.py \
     scripts/objects/test_molmospaces_thor.py \
     scripts/objects/test_molmospaces_objaverse.py \
@@ -52,12 +57,20 @@ python -m pytest -q --import-mode=importlib \
     scripts/g1d/test_g1d_body.py \
     scripts/g1d/test_randomize.py \
     scripts/g1d/test_pick_bucket.py \
+    scripts/g1d/test_command_ik.py \
+    scripts/g1d/test_smooth.py \
+    scripts/g1d/test_wuji_primitives.py \
     scripts/g1d/test_affordance_grasp.py \
     scripts/g1d/test_affordance_dexhand.py \
     scripts/g1d/test_x_anything_wb_affordance.py \
+    scripts/embodiments/test_embodiments.py \
     tests/test_g1d_wholebody.py \
+    tests/test_wuji_knit_glove.py \
     env/backends/mujoco \
     scripts/g1d/xense_gripper \
+    scripts/dexhands/test_blocks_wuji.py \
+    scripts/dexhands/test_closed_loop_primitives.py \
+    scripts/dexhands/test_kinematics_preview_repair.py \
     scripts/dexhands/test_pour_beans_sharpa.py \
     scripts/dexhands/test_x_anything_sharpa.py \
     scripts/dexhands/test_x_anything_wuji.py

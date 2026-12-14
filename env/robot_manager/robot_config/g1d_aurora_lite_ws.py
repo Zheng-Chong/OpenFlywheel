@@ -2,14 +2,17 @@
 
 import json
 from pathlib import Path
-import re
 
 from isaaclab.actuators import ImplicitActuatorCfg
 import isaaclab.sim as sim_utils
 from isaaclab.sim.spawners.from_files import from_files
-from pxr import UsdPhysics, UsdShade
 
 from env.global_configs import ROBOTS_PATH
+from env.robot_manager.robot_config._g1d_common import (
+    apply_filtered_pairs,
+    bind_g1d_body_material,
+    strip_dex1_gripper,
+)
 from env.robot_manager.robot_config.g1d import (
     LINK_MATERIALS,
     MATERIALS,
@@ -30,45 +33,41 @@ def _spawn_g1d_aurora(prim_path, cfg, *args, **kwargs):
         "aurora_black": sim_utils.PreviewSurfaceCfg(diffuse_color=(0.025, 0.03, 0.035), roughness=0.65),
         "aurora_gel": sim_utils.PreviewSurfaceCfg(diffuse_color=(0.12, 0.18, 0.23), roughness=0.65),
     }
-    materials = {}
-    for name, material_cfg in colors.items():
-        path = f"{prim_path}/Looks/{name}"
-        material_cfg.func(path, material_cfg)
-        materials[name] = UsdShade.Material(prim.GetStage().GetPrimAtPath(path))
+    aurora_links = {
+        r".*_aurora_.*_gel_link.*": "aurora_gel",
+        r".*_aurora_.*base_link": "aurora_base",
+        r".*_aurora_.*": "aurora_black",
+        **LINK_MATERIALS,
+    }
+    materials: dict[str, str] = {}
     for link in prim.GetChildren():
         visuals = link.GetChild("visuals")
         if not visuals:
             continue
-        name = link.GetName()
-        material = next((m for pattern, m in LINK_MATERIALS.items() if re.fullmatch(pattern, name)), None)
-        if "_aurora_" in name:
-            material = (
-                "aurora_gel" if "_gel_link" in name else "aurora_base" if name.endswith("base_link") else "aurora_black"
-            )
-        if material is not None:
-            visuals.SetInstanceable(False)
-            sim_utils.bind_visual_material(str(visuals.GetPath()), str(materials[material].GetPath()))
+        bind_g1d_body_material(
+            prim_path,
+            visuals,
+            link.GetName(),
+            materials_cfg=colors,
+            link_materials=aurora_links,
+            cache=materials,
+            sim_utils_mod=sim_utils,
+        )
     add_black_trim(prim)
     contract_path = Path(cfg.asset_path).parent / "physics_contract.json"
     contract = json.loads(contract_path.read_text())
     pairs = [(a, b) for a, others in contract["filtered_pairs"].items() for b in others]
     pairs += contract["additional_internal_slider_carrier_pairs"]
-    for first, second in pairs:
-        a, b = prim.GetChild(first), prim.GetChild(second)
-        if not a.IsValid() or not b.IsValid():
-            raise ValueError(f"Invalid Aurora collision-filter pair: {first}, {second}")
-        UsdPhysics.FilteredPairsAPI.Apply(a).CreateFilteredPairsRel().AddTarget(b.GetPath())
+    apply_filtered_pairs(prim, pairs, label="Aurora collision-filter")
     return prim
 
 
 def get_robot_config():
-    config = _g1d_config()
+    config = _g1d_config(mobile=False)
     config.spawn.func = _spawn_g1d_aurora
     config.spawn.asset_path = f"{ROBOTS_PATH}/g1d_aurora_lite_ws/g1d_aurora_lite_ws.urdf"
     config.spawn.usd_dir = f"{ROBOTS_PATH}/g1d_aurora_lite_ws/usd"
-    config.init_state.joint_pos = {
-        pattern: value for pattern, value in config.init_state.joint_pos.items() if "dex1" not in pattern
-    }
+    strip_dex1_gripper(config, pop_actuator=False)
     config.init_state.joint_pos[".*_aurora_.*_jaw_joint"] = 0.0425
     # Per-jaw limit from the product specification. Gains and contact response
     # are simulation estimates; this does not establish real force calibration.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cream perforated storage basket (PP, grey handle grips) as RoboDojo `Rigid` assets, plus generalization variants.
 
-- basket/00000: Real2Sim platform registration real2sim/objects/Rigid/basket/00000 (spec.json, by 徐鹤鸣,
+- basket/00000: Real2Sim platform registration real2sim/objects/Rigid/basket/00000 (spec.json, by contributor,
   2026-10-29 11:59:13): PP plastic, cream (黄白色), 266 g, 长 × 宽 × 高 358 × 253 × 96 mm (measured), "holes distributed
   unevenly". Open rectangular tray basket with rounded corners and walls flaring outward, a rolled lip, a small foot
   step at the bottom, a hand slot under a grey grip insert on each short end. Wall holes only in patches at the

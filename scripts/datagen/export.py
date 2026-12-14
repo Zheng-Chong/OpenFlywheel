@@ -25,7 +25,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from scripts.datagen import twitch  # noqa: E402
+from scripts.datagen import imaging_quality, twitch  # noqa: E402
 
 CONVERTER = ROOT / "XPolicyLab/scripts/transform_lerobot_v30_format.py"
 CAMERAS = {"cam_high": "cam_head", "cam_left_wrist": "cam_left_wrist", "cam_right_wrist": "cam_right_wrist"}
@@ -448,9 +448,9 @@ def check_raw_episodes(chosen):
 
 def patch_streaming_encoder(cls, av1_preset=DEFAULT_AV1_PRESET):
     """Configure LeRobot's StreamingVideoEncoder for lossless queue buffering and artifact-free SVT-AV1 preset."""
-    if getattr(cls, "_bzf_orig_init", None) is None:
-        cls._bzf_orig_init = cls.__init__
-    orig_init = cls._bzf_orig_init
+    if getattr(cls, "_ofw_orig_init", None) is None:
+        cls._ofw_orig_init = cls.__init__
+    orig_init = cls._ofw_orig_init
 
     def lossless_init(self, *args, **kwargs):
         orig_init(self, *args, **kwargs)
@@ -550,6 +550,80 @@ def _episode_twitch_reasons(
     return []
 
 
+def _episode_imaging_reasons(
+    hdf5_path,
+    quality,
+    *,
+    cameras=None,
+    frames_per_episode=imaging_quality.DEFAULT_FRAMES_PER_EPISODE,
+    camera_mode=imaging_quality.DEFAULT_CAMERA_MODE,
+    preset=imaging_quality.DEFAULT_PRESET,
+    whiteout_rules=imaging_quality._UNSET,
+    max_white_clip=imaging_quality._UNSET,
+    max_luma_mean=imaging_quality._UNSET,
+    dimmed_min_p99=imaging_quality._UNSET,
+    dimmed_min_ceil_clip=imaging_quality._UNSET,
+    dimmed_max_luma_std=imaging_quality._UNSET,
+    dimmed_max_sobel=imaging_quality._UNSET,
+    max_black_clip=imaging_quality._UNSET,
+    min_luma_mean=imaging_quality._UNSET,
+    min_dynamic_range=imaging_quality._UNSET,
+    min_luma_std=imaging_quality._UNSET,
+    min_sharpness=imaging_quality._UNSET,
+    min_sharpness_norm=imaging_quality._UNSET,
+    min_bad_frame_ratio=imaging_quality.DEFAULT_MIN_BAD_FRAME_RATIO,
+    wrist_safe=imaging_quality.DEFAULT_WRIST_SAFE,
+):
+    th_kwargs = dict(
+        preset=preset,
+        whiteout_rules=whiteout_rules,
+        max_white_clip=max_white_clip,
+        max_luma_mean=max_luma_mean,
+        dimmed_min_p99=dimmed_min_p99,
+        dimmed_min_ceil_clip=dimmed_min_ceil_clip,
+        dimmed_max_luma_std=dimmed_max_luma_std,
+        dimmed_max_sobel=dimmed_max_sobel,
+        max_black_clip=max_black_clip,
+        min_luma_mean=min_luma_mean,
+        min_dynamic_range=min_dynamic_range,
+        min_luma_std=min_luma_std,
+        min_sharpness=min_sharpness,
+        min_sharpness_norm=min_sharpness_norm,
+    )
+    imaging_dict = quality.get("imaging")
+    has_hdf5 = hdf5_path.is_file()
+    if imaging_quality.sidecar_supports_query(
+        imaging_dict,
+        cameras=cameras,
+        available_cameras=quality.get("cameras"),
+        frames_per_episode=frames_per_episode,
+        min_bad_frame_ratio=min_bad_frame_ratio,
+        has_hdf5=has_hdf5,
+        **th_kwargs,
+    ):
+        return imaging_quality.imaging_reasons(
+            imaging_dict,
+            cameras=cameras,
+            camera_mode=camera_mode,
+            min_bad_frame_ratio=min_bad_frame_ratio,
+            wrist_safe=wrist_safe,
+            **th_kwargs,
+        )
+    if has_hdf5:
+        _, reasons = imaging_quality.check_hdf5_episode(
+            hdf5_path,
+            quality,
+            cameras=cameras,
+            frames_per_episode=frames_per_episode,
+            camera_mode=camera_mode,
+            min_bad_frame_ratio=min_bad_frame_ratio,
+            wrist_safe=wrist_safe,
+            **th_kwargs,
+        )
+        return reasons
+    return []
+
+
 def _depth_schema_signature(quality):
     depth = quality.get("depth")
     if not depth:
@@ -592,10 +666,30 @@ def select(
     max_rev_burst=twitch.TWITCH_REV_BURST,
     max_state_speed=twitch.TWITCH_STATE_SPEED_MAX,
     max_track_err=twitch.TWITCH_TRACK_ERR_MAX,
+    filter_imaging=False,
+    imaging_preset=imaging_quality.DEFAULT_PRESET,
+    imaging_cameras=None,
+    imaging_frames_per_episode=imaging_quality.DEFAULT_FRAMES_PER_EPISODE,
+    imaging_camera_mode=imaging_quality.DEFAULT_CAMERA_MODE,
+    whiteout_rules=imaging_quality._UNSET,
+    max_white_clip=imaging_quality._UNSET,
+    max_luma_mean=imaging_quality._UNSET,
+    dimmed_min_p99=imaging_quality._UNSET,
+    dimmed_min_ceil_clip=imaging_quality._UNSET,
+    dimmed_max_luma_std=imaging_quality._UNSET,
+    dimmed_max_sobel=imaging_quality._UNSET,
+    max_black_clip=imaging_quality._UNSET,
+    min_luma_mean=imaging_quality._UNSET,
+    min_dynamic_range=imaging_quality._UNSET,
+    min_luma_std=imaging_quality._UNSET,
+    min_sharpness=imaging_quality._UNSET,
+    min_sharpness_norm=imaging_quality._UNSET,
+    min_bad_frame_ratio=imaging_quality.DEFAULT_MIN_BAD_FRAME_RATIO,
+    wrist_safe=imaging_quality.DEFAULT_WRIST_SAFE,
 ):
     """[(hdf5, quality)]: the first `count` accepted episodes (run, seed folder, then layout order) with distinct
     layouts, grouped by env config in name order (the converter's order)."""
-    chosen, keys, skipped_twitch = [], set(), 0
+    chosen, keys, skipped_twitch, skipped_imaging = [], set(), 0, 0
     for sidecar in (p for raw in raws for p in sorted(raw.glob("seed*/episode_*.json"))):
         quality = json.loads(sidecar.read_text())
         if not quality["accepted"]:
@@ -614,6 +708,31 @@ def select(
         ):
             skipped_twitch += 1
             continue
+        if filter_imaging and _episode_imaging_reasons(
+            hdf5_path,
+            quality,
+            cameras=imaging_cameras,
+            frames_per_episode=imaging_frames_per_episode,
+            camera_mode=imaging_camera_mode,
+            preset=imaging_preset,
+            whiteout_rules=whiteout_rules,
+            max_white_clip=max_white_clip,
+            max_luma_mean=max_luma_mean,
+            dimmed_min_p99=dimmed_min_p99,
+            dimmed_min_ceil_clip=dimmed_min_ceil_clip,
+            dimmed_max_luma_std=dimmed_max_luma_std,
+            dimmed_max_sobel=dimmed_max_sobel,
+            max_black_clip=max_black_clip,
+            min_luma_mean=min_luma_mean,
+            min_dynamic_range=min_dynamic_range,
+            min_luma_std=min_luma_std,
+            min_sharpness=min_sharpness,
+            min_sharpness_norm=min_sharpness_norm,
+            min_bad_frame_ratio=min_bad_frame_ratio,
+            wrist_safe=wrist_safe,
+        ):
+            skipped_imaging += 1
+            continue
         key = (quality["env_cfg"], layout_key(quality))
         if key in keys:
             continue
@@ -622,10 +741,17 @@ def select(
         if len(chosen) == count:
             break
     else:
-        extra = f" (skipped {skipped_twitch} twitching)" if skipped_twitch else ""
+        skip_parts = []
+        if skipped_twitch:
+            skip_parts.append(f"{skipped_twitch} twitching")
+        if skipped_imaging:
+            skip_parts.append(f"{skipped_imaging} bad-imaging")
+        extra = f" (skipped {', '.join(skip_parts)})" if skip_parts else ""
         raise ValueError(f"Only {len(chosen)} accepted episodes with distinct layouts in {raws}{extra}; need {count}")
     if skipped_twitch:
         print(f"export.select: skipped {skipped_twitch} twitching episodes", flush=True)
+    if skipped_imaging:
+        print(f"export.select: skipped {skipped_imaging} bad-imaging episodes", flush=True)
     mixed = [k for k in SAME if len({json.dumps(q.get(k)) for _, q in chosen}) > 1]
     if len({json.dumps(_depth_schema_signature(q), sort_keys=True) for _, q in chosen}) > 1:
         mixed.append("depth")
@@ -803,7 +929,7 @@ def card(name, config, chosen, verification):
     cam_map = camera_map(q.get("cameras"))
     cam_desc = ", ".join(f"`observation.images.{k}` (`{raw}`)" for k, raw in cam_map.items())
     state_keys = q.get("state_keys") or list(STANDARD_STATE_KEYS)
-    is_sharpa = q.get("robot_model") == "g1d_sharpa_wave" or any(
+    is_sharpa = str(q.get("robot_model") or "").startswith("g1d_sharpa_wave") or any(
         len(v) == 22 for v in (q.get("hand_joint_names") or {}).values()
     )
     is_wuji21 = str(q.get("robot_model") or "").startswith("g1d_wuji_hand2_") or (
@@ -892,7 +1018,7 @@ def card(name, config, chosen, verification):
             )
     return f"""# {name}
 
-{robot_label} `{q["task"]}` demonstrations generated in simulation by BanzhiFlywheel's scripted expert
+{robot_label} `{q["task"]}` demonstrations generated in simulation by OpenFlywheel's scripted expert
 (`scripts/datagen`), converted with XPolicyLab's official LeRobot v3.0 converter.
 
 - Episodes / frames / fps: {verification["episodes"]} / {verification["frames"]} / {verification["fps"]}
@@ -909,7 +1035,7 @@ def card(name, config, chosen, verification):
 - {state_desc}
 - {cam_desc}: 640 x 480 RGB video.
 {depth_line}{aff2d_line}{tactile_line}
-The full data contract, including the mapping to the real robot, is `scripts/datagen/CONTRACT.md` in BanzhiFlywheel.
+The full data contract, including the mapping to the real robot, is `scripts/datagen/CONTRACT.md` in OpenFlywheel.
 """
 
 
@@ -932,6 +1058,12 @@ def main():
         help="skip episodes exhibiting high-frequency arm twitching or physics-bounce spikes",
     )
     twitch.add_twitch_args(parser)
+    parser.add_argument(
+        "--filter-imaging",
+        action="store_true",
+        help="skip episodes exhibiting severe overexposure, underexposure, dynamic-range collapse, or blur",
+    )
+    imaging_quality.add_imaging_args(parser)
     args = parser.parse_args()
     output = (args.output or args.run[0] / "lerobot").resolve()
     dataset_dir = output / args.name
@@ -951,6 +1083,25 @@ def main():
         max_rev_burst=args.max_rev_burst,
         max_state_speed=args.max_state_speed,
         max_track_err=args.max_track_err,
+        filter_imaging=args.filter_imaging,
+        imaging_preset=args.imaging_preset,
+        imaging_cameras=args.imaging_cameras,
+        imaging_frames_per_episode=args.imaging_frames_per_episode,
+        imaging_camera_mode=args.imaging_camera_mode,
+        max_white_clip=args.max_white_clip,
+        max_luma_mean=args.max_luma_mean,
+        dimmed_min_p99=args.dimmed_min_p99,
+        dimmed_min_ceil_clip=args.dimmed_min_ceil_clip,
+        dimmed_max_luma_std=args.dimmed_max_luma_std,
+        dimmed_max_sobel=args.dimmed_max_sobel,
+        max_black_clip=args.max_black_clip,
+        min_luma_mean=args.min_luma_mean,
+        min_dynamic_range=args.min_dynamic_range,
+        min_luma_std=args.min_luma_std,
+        min_sharpness=args.min_sharpness,
+        min_sharpness_norm=args.min_sharpness_norm,
+        min_bad_frame_ratio=args.min_bad_frame_ratio,
+        wrist_safe=args.wrist_safe,
     )
     check_raw_episodes(chosen)
     task = chosen[0][1]["task"]

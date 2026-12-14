@@ -33,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-SCHEMA = "bzf_annotations_v1"
+SCHEMA = "ofw_annotations_v1"
 USD_TO_CV = np.diag([1.0, -1.0, -1.0, 1.0])  # USD camera (-z forward, +y up) -> OpenCV (+z forward, +y down)
 SURFACE_POINTS = 2048
 VISIBLE_TOL = (0.008, 0.02)  # m, share of the depth: a sample is seen when the depth image is no nearer than this
@@ -314,7 +314,7 @@ class Recorder:
             if missing:
                 raise KeyError(
                     f"{cam} observation has no {missing}: collect.py --annotate turns them on "
-                    "(BZF_COLLECT_DEPTH, BZF_COLLECT_CAMERA_MATRICES)"
+                    "(OFW_COLLECT_DEPTH, OFW_COLLECT_CAMERA_MATRICES)"
                 )
             K = as_np(v["intrinsic_matrix"]).reshape(3, 3)
             observed = np.array(as_np(v["extrinsic_matrix"]), dtype=np.float64).reshape(4, 4)

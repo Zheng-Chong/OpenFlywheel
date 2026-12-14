@@ -1,5 +1,26 @@
 <?xml version='1.0' encoding='utf-8'?>
 <robot name="g1d_sharpa_wave">
+  <link name="base_world">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <mass value="0.01" />
+      <inertia ixx="1e-6" ixy="0" ixz="0" iyy="1e-6" iyz="0" izz="1e-6" />
+    </inertial>
+  </link>
+  <link name="base_x_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <mass value="0.01" />
+      <inertia ixx="1e-6" ixy="0" ixz="0" iyy="1e-6" iyz="0" izz="1e-6" />
+    </inertial>
+  </link>
+  <link name="base_y_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <mass value="0.01" />
+      <inertia ixx="1e-6" ixy="0" ixz="0" iyy="1e-6" iyz="0" izz="1e-6" />
+    </inertial>
+  </link>
   <link name="AGV_link">
     <inertial>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -37,12 +58,6 @@
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
       </material>
     </visual>
-    <collision>
-      <origin xyz="0 0 0" rpy="0 0 0" />
-      <geometry>
-        <mesh filename="meshes/g1d/m_f9edcdc9869a_Left_Wheel_Link.STL" />
-      </geometry>
-    </collision>
   </link>
   <link name="RIght_Wheel_Link">
     <inertial>
@@ -59,12 +74,6 @@
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
       </material>
     </visual>
-    <collision>
-      <origin xyz="0 0 0" rpy="0 0 0" />
-      <geometry>
-        <mesh filename="meshes/g1d/m_e3e06451891f_RIght_Wheel_Link.STL" />
-      </geometry>
-    </collision>
   </link>
   <link name="LZ_ot_Link">
     <inertial>
@@ -2515,5 +2524,26 @@
     <parent link="right_wrist_yaw_link" />
     <child link="right_hand_flange" />
     <origin xyz="0.0415 -0.003 0.0" rpy="1.5707963267948966 0.0 1.5707963267948966" />
+  </joint>
+  <joint name="base_x_joint" type="prismatic">
+    <parent link="base_world" />
+    <child link="base_x_link" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <axis xyz="1 0 0" />
+    <limit lower="-1000.0" upper="1000.0" effort="1e4" velocity="10" />
+  </joint>
+  <joint name="base_y_joint" type="prismatic">
+    <parent link="base_x_link" />
+    <child link="base_y_link" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1000.0" upper="1000.0" effort="1e4" velocity="10" />
+  </joint>
+  <joint name="base_yaw_joint" type="revolute">
+    <parent link="base_y_link" />
+    <child link="AGV_link" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-10000.0" upper="10000.0" effort="1e4" velocity="10" />
   </joint>
 </robot>

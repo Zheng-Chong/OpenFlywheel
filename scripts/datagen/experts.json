@@ -160,7 +160,7 @@
         "acceptance": "all_beans_retained_any_target_v2",
         "commit": "1d39c9d0a33fbd080d389d370281299c623d9034",
         "created": "2026-10-21",
-        "summary": "第一版：倒进量杯或马克杯（任一目标），深圳场景",
+        "summary": "第一版：倒进量杯或马克杯（任一目标），lab场景",
         "sources": {
           "scripts/datagen/plugins/g1d_pour_beans_cup_or_mug.py": "18d1b0fb90b8dd985e6fa537f97f8582f3c40a1abb44be9ce25bfe35769337e9",
           "scripts/datagen/plugins/g1d_pour_beans_measuring_cups.py": "58ab082abaa45ae77c61452ecd2ef61d75c35f815055f743a4485c05c20979e3",

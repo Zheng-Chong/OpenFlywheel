@@ -4,6 +4,7 @@ import importlib
 import inspect
 import json
 import os
+import time
 
 from client_server.ws.model_client import WsModelClient
 import numpy as np
@@ -46,10 +47,10 @@ def _env_truthy(name: str) -> bool:
 
 
 def is_video_disabled(eval_cfg=None) -> bool:
-    """True when MP4 video streaming/saving is disabled via eval_cfg['no_video'] or OPENFLYWHEEL_NO_VIDEO."""
+    """True when MP4 video streaming/saving is disabled via eval_cfg['no_video'] or OFW_NO_VIDEO."""
     if eval_cfg is not None and bool(eval_cfg.get("no_video", False)):
         return True
-    return _env_truthy("OPENFLYWHEEL_NO_VIDEO")
+    return _env_truthy("OFW_NO_VIDEO") or _env_truthy("OPENFLYWHEEL_NO_VIDEO")
 
 
 class _InProcessClient:
@@ -115,10 +116,21 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             # a hard kill (SIGKILL/crash) can't be cleaned via the in-memory
             # writer dict, so sweep them from disk on startup: any *.tmp.mp4
             # here belongs to an unfinished episode that will be re-run.
-            self.record_video = not is_video_disabled(self.eval_cfg)
+            self._base_record_video = not is_video_disabled(self.eval_cfg)
+            self.record_video = self._base_record_video
+            self.discard_episode_video = False
+            self.video_fps_override = None
+            self.active_eval_item = None
+            self._per_dir_results: dict[str, dict] = {}
             self._stream_dir = os.path.join(self.save_dir, "_stream")
             if self.record_video:
                 self._sweep_stream_dir()
+            demo = self.eval_cfg.get("demo_cameras") or {}
+            self.demo_cameras = None
+            if self.record_video and demo.get("views"):
+                from src.eval_client.demo_camera import DemoCameras
+
+                self.demo_cameras = DemoCameras(self, demo["views"], demo.get("size", "1920x1080"), demo.get("pip", ""))
 
             self.obs_config = deepcopy(self.eval_cfg.get("observation", {}))
             self.obs_config["save_dir"] = self.save_dir
@@ -152,6 +164,9 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
 
             self.abandoned_seeds: set[int] = set()
             self.current_env_seed_map: dict[int, int] = {}
+            self.current_env_queue_item_map: dict[int, int] = {}
+            self._last_frame_rendered: list[bool] = [False] * self.num_envs
+            self._last_frame_render_seconds: list[float] = [0.0] * self.num_envs
             self.eval_result = {
                 "success_rate": 0.0,
                 "eval_time": 0,
@@ -198,13 +213,23 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 completed_layout_ids=completed_layout_ids,
                 abandoned_layout_ids=abandoned_layout_ids,
             )
-            claim_pool_path = self.eval_cfg.get("claim_pool") or os.environ.get("OPENFLYWHEEL_CLAIM_POOL")
-            if claim_pool_path:
+            claim_pool_path = self.eval_cfg.get("claim_pool") or os.environ.get("OFW_CLAIM_POOL")
+            eval_queue_path = self.eval_cfg.get("eval_queue") or os.environ.get("OFW_EVAL_QUEUE")
+            if eval_queue_path:
+                from scripts.platform.eval_queue import EvalQueue, EvalQueueSeedManager
+
+                queue = EvalQueue(eval_queue_path)
+                worker_name = os.environ.get("OFW_EVAL_WORKER", "")
+                self.seed_manager = EvalQueueSeedManager(
+                    self.seed_manager,
+                    queue,
+                    worker=worker_name,
+                    allow_train_layouts=bool(self.eval_cfg.get("allow_train_layouts", False)),
+                )
+            elif claim_pool_path:
                 from scripts.datagen.layout_pool import ClaimingSeedManager, LayoutPool
 
-                datagen_cfg = json.loads(
-                    os.environ.get("OPENFLYWHEEL_DATAGEN") or os.environ.get("ROBODOJO_DATAGEN") or "{}"
-                )
+                datagen_cfg = json.loads(os.environ.get("OFW_DATAGEN") or os.environ.get("ROBODOJO_DATAGEN") or "{}")
                 output_dir = datagen_cfg.get("output") or os.path.dirname(claim_pool_path)
                 stop_file = datagen_cfg.get("stop_file")
                 pool = LayoutPool(claim_pool_path, output_dir, stop_file=stop_file)
@@ -262,6 +287,11 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             self.end_on_success = True
             self.task_success = [False] * self.num_envs
             self.take_action_cnt = [0] * self.num_envs
+            # Per-episode video controls reset to global default before each episode.
+            self.record_video = self._base_record_video
+            self.discard_episode_video = False
+            self.video_fps_override = None
+            self.active_eval_item = None
             # Discard any writers left open by a previous (e.g. crashed or
             # unstable) batch before starting a fresh one.
             self._abort_video_writers()
@@ -269,11 +299,38 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             self.unstable_envs = set()
 
             self.current_env_seed_map = {}
+            self.current_env_queue_item_map = {}
+            self._last_frame_rendered = [False] * self.num_envs
+            self._last_frame_render_seconds = [0.0] * self.num_envs
+            resolve_meta = getattr(self.seed_manager, "resolve_episode_meta", None)
             for idx in range(self.num_envs):
-                self.scene_manager.layout_manager.set_saved_layout(
-                    idx, self.seed_manager.get_seed_scene_info(self.env_seeds[idx])
-                )
-                if seed[idx] is None:
+                raw_seed = self.env_seeds[idx]
+                self.scene_manager.layout_manager.set_saved_layout(idx, self.seed_manager.get_seed_scene_info(raw_seed))
+                if callable(resolve_meta) and seed[idx] is not None:
+                    meta = resolve_meta(raw_seed)
+                    layout_id = int(meta["layout_id"])
+                    self.eval_seed = int(meta["seed"])
+                    self.env_seeds[idx] = layout_id
+                    self.current_env_seed_map[idx] = layout_id
+                    self.current_env_queue_item_map[idx] = int(raw_seed)
+                    if self.active_eval_item is None:
+                        self.active_eval_item = meta
+                        self.save_dir = os.path.join(
+                            "eval_result",
+                            f"{BENCHMARK}",
+                            self.task_name,
+                            self.policy_name,
+                            self.config_name,
+                            f"{meta['seed']}_rep{meta['rep']}",
+                            self.run_id,
+                        )
+                        self._stream_dir = os.path.join(self.save_dir, "_stream")
+                        self.obs_config["save_dir"] = self.save_dir
+                        if self.record_video:
+                            self._sweep_stream_dir()
+                elif seed[idx] is None:
+                    if callable(resolve_meta):
+                        self.env_seeds[idx] = int(resolve_meta(raw_seed)["layout_id"])
                     self.success[idx] = False
                     self.end_flag[idx] = True
                 else:
@@ -309,18 +366,27 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
         def get_obs(self):
             return self.get_obs_batch(env_idx_list=[0])[0]
 
-        def get_obs_batch(self, env_idx_list=None, last_frame=False):
+        def get_obs_state_only(self):
+            """Read robot proprioception/state without triggering RTX camera rendering or video streaming."""
+            return self.get_obs_batch(env_idx_list=[0], render_cameras=False)[0]
+
+        def get_obs_batch(self, env_idx_list=None, last_frame=False, render_cameras=True):
             if self.physx_monitor_enabled:
                 self._check_physx_broken_envs()
             if env_idx_list is None:
                 env_idx_list = list(range(self.num_envs))
             if self.physx_monitor_enabled:
                 self._check_endpose_finite(env_idx_list)
-            self.obs_manager.render_for_capture()
-            data = self.obs_manager.get_obs(env_idx_list=env_idx_list)
+            capture_vision = bool(render_cameras)
+            if capture_vision:
+                self.obs_manager.render_for_capture()
+            try:
+                data = self.obs_manager.get_obs(env_idx_list=env_idx_list, include_vision=capture_vision)
+            except TypeError:
+                data = self.obs_manager.get_obs(env_idx_list=env_idx_list)
             data_list = []
             for env_idx in env_idx_list:
-                if self.record_video and (not self.end_flag[env_idx] or last_frame):
+                if capture_vision and self.record_video and (not self.end_flag[env_idx] or last_frame):
                     self._stream_vision(env_idx, data[env_idx])
                 # Frames are fresh arrays every call; only the rest of the obs may alias manager state.
                 frames = {
@@ -743,10 +809,13 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             """Atomically persist enough state to resume after process death.
 
             Writes ``_resume_<run_id>.json`` next to the timestamped save_dir.
+            Skipped when backed by a persistent EvalQueue (queue + disk sidecars are authoritative).
             Always called at the end of run_eval() (best-effort) and again
             from main.py's PhysXFatalError handler (authoritative). Atomic
             via tmp + rename so a partial write cannot corrupt resume.
             """
+            if getattr(getattr(self, "seed_manager", None), "queue", None) is not None:
+                return ""
             manifest_path = self.resume_manifest_path()
             os.makedirs(os.path.dirname(manifest_path), exist_ok=True)
             completed_layout_ids = sorted(
@@ -880,6 +949,25 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 self.unstable_nums += len(unstable_in_batch)
                 self.episode_nums -= len(unstable_in_batch)
             eval_envs = [e for e in exist_envs if e not in self.unstable_envs]
+            dir_res = None
+            if self.active_eval_item is not None:
+                dir_res = self._per_dir_results.get(self.save_dir)
+                if dir_res is None:
+                    existing_details = {}
+                    res_path = os.path.join(self.save_dir, "_result.json")
+                    if os.path.isfile(res_path):
+                        try:
+                            with open(res_path, encoding="utf-8") as fp:
+                                loaded = json.load(fp)
+                            for k, v in (loaded.get("details") or {}).items():
+                                try:
+                                    existing_details[int(k)] = v
+                                except (TypeError, ValueError):
+                                    existing_details[k] = v
+                        except Exception:
+                            existing_details = {}
+                    dir_res = {"success_rate": 0.0, "eval_time": 0, "score": 0.0, "details": existing_details}
+                    self._per_dir_results[self.save_dir] = dir_res
             for idx, env_idx in enumerate(eval_envs):
                 index = idx + self.success_nums + self.fail_nums
                 episode_score = 0.0
@@ -893,22 +981,25 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     episode_score = process_scores[env_idx] / 100.0
                     self.total_score += episode_score
 
-                # seed_list was filtered by completed/abandoned ids on resume,
-                # so seed_list.index(seed) no longer yields the original
-                # layout id. Since init_eval populates seed_list as
-                # range(N_layouts), seed == layout_id by construction; use
-                # env_seeds[env_idx] directly.
-                self.eval_result["details"][index] = {
+                detail_entry = {
                     "layout_id": int(self.env_seeds[env_idx]),
                     "success": bool(self.success[env_idx]),
                     "score": episode_score,
                     "instruction": str(self.obs_manager.instruction[env_idx]),  # as given to the policy this episode
                 }
-                if self.record_video:
-                    video_path = os.path.join(self.save_dir, f"episode_{index:07d}.mp4")
+                self.eval_result["details"][index] = detail_entry
+                if dir_res is not None:
+                    numeric_keys = [int(k) for k in dir_res["details"] if str(k).isdigit()]
+                    dir_index = (max(numeric_keys) + 1) if numeric_keys else 0
+                    dir_res["details"][dir_index] = detail_entry
+                    video_index = dir_index
+                else:
+                    video_index = index
+                if self.record_video and not self.discard_episode_video:
+                    video_path = os.path.join(self.save_dir, f"episode_{video_index:07d}.mp4")
                     self.save_video(env_idx, video_path, tag)
 
-            # Drop streams for envs not saved this batch (e.g. unstable ones).
+            # Drop streams for envs not saved this batch (e.g. unstable or discarded ones).
             self._abort_video_writers()
 
             fail = self.episode_nums - success
@@ -919,7 +1010,16 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 self.eval_result["success_rate"] = self.success_nums / eval_time
                 self.eval_result["score"] = self.total_score / eval_time * 100
             self.eval_result["eval_time"] = eval_time
-            save_json(self.eval_result, os.path.join(self.save_dir, "_result.json"))
+            if dir_res is not None:
+                n_dir = len(dir_res["details"])
+                s_dir = sum(1 for d in dir_res["details"].values() if d.get("success"))
+                sc_dir = sum(float(d.get("score", 0.0)) for d in dir_res["details"].values())
+                dir_res["eval_time"] = n_dir
+                dir_res["success_rate"] = (s_dir / n_dir) if n_dir else 0.0
+                dir_res["score"] = (sc_dir / n_dir * 100) if n_dir else 0.0
+                save_json(dir_res, os.path.join(self.save_dir, "_result.json"))
+            else:
+                save_json(self.eval_result, os.path.join(self.save_dir, "_result.json"))
             # Refresh the resume manifest at the end of every batch so that a
             # downstream SIGABRT (which beats the in-process PhysXFatalError
             # handler) still recovers everything up to the previous batch.
@@ -954,8 +1054,16 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             end_flag_changed_list = [
                 env_idx for env_idx in range(self.num_envs) if self.end_flag[env_idx] != pre_end_flag[env_idx]
             ]
-            if len(end_flag_changed_list) > 0:
+            if len(end_flag_changed_list) > 0 and self.record_video:
+                t_last = time.monotonic()
                 self.get_obs_batch(env_idx_list=end_flag_changed_list, last_frame=True)
+                dt_last = time.monotonic() - t_last
+                per_env_dt = dt_last / len(end_flag_changed_list)
+                for env_idx in end_flag_changed_list:
+                    if env_idx < len(self._last_frame_rendered):
+                        self._last_frame_rendered[env_idx] = True
+                    if env_idx < len(self._last_frame_render_seconds):
+                        self._last_frame_render_seconds[env_idx] = per_env_dt
             return all(self.end_flag)
 
         def get_running_env_idx_list(self):
@@ -974,8 +1082,11 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             if not vision:
                 return
             writers = self.video_writers.setdefault(env_idx, {})
-            fps = self.obs_manager.collect_freq
-            for cam_key, cam_data in vision.items():
+            fps = self.video_fps_override or self.obs_manager.collect_freq
+            frames = dict(vision)
+            if self.demo_cameras is not None and env_idx == 0:
+                frames.update({k: {"color": v} for k, v in self.demo_cameras.frames(vision).items()})
+            for cam_key, cam_data in frames.items():
                 color = cam_data.get("color") if isinstance(cam_data, dict) else None
                 if color is None:
                     continue

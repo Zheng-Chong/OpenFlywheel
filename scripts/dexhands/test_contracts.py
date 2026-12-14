@@ -99,6 +99,7 @@ def test_corrupt_or_ambiguous_metadata_is_rejected(fault):
         ("g1d_wuji_hand2_2", 20),
         ("g1d_wuji_hand2_2_with_glove", 20),
         ("g1d_sharpa_wave", 22),
+        ("g1d_sharpa_wave_w01_se", 22),
     ],
 )
 def test_asset_controller_contract_preserves_each_hand_axis(model, dim):
@@ -138,6 +139,7 @@ def test_revisions_keep_distinct_tactile_capabilities():
         "g1d_wuji_hand2_2",
         "g1d_wuji_hand2_2_with_glove",
         "g1d_sharpa_wave",
+        "g1d_sharpa_wave_w01_se",
     ],
 )
 def test_complete_robot_thumb_side_is_up_and_flexion_is_inward(model):
@@ -170,7 +172,73 @@ def test_wuji_glove_variants_preserve_joints_and_add_cover_geometry(bare, glove,
     cover_links = [link.get("name") for link in u_glove.findall("link") if link.get("name").endswith("_cover")]
     assert len(cover_links) == 42
     assert len(u_glove.findall("link")) == len(u_bare.findall("link")) + 42
+    for u_model, c_model in ((u_bare, c_bare), (u_glove, c_glove)):
+        flange_links = [
+            link.get("name") for link in u_model.findall("link") if link.get("name").endswith("_wuji_bridge_flange")
+        ]
+        assert len(flange_links) == 2
+        for side in ("left", "right"):
+            assert c_model["hands"][side]["bridge_flange_thickness_m"] == pytest.approx(0.013)
+            assert c_model["hands"][side]["mount_xyz_m"][0] == pytest.approx(0.0415 + 0.013)
     assert len(c_glove["collision_exclusions"]) > len(c_bare["collision_exclusions"])
+
+
+def test_sharpa_w01_se_preserves_kinematics_and_uses_matte_black_appearance():
+    c_std = json.loads((ROOT / "Assets/Robots/g1d_sharpa_wave/model_contract.json").read_text())
+    c_se = json.loads((ROOT / "Assets/Robots/g1d_sharpa_wave_w01_se/model_contract.json").read_text())
+    assert c_se["action_dimension"] == c_std["action_dimension"] == 58
+    assert c_se["hardware_variant"] == "W01 SE"
+    assert c_se["finish"] == "matte_black"
+    expected_extra = [sorted([f"{side}_wrist_yaw_link", f"{side}_hand_flange"]) for side in ("left", "right")] + [
+        sorted([f"{side}_hand_flange", f"{side}_hand_wrist"]) for side in ("left", "right")
+    ]
+    assert c_se["collision_exclusions"] == [
+        list(p) for p in sorted(set(tuple(p) for p in c_std["collision_exclusions"] + expected_extra))
+    ]
+    for side in ("left", "right"):
+        assert c_se["hands"][side]["joints"] == c_std["hands"][side]["joints"]
+        assert c_se["hands"][side]["limits"] == c_std["hands"][side]["limits"]
+        assert c_se["hands"][side]["bridge_flange_thickness_m"] == pytest.approx(0.008)
+        assert c_se["hands"][side]["mount_xyz_m"][0] == pytest.approx(0.0415 + 0.008)
+        assert c_se["hands"][side]["configured_mass_kg"] == pytest.approx(
+            c_std["hands"][side]["configured_mass_kg"] + (0.042 - 0.016)
+        )
+        assert c_se["tactile"][side]["frames"] == c_std["tactile"][side]["frames"]
+    u_std = ET.parse(ROOT / "Assets/Robots/g1d_sharpa_wave/robot.urdf").getroot()
+    u_se = ET.parse(ROOT / "Assets/Robots/g1d_sharpa_wave_w01_se/robot.urdf").getroot()
+    assert [link.get("name") for link in u_se.findall("link")] == [link.get("name") for link in u_std.findall("link")]
+    assert [j.get("name") for j in u_se.findall("joint")] == [j.get("name") for j in u_std.findall("joint")]
+    dynamics = json.loads((ROOT / "Assets/Robots/g1d_sharpa_wave_w01_se/vendor_dynamics.json").read_text())
+    hand_links = {name for data in dynamics.values() for name in data["rigid_bodies"]}
+    housing_count = 0
+    joint_count = 0
+    elastomer_count = 0
+    led_count = 0
+    for link in u_se.findall("link"):
+        name = link.get("name", "")
+        if name not in hand_links:
+            continue
+        for vis in link.findall("visual"):
+            vname = vis.get("name", "")
+            rgba = [float(x) for x in vis.find("material/color").get("rgba").split()]
+            if name.endswith("_elastomer"):
+                assert max(rgba[:3]) < 0.04
+                elastomer_count += 1
+            elif vname.startswith("visual_led_"):
+                assert max(rgba[:3]) > 0.90
+                led_count += 1
+            elif name.endswith(("_thumb_CMC_VL", "_thumb_MCP_VL")) or vname == "visual_silver_joint":
+                assert min(rgba[:3]) > 0.60
+                joint_count += 1
+            else:
+                assert max(rgba[:3]) < 0.04
+                housing_count += 1
+    assert housing_count == 46
+    assert (
+        joint_count == 28
+    )  # 4 thumb CMC/MCP + 4 palm/pinky MCP forks + 18 PIP/DIP/thumb-IP drums + 2 adapter screw rings
+    assert elastomer_count == 10
+    assert led_count == 18  # 2 dorsal cyan rings + 8 palmar PIP green LEDs + 8 palmar DIP blue LEDs
 
 
 def test_orientation_check_rejects_inverted_wuji_mount():

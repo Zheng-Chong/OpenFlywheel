@@ -1,7 +1,7 @@
 {
   "asset_id": "Rigid/wipe_bag/00000",
   "registration_revision": "13fbcc90080f426434b76059f60cf51ffa0631d4e1dbac275c8f89dda584d8d5",
-  "modeling_by": "刘小凡 / Codex",
+  "modeling_by": "author / Codex",
   "source_registration": "/data/robodojo-runs/wipe-bag-20261030/real2sim/objects/Rigid/wipe_bag/00000/spec.json",
   "acceptance": "research_only",
   "shared_library_installed": false,

@@ -1,8 +1,8 @@
 """scripts/datagen plugin for G1-D Sharpa Wave `g1d_put_anything_in` (把 X 放进 Y 里) using Route A affordance grasp.
 
 Collect with:
-    BZF_AFFORDANCE_DIR=/path/to/affordances \\
-    bzf-sim python scripts/datagen/collect.py \\
+    OFW_AFFORDANCE_DIR=/path/to/affordances \\
+    ofw-sim python scripts/datagen/collect.py \\
         --task g1d_put_anything_in --plugin g1d_put_anything_in_sharpa_wave \\
         --env-cfg g1d_office_sharpa_x_anything_wb --seed <seed> --layout-ids 0..19 \\
         --record-depth --record-affordance-2d --record-tactile --output <out> --device cuda:0 --device_id 0

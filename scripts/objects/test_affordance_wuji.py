@@ -261,3 +261,211 @@ def test_wuji_handover_compact_side_pinch_and_ik_filter():
         min_clash_gap=0.044,
     )
     assert rejected is None
+
+
+def test_wuji_planner_table_clearance_sign_and_tripod_antipodal_flip():
+    # Low flat box (3 cm tall) with non-continuous symmetry: tripod_pinch must expand 180-deg antipodal flip
+    # and tabletop clearance must allow up to `table_clear` slack below `table_z` (never reject at table_z + 2 mm).
+    v, f = _make_box(sx=0.11, sy=0.045, sz=0.030)
+    payload = wj_aff.annotate_mesh_wuji_hand2_1(v, f, asset_id="Rigid/test_flat_box/00000")
+    payload["symmetry"] = {"z_axis": "none"}
+    planner = wuji_plan.WujiAffordancePlanner(table_clear=0.006)
+    cands = planner.plan_grasps(
+        payload,
+        obj_pos=[0.0, -0.35, 0.72],
+        obj_quat_wxyz=[1.0, 0.0, 0.0, 0.0],
+        hand_side="left",
+        table_z=0.72,
+        top_k=32,
+    )
+    assert len(cands) > 0
+    tripods = [c for c in cands if c.grasp_type == "tripod_pinch"]
+    assert any(c.grasp_id.endswith("_f") for c in tripods), "missing 180-deg antipodal flip for tripod_pinch"
+
+    # Raising table_z by +0.003 m (within 6 mm slack) still keeps candidates; +0.08 m rejects them
+    cands_slack = planner.plan_grasps(
+        payload,
+        obj_pos=[0.0, -0.35, 0.72],
+        obj_quat_wxyz=[1.0, 0.0, 0.0, 0.0],
+        hand_side="left",
+        table_z=0.723,
+        top_k=32,
+    )
+    assert len(cands_slack) > 0
+    cands_buried = planner.plan_grasps(
+        payload,
+        obj_pos=[0.0, -0.35, 0.72],
+        obj_quat_wxyz=[1.0, 0.0, 0.0, 0.0],
+        hand_side="left",
+        table_z=0.82,
+        top_k=32,
+    )
+    assert len(cands_buried) == 0
+
+
+def test_wuji_planner_uses_sim_score_and_deprioritizes_power_spherical():
+    v, f = _make_cylinder(radius=0.032, height=0.14)
+    payload = wj_aff.annotate_mesh_wuji_hand2_1(v, f, asset_id="Rigid/test_cyl_score/00000")
+    for g in payload["grasps"]["wuji_hand2_1"]:
+        g["verified"] = True
+        g["sim_score"] = 0.85 if g["grasp_type"] == "power_cylindrical" else 0.80
+    planner = wuji_plan.WujiAffordancePlanner()
+    cands = planner.plan_grasps(
+        payload, [0.0, -0.35, 0.72], [1.0, 0.0, 0.0, 0.0], hand_side="left", table_z=0.72, top_k=12
+    )
+    assert len(cands) > 0
+    assert cands[0].grasp_type != "power_spherical"
+    # Verify sim_score propagated into base_score
+    cyls = [c for c in cands if c.grasp_type == "power_cylindrical"]
+    if cyls:
+        assert cyls[0].base_score == 0.85
+
+
+def test_wuji_tighten_qpos_no_dip_hyperextension_and_cradle():
+    kin = wj_aff.get_wuji_kinematics()
+    lim_bounds = np.column_stack([kin.lower["left"], kin.upper["left"]])
+    for w in (0.020, 0.035, 0.055):
+        qp, qt = wj_aff.tripod_pinch_qpos(w, kin)
+        q_tight = wuji_plan._tighten_wuji_qpos(
+            qp, qt, "tripod_pinch", "left", lim_bounds, frac=0.60, distal_curl=0.25, kin=kin
+        )
+        # DIP joints must curl positively (never hyperextend negative) and thumb MCP/IP must cradle positively
+        assert q_tight[7] > qt[7] > 0.0
+        assert q_tight[11] > qt[11] > 0.0
+        assert q_tight[2] > qt[2] and q_tight[3] > qt[3]
+        assert q_tight[6] > qt[6] and q_tight[10] > qt[10]
+        # Ring/pinky remain untouched
+        assert np.allclose(q_tight[12:], qt[12:])
+
+    # Power cylindrical tightening must advance strictly along positive flexion indices
+    qp_p, qt_p = wj_aff.power_cylindrical_qpos(0.032, kin)
+    q_tight_p = wuji_plan._tighten_wuji_qpos(
+        qp_p, qt_p, "power_cylindrical", "left", lim_bounds, frac=0.35, distal_curl=0.14, kin=kin
+    )
+    assert np.all(q_tight_p[[2, 3, 4, 6, 7, 8, 10, 11]] >= qt_p[[2, 3, 4, 6, 7, 8, 10, 11]] - 1e-9)
+
+
+def test_wuji_glove_contract_matches_default_limits():
+    import json
+    from pathlib import Path
+
+    from scripts.dexhands import x_anything_wuji as xaw
+
+    glove_contract = (
+        Path(__file__).resolve().parents[2]
+        / "real2sim"
+        / "robot"
+        / "g1d_wuji_hand2_1_with_glove"
+        / "model_contract.json"
+    )
+    data = json.loads(glove_contract.read_text(encoding="utf-8"))
+    for side in ("left", "right"):
+        assert data["tactile"][side]["mode"] == "no_tip_sensor_in_vendor_model"
+        hand = data["hands"][side]
+        lim = np.array(
+            [[float(hand["limits"][j]["lower"]), float(hand["limits"][j]["upper"])] for j in hand["joints"]],
+            dtype=np.float64,
+        )
+        assert np.allclose(lim, xaw.default_wuji_limits(side), atol=1e-6)
+
+
+def test_wuji_handover_strict_clearance_and_extended_forearm_proxy():
+    giver_pts = np.array([[-0.03, -0.37, 0.995], [-0.05, -0.37, 1.045], [-0.07, -0.37, 1.095]])
+    taker = wuji_plan.plan_wuji_handover_taker(
+        obj_pos=[-0.02, -0.37, 0.955],
+        obj_rot=Rotation.identity(),
+        ext=[0.050, 0.050, 0.095],
+        taker_side="right",
+        giver_link_pts=giver_pts,
+        min_clash_gap=0.056,
+    )
+    assert taker is not None
+    assert taker.min_gap_m >= 0.056
+    # Placing a giver link right at taker's extended +115 mm forearm proxy must invalidate that pose
+    proxy_hit = taker.wrist_position + taker.wrist_rotation.as_matrix() @ np.array([0.0, 0.0, 0.115])
+    taker_blocked = wuji_plan.plan_wuji_handover_taker(
+        obj_pos=[-0.02, -0.37, 0.955],
+        obj_rot=Rotation.identity(),
+        ext=[0.050, 0.050, 0.095],
+        taker_side="right",
+        giver_link_pts=np.vstack([giver_pts, proxy_hit.reshape(1, 3)]),
+        min_clash_gap=0.056,
+    )
+    if taker_blocked is not None:
+        assert float(np.linalg.norm(taker_blocked.wrist_position - taker.wrist_position)) > 1e-3 or (
+            float((taker_blocked.wrist_rotation * taker.wrist_rotation.inv()).magnitude()) > 1e-3
+        )
+
+
+def test_wuji_hand2_1_delegation_id_prefix_and_3pose_fields():
+    v_cyl, f_cyl = _make_cylinder(radius=0.036, height=0.12)
+    payload = wj_aff.annotate_mesh_wuji_hand2_1(v_cyl, f_cyl, asset_id="Rigid/wj21_cyl/00000", max_grasps=8, seed=0)
+    assert aff.validate_affordance(payload)[0] == []
+    wj_grasps = payload["grasps"]["wuji_hand2_1"]
+    assert len(wj_grasps) > 0
+    for g in wj_grasps:
+        assert g["id"].startswith("wj21"), f"Expected wj21 prefix, got {g['id']!r}"
+        assert g["hand_type"] == "wuji_hand2_1"
+        assert len(g["qpos_pre"]) == 20 and len(g["qpos_grasp"]) == 20 and len(g["qpos_squeeze"]) == 20
+        assert g["qpos_pre"] == g["preshape_qpos"]
+        assert g["qpos_squeeze"] == g["target_qpos"]
+        assert len(g["contact_points_local"]) >= 2
+
+
+def test_wuji21_tripod_pinch_monotonic_dip_and_registry_parity():
+    from scripts.dexhands.hand_registry import WUJI_HAND2_1_SPEC
+    from scripts.objects import affordance_dexhand as dex_aff
+
+    q_open = np.asarray(WUJI_HAND2_1_SPEC.tripod_pinch_open_q, dtype=np.float64)
+    q_closed = np.asarray(WUJI_HAND2_1_SPEC.tripod_pinch_closed_q, dtype=np.float64)
+    assert np.allclose(q_open, wj_aff.TRIPOD_PINCH_OPEN_Q, atol=1e-9)
+    assert np.allclose(q_closed, wj_aff.TRIPOD_PINCH_CLOSED_Q, atol=1e-9)
+
+    kin = dex_aff.get_dexhand_kinematics("wuji_hand2_1")
+    lo, hi = kin.lower["left"], kin.upper["left"]
+    assert np.all(q_open >= lo - 1e-6) and np.all(q_open <= hi + 1e-6)
+    assert np.all(q_closed >= lo - 1e-6) and np.all(q_closed <= hi + 1e-6)
+    for aa_idx in WUJI_HAND2_1_SPEC.mcp_aa_indices:
+        assert abs(float(q_open[aa_idx])) <= WUJI_HAND2_1_SPEC.mcp_aa_safe_limit + 1e-9
+        assert abs(float(q_closed[aa_idx])) <= WUJI_HAND2_1_SPEC.mcp_aa_safe_limit + 1e-9
+
+    # Guard against DIP=0 reverse-extension: all thumb (0..3) and index/middle flexion joints
+    # (MCP_F=4,8; PIP=6,10; DIP=7,11) must close monotonically (closed >= open), with strictly positive DIP flexion.
+    for j in (0, 1, 2, 3, 4, 6, 7, 8, 10, 11):
+        assert q_closed[j] >= q_open[j] - 1e-9, f"Joint {j} reverses on close: open={q_open[j]}, closed={q_closed[j]}"
+    assert q_closed[7] > q_open[7] and q_closed[11] > q_open[11]
+
+    # End-to-end tripod_pinch annotation must yield monotonic DIP across qpos_pre -> qpos_grasp -> qpos_squeeze
+    v_box, f_box = _make_box(0.05, 0.04, 0.03)
+    payload = dex_aff.annotate_mesh_dexhand(
+        v_box, f_box, asset_id="Rigid/wj21_pinch_box/00000", hand="wuji_hand2_1", max_grasps=12, seed=0
+    )
+    assert aff.validate_affordance(payload)[0] == []
+    tripods = [g for g in payload["grasps"]["wuji_hand2_1"] if g["grasp_type"] == "tripod_pinch"]
+    assert len(tripods) > 0
+    for g in tripods:
+        for dip_idx in (7, 11):
+            assert g["qpos_grasp"][dip_idx] >= g["qpos_pre"][dip_idx] - 1e-5
+            assert g["qpos_squeeze"][dip_idx] >= g["qpos_grasp"][dip_idx] - 1e-5
+
+
+def test_wuji21_verified_saff95_pool_invariants():
+    root = Path(__file__).resolve().parents[2]
+    commercial = json.loads(
+        (root / "scripts" / "objects" / "wuji_x_anything_pool_saff95_verified.json").read_text(encoding="utf-8")
+    )
+    handover = json.loads(
+        (root / "scripts" / "objects" / "wuji_handover_pool_saff95_verified.json").read_text(encoding="utf-8")
+    )
+    objs = commercial["objects"]
+    assert commercial["count"] == len(objs)
+    assert len(objs) >= 800
+    keys = [(o["cat"], int(o["idx"])) for o in objs]
+    assert len(keys) == len(set(keys))
+    assert sum(int(o["wuji_verified_grasps"]) for o in objs) == commercial["verified_grasps"]
+    assert sum(int(v) for v in commercial["verified_by_type"].values()) == commercial["verified_grasps"]
+    assert all(int(o["wuji_verified_grasps"]) >= 1 and int(o["verified_grasps"]) >= 1 for o in objs)
+
+    ho_keys = [(o["cat"], int(o["idx"])) for o in handover["objects"]]
+    assert len(ho_keys) == len(set(ho_keys))
+    assert set(ho_keys).issubset(set(keys))

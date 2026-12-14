@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Earbud charging case (white glossy plastic, AirPods-style) as a RoboDojo `Rigid` asset, lying on its back.
 
-- airpods/00000: Real2Sim platform registration real2sim/objects/Rigid/airpods/00000 (spec.json, by 种政,
+- airpods/00000: Real2Sim platform registration real2sim/objects/Rigid/airpods/00000 (spec.json, by contributor,
   2026-10-20 19:33:42): PP plastic, white, 38 g, 高 × 宽 × 厚 46.40 × 54.40 × 21.38 mm (measured). Rounded box with
   big plan-view corners and rounded edges (radii estimated from the photos), lid seam groove, USB-C port.
   Not modelled: speaker holes, status light, lanyard loop, the slight dome of the faces.

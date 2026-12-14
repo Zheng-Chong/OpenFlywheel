@@ -1,4 +1,4 @@
-"""Nano Glue physical twin, measured by 杨开元, spec 2026-10-29 23:32:21.
+"""Nano Glue physical twin, measured by contributor, spec 2026-10-29 23:32:21.
 
 Usage: python scripts/objects/make_nano_glue.py [RIGID_DIR]
 SI metres/kg, Z up, origin at complete visible bounding-box centre.
@@ -289,7 +289,7 @@ def write(output):
         measurements_mm=measurements,
         registration_revision=REVISION,
         generator="scripts/objects/make_nano_glue.py",
-        author="Codex（用户委托；实物登记杨开元）",
+        author="Codex（用户委托；实物登记contributor）",
         asset_origin="physical_object",
         dimension_policy="measured",
         mass_policy="measured",

@@ -1,7 +1,7 @@
 """Blue microfiber cleaning towel (Garment/microfiber_towel/00000, 30x30 cm) and its size variant (/00001, 30x70 cm)
 as PhysX particle-cloth assets.
 
-Source: platform registration Garment/microfiber_towel/00000 by 种政 (agent), updated 2026-11-02 16:3x: three product
+Source: platform registration Garment/microfiber_towel/00000 by author (agent), updated 2026-11-02 16:3x: three product
 images (not shots of this towel), the nominal 30x30 cm product size (not measured with a tape), 25 g weighed by the
 user, "almost no stretch" (user). The 30x70 cm variant keeps the base's areal density, colour and hem. Stretch and
 contact parameters are tuned candidates (check_cloth.py runs), not fitted to measured fabric data.

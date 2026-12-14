@@ -48,9 +48,8 @@ SOURCES = (  # category prefix -> library, license (real2sim/ASSETS.md); first m
     ("artvip_", "ArtVIP", "Apache-2.0"),
     ("projectsim_", "ProjectSim", "CC-BY-4.0"),
     ("clutter_", "ManiTwin-100K (RoboDojo clutter)", "Apache-2.0"),
-    ("dex_", "BanzhiFlywheel", "in-house"),
-    ("hima_", "BanzhiFlywheel HIMA Store", "CC0-1.0"),
-    ("wood_block_", "BanzhiFlywheel Blocks", "in-house"),
+    ("dex_", "OpenFlywheel", "in-house"),
+    ("wood_block_", "OpenFlywheel Blocks", "in-house"),
 )
 REAL2SIM = {  # pool categories under Object/Real2Sim (some linked from Object/RoboDojo); the rest are RoboDojo's own
     "airpods", "aurora_flange", "ceramic_cup", "drink_bottle", "empty_bottle", "game_controller", "glass_bottle",
@@ -65,12 +64,12 @@ def source(cat):
         if cat.startswith(prefix):
             return lib, lic
     if cat in REAL2SIM:
-        return "BanzhiFlywheel Real2Sim", "in-house"
+        return "OpenFlywheel Real2Sim", "in-house"
     return "RoboDojo (HF RoboDojo-Benchmark/RoboDojo)", "Apache-2.0"
 
 
 def candidates(seed):
-    """Candidate folder of shard seed folder*100+k (bzf-filler-job: candidates folder*100+50+k)."""
+    """Candidate folder of shard seed folder*100+k (batch-runner: candidates folder*100+50+k)."""
     return seed // 100 * 100 + 50 + seed % 100
 
 

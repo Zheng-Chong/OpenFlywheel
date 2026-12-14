@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test object of the platform's registration -> modeling -> library flow as a RoboDojo `Rigid` asset.
 
-- test_object/00000: solid 10 mm cube, sharp edges, milky translucent PP, no labels (platform registration by 徐鹤鸣,
+- test_object/00000: solid 10 mm cube, sharp edges, milky translucent PP, no labels (platform registration by author,
   2026-11-05 11:58:39; no photos, modeled from the registered description).
   Edge 10 mm measured (registration); mass 0.9 g estimated from PP density 0.9 g/cm^3 (registered 100 g contradicts
   the size, changed with the registrant's consent, see spec.json notes).

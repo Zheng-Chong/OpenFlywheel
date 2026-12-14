@@ -5,8 +5,8 @@ Sources: the product photo of the set (user, 2026-10-31, real2sim/objects/wood_b
 sizes printed on it, colours taken from it) and the Real2Sim platform registrations of three lab blocks of that set,
 whose measured values replace the nominal ones:
 - Rigid/cube_building_blocks/00000 (数采组, 2026-10-30 11:01:00): 30 x 30 x 30 mm.
-- Rigid/triangular_prism_building_block/00000 (杨开元, 2026-10-29 22:59:06): legs 40.24 mm, thickness 29.27 mm, 20.1 g.
-- Rigid/wooden_arch_block/00000 (杨开元, 2026-10-30 09:56:02): 60.10 x 29.72 x 30.04 mm, 9.58 mm over the opening,
+- Rigid/triangular_prism_building_block/00000 (author, 2026-10-29 22:59:06): legs 40.24 mm, thickness 29.27 mm, 20.1 g.
+- Rigid/wooden_arch_block/00000 (author, 2026-10-30 09:56:02): 60.10 x 29.72 x 30.04 mm, 9.58 mm over the opening,
   24.6 g.
 Those registrations keep their own ids and assets; this is a separate family (wood_block_*), user decision 2026-10-31.
 These blocks are not twins, so they live in the Blocks object library (Object/Blocks/), not Object/Real2Sim/.

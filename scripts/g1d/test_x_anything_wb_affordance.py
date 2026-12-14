@@ -145,14 +145,26 @@ def test_d3_scan_filters_noncommercial_multibody_unvalidated_and_sand3d_simready
         dedup_sand3d_simready=True,
     )
     cats = {o["cat"] for o in found}
-    assert cats == {"simready_mug", "tall_pitcher", "sand3d_tool"}
+    assert cats == {"simready_mug", "tall_pitcher"}
 
-    # Default scan(tmp_path) still enforces legacy POOL_RULES (narrow <= 68 mm) and keeps sand3d_tool
+    # Opting into exclude_sand3d=False retains unique Sand3D assets while still deduping SimReady overlaps
+    found_with_s3d = pa_pick.scan(
+        tmp_path,
+        rules=pa_pick.AFFORDANCE_POOL_RULES,
+        commercial_only=True,
+        exclude_multi_body=True,
+        exclude_unvalidated=True,
+        dedup_sand3d_simready=True,
+        exclude_sand3d=False,
+    )
+    assert {o["cat"] for o in found_with_s3d} == {"simready_mug", "tall_pitcher", "sand3d_tool"}
+
+    # Default scan(tmp_path) enforces legacy POOL_RULES (narrow <= 68 mm) and excludes untextured Sand3D
     legacy = pa_pick.scan(tmp_path)
     legacy_cats = {o["cat"] for o in legacy}
     assert "simready_mug" not in legacy_cats
     assert "tall_pitcher" not in legacy_cats
-    assert "sand3d_tool" in legacy_cats
+    assert "sand3d_tool" not in legacy_cats
 
 
 def test_handover_suits_guards_wide_objects_from_expanded_pool():

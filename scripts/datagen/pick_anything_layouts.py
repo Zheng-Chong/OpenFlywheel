@@ -1,5 +1,5 @@
 """Layouts of g1d_pick_anything round 3 (按名称拿起任意物体): every axis of the platform's five (spatial, scene,
-object, camera, language; BanzhiFlywheelWeb index.html AXES) at L2, the top of the training range (L3 is for held-out
+object, camera, language; OpenFlywheelWeb index.html AXES) at L2, the top of the training range (L3 is for held-out
 benchmarks), on round 2's pool (scripts/objects/pick_anything_pool.json, 551 objects; no benchmark holds any out):
 
     spatial   target |x| 0.02-0.25 m, y -0.53 - -0.30 m (round 2's distractor area; round 2: |x| 0.04-0.19,
@@ -10,7 +10,7 @@ benchmarks), on round 2's pool (scripts/objects/pick_anything_pool.json, 551 obj
               3-5 pool distractors stand for its 2-4 training distractors
     object    the pool's instances (round 2's level) each scaled within SCALE where its names give no size and the
               jaw still takes it (pick_anything.POOL_RULES at that scale)
-    camera    extrinsics head ±1 cm / ±2 deg, wrists ±0.5 cm / ±2 deg; image brightness, contrast, saturation ±25%
+    camera    extrinsics head ±1 cm / ±2 deg, wrists ±0.5 cm / ±2 deg; image brightness, contrast, saturation ±15%
               and noise (pour_beans_plus_layouts camera L2)
     language  1-2 distractors of the target's family whenever it has another member (round 2: half the layouts), so
               the instruction the task draws (pick_anything.usable_names) names it by a detailed name
@@ -21,7 +21,7 @@ rigidly about the robot root the other way (pour_beans_plus_layouts.transform). 
 
 Unit <folder>-<k> of a config: layouts 50k .. 50k+49 of candidate folder <folder> (layout i targets the pool's fixed
 shuffle at i mod 551, as round 2), written to <assets>/Eval_Layout/RoboDojo/<config>/<folder*100+50+k>/
-g1d_pick_anything_<j>.json, the candidates bzf-filler-job collects into seed folder*100+k.
+g1d_pick_anything_<j>.json, the candidates batch-runner collects into seed folder*100+k.
 
     python scripts/datagen/pick_anything_layouts.py --assets <run>/Assets --config g1d --folders 760 768 --units 11
 
@@ -94,7 +94,7 @@ def _apply_scale_bound(low, high, value, bound, power=1.0):
     """Clamp `(low, high)` so `value * s**(1/power)` stays inside `bound` (scalar upper bound or `(lo, hi)` pair)."""
     if bound is None or value is None or value <= 0:
         return low, high
-    if isinstance(bound, (tuple, list)):
+    if isinstance(bound, tuple | list):
         b_lo, b_hi = bound
         if b_lo is not None and b_lo > 0:
             low = max(low, (b_lo / value) ** power)
@@ -125,7 +125,9 @@ def scaler(fixed, rules=None):
         if f"{obj['cat']}/{obj['idx']:05d}" in fixed:
             return 1.0
         low, high = scale_range(obj, rules=rules)
-        return round(rng.uniform(low, high), 3) if low < high else 1.0
+        lo_q = math.ceil(low * 1000 - 1e-9) / 1000
+        hi_q = math.floor(high * 1000 + 1e-9) / 1000
+        return round(rng.uniform(lo_q, hi_q), 3) if lo_q < hi_q else (lo_q if lo_q == hi_q else 1.0)
 
     return draw
 
@@ -215,7 +217,7 @@ class Generator:
                 "work_lift": round(work_lift, 4),
                 "init_waist_pitch": round(init_pitch, 4),
             }
-        lights, light_record = plus.draw_lights(rng, lv["scene"])
+        lights, light_record = plus.draw_lights(rng, lv["scene"], scene=config)
         camera, imaging = plus.draw_camera(rng, lv["camera"])
         for key, value in (("Light", lights), ("Camera", camera), ("Imaging", imaging)):
             if value:

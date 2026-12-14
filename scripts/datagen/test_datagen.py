@@ -245,23 +245,23 @@ class RecorderTests(unittest.TestCase):
                 patch.dict(os.environ, {}, clear=False),
                 patch.object(collect.importlib, "import_module", lambda name: SimpleNamespace(__name__=name)),
             ):
-                for key in ("BZF_COLLECT_DEPTH", "BZF_COLLECT_CAMERA_MATRICES"):
+                for key in ("OFW_COLLECT_DEPTH", "OFW_COLLECT_CAMERA_MATRICES"):
                     os.environ.pop(key, None)
                 collect.main()
                 run.assert_called_once()
-                env = {k: os.environ.get(k) for k in ("BZF_COLLECT_DEPTH", "BZF_COLLECT_CAMERA_MATRICES")}
+                env = {k: os.environ.get(k) for k in ("OFW_COLLECT_DEPTH", "OFW_COLLECT_CAMERA_MATRICES")}
                 return json.loads(os.environ[collect.ENV_KEY]), env
 
         with tempfile.TemporaryDirectory() as tmp:
             cfg, env = run_main()
             self.assertEqual(cfg["annotate"], ["target"])
             self.assertIs(cfg["record_depth"], False)  # depth for the boxes only, no depth maps in the HDF5
-            self.assertEqual(set(env["BZF_COLLECT_DEPTH"].split(",")), set(collect.CAMERAS))
-            self.assertEqual(env["BZF_COLLECT_CAMERA_MATRICES"], "1")
+            self.assertEqual(set(env["OFW_COLLECT_DEPTH"].split(",")), set(collect.CAMERAS))
+            self.assertEqual(env["OFW_COLLECT_CAMERA_MATRICES"], "1")
             cfg, env = run_main("--record-depth", "--depth-cameras", "cam_head")
             self.assertIs(cfg["record_depth"], True)
             self.assertEqual(cfg["depth_cameras"], ["cam_head"])
-            self.assertEqual(set(env["BZF_COLLECT_DEPTH"].split(",")), set(collect.CAMERAS))
+            self.assertEqual(set(env["OFW_COLLECT_DEPTH"].split(",")), set(collect.CAMERAS))
             with (
                 patch.object(sys, "argv", [*base, "--output", tmp, "--annotate", "a,b", "--no-trajectory"]),
                 self.assertRaises(SystemExit),
@@ -477,13 +477,13 @@ class RecorderTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 export.check_raw_episodes([(Path(tmp) / "missing.hdf5", {"frames": 1, "cameras": ["cam_head"]})])
 
-    def test_collect_env_key_supports_bzf_and_legacy_robodojo(self):
+    def test_collect_env_key_supports_ofw_and_legacy_robodojo(self):
         import os
 
         env_obj = SimpleNamespace(seed_manager=SimpleNamespace(idx=0, ed_idx=3))
         payload = json.dumps({"plugin": "json", "output": "/tmp/out"})
         with (
-            patch.dict(os.environ, {"BZF_DATAGEN": payload}, clear=False),
+            patch.dict(os.environ, {"OFW_DATAGEN": payload}, clear=False),
             patch.object(collect, "record_episode") as rec,
         ):
             os.environ.pop("ROBODOJO_DATAGEN", None)
@@ -493,7 +493,7 @@ class RecorderTests(unittest.TestCase):
             patch.dict(os.environ, {"ROBODOJO_DATAGEN": payload}, clear=False),
             patch.object(collect, "record_episode") as rec,
         ):
-            os.environ.pop("BZF_DATAGEN", None)
+            os.environ.pop("OFW_DATAGEN", None)
             collect.eval_one_episode(env_obj, None)
             self.assertEqual(rec.call_args[0][2], Path("/tmp/out"))
 
@@ -1287,7 +1287,7 @@ class ContractTests(unittest.TestCase):
         """With the default 8 GPU solver partitions rigid beans push through a held cup's wall: every rigid-bean env
         config has to run on a sim profile that raises them."""
         configs = sorted((collect.ROOT / "env_cfg").glob("*beans*rigid*.yml"))
-        self.assertGreaterEqual(len(configs), 2)
+        self.assertGreaterEqual(len(configs), 3)
         for path in configs:
             sim = collect.load_yaml(path)["config"]["sim"]
             physx = collect.load_yaml(collect.ROOT / "env_cfg" / "sim" / f"{sim}.yml")["physx"]
@@ -1447,6 +1447,134 @@ class ContractTests(unittest.TestCase):
         gray = imaging.perturb(np.array([[[200, 100, 0]]], np.uint8), {"saturation": 0.0}, "cam_head", 0)
         self.assertEqual(len(set(gray.reshape(-1).tolist())), 1)
 
+    def test_draw_camera_photorealistic_bounds(self):
+        import random
+
+        from env.observation_manager import imaging
+        from scripts.datagen import pour_beans_plus_layouts as layouts
+
+        rng = random.Random(20261208)
+        self.assertEqual(layouts.draw_camera(rng, 0), ({}, None))
+
+        # Synthetic mid-tone scene with visible edges (mimicking tabletop + objects, not clipped).
+        scene = np.full((32, 32, 3), 120, np.uint8)
+        scene[8:24, 8:24] = [180, 90, 60]
+
+        l2_b, l2_n = [], []
+        for _ in range(120):
+            _, img = layouts.draw_camera(rng, 1)
+            self.assertNotIn("noise", img)
+            self.assertNotIn("blur", img)
+            for key in ("brightness", "contrast", "saturation"):
+                self.assertTrue(0.92 - 1e-6 <= img[key] <= 1.08 + 1e-6, (key, img[key]))
+
+            _, img2 = layouts.draw_camera(rng, 2)
+            self.assertNotIn("blur", img2)
+            for key in ("brightness", "contrast", "saturation"):
+                self.assertTrue(0.85 - 1e-6 <= img2[key] <= 1.15 + 1e-6, (key, img2[key]))
+            self.assertTrue(0.002 - 1e-6 <= img2["noise"] <= 0.008 + 1e-6, img2["noise"])
+            l2_b.append(img2["brightness"])
+            l2_n.append(img2["noise"])
+
+        blurs, overs, unders, l3_n = [], [], [], []
+        for i in range(180):
+            _, img3 = layouts.draw_camera(rng, 3)
+            self.assertTrue(0.010 - 1e-6 <= img3["noise"] <= 0.016 + 1e-6, img3["noise"])
+            l3_n.append(img3["noise"])
+            for key in ("contrast", "saturation"):
+                self.assertTrue(0.80 - 1e-6 <= img3[key] <= 1.20 + 1e-6, (key, img3[key]))
+            b = img3["brightness"]
+            if "blur" in img3:
+                self.assertTrue(0.35 - 1e-6 <= img3["blur"] <= 0.90 + 1e-6, img3["blur"])
+                self.assertTrue(0.80 - 1e-6 <= b <= 1.20 + 1e-6, b)
+                blurs.append(img3["blur"])
+            else:
+                self.assertTrue((0.70 - 1e-6 <= b <= 0.80 + 1e-6) or (1.19 - 1e-6 <= b <= 1.28 + 1e-6), b)
+                (overs if b > 1.0 else unders).append(b)
+            out = imaging.perturb(scene, img3, "cam_head", i)
+            # Object/background contrast must remain clearly discernible (no whiteout / blackout / blur washout).
+            self.assertGreater(float(out[12:20, 12:20, 0].mean() - out[:6, :6, 0].mean()), 20.0)
+            self.assertTrue(40.0 < float(out.mean()) < 220.0, float(out.mean()))
+
+        self.assertTrue(blurs and overs and unders)
+        self.assertLess(max(l2_n), min(l3_n))
+        self.assertLess(max(unders), min(l2_b))
+        self.assertGreater(min(overs), max(l2_b))
+
+    def test_draw_lights_per_scene_cap(self):
+        import random
+
+        from scripts.datagen import pour_beans_plus_layouts as layouts
+
+        for scene in (None, "g1d", "g1d_lab", "g1d_shenzhen_lab", "real_scene5_shenzhen_lab"):
+            self.assertEqual(layouts.draw_lights(random.Random(0), 0, scene=scene), (None, []))
+
+        self.assertEqual(layouts.scene_light_limit(None), (1.0, None))
+        self.assertEqual(layouts.scene_light_limit(""), (1.0, None))
+        self.assertEqual(layouts.scene_light_limit("g1d"), (1.0, None))
+        self.assertEqual(layouts.scene_light_limit("g1d_lab"), (1.0, None))
+        self.assertEqual(layouts.scene_light_limit("real_scene50"), (1.0, None))
+        sz_scale, sz_cap = layouts.scene_light_limit("g1d_shenzhen_lab")
+        self.assertLess(sz_scale, 1.0)
+        self.assertIsNotNone(sz_cap)
+        for alias in (
+            "real_scene5",
+            "real_scene5_shenzhen_lab",
+            "real2sim/scenes/real_scene5_shenzhen_lab",
+            Path("real2sim/scenes/real_scene5_shenzhen_lab"),
+            "g1d_shenzhen_lab_beans_rigid_collect",
+            "g1d_shenzhen_lab_sharpa_wave",
+            "env_cfg/g1d_shenzhen_lab_beans_rigid_collect.yml",
+            Path("env_cfg/g1d_shenzhen_lab.yaml"),
+        ):
+            self.assertEqual(layouts.scene_light_limit(alias), (sz_scale, sz_cap), alias)
+
+        saw_total_cap_hit = False
+        for level in (1, 2, 3):
+            _, power, _ = layouts.LIGHTS[level]
+            max_single_sz = round(layouts.LIGHT_REF * sz_scale * power[1], 1)
+            for seed in range(80):
+                r_default, r_none, r_office, r_lab, r_sz, r_sz_cfg = (
+                    random.Random(level * 1000 + seed) for _ in range(6)
+                )
+                out_def, rec_def = layouts.draw_lights(r_default, level)
+                out_none, rec_none = layouts.draw_lights(r_none, level, scene=None)
+                out_office, rec_office = layouts.draw_lights(r_office, level, scene="g1d")
+                out_lab, rec_lab = layouts.draw_lights(r_lab, level, scene="g1d_lab")
+                out_sz, rec_sz = layouts.draw_lights(r_sz, level, scene="g1d_shenzhen_lab")
+                out_sz_cfg, rec_sz_cfg = layouts.draw_lights(
+                    r_sz_cfg, level, scene="g1d_shenzhen_lab_beans_rigid_real520_v3"
+                )
+
+                # Backward compatibility: default, None, office, and Shanghai lab are bit-for-bit identical.
+                self.assertEqual((out_def, rec_def), (out_none, rec_none))
+                self.assertEqual((out_def, rec_def), (out_office, rec_office))
+                self.assertEqual((out_def, rec_def), (out_lab, rec_lab))
+                # Shenzhen Lab env_cfg variants resolve identically to g1d_shenzhen_lab.
+                self.assertEqual((out_sz, rec_sz), (out_sz_cfg, rec_sz_cfg))
+                # Zero RNG stream drift across scenes.
+                self.assertEqual(r_default.random(), r_sz.random())
+
+                # Geometry, type, count, and colour temperature stay identical; only intensity is attenuated/capped.
+                self.assertEqual(len(rec_sz), len(rec_def))
+                self.assertEqual(set(out_sz), set(out_def))
+                for idx, (a, b) in enumerate(zip(rec_def, rec_sz)):
+                    self.assertEqual((a["type"], a["pos"], a["temperature"]), (b["type"], b["pos"], b["temperature"]))
+                    self.assertLess(b["intensity"], a["intensity"])
+                    self.assertGreater(b["intensity"], 0.0)
+                    self.assertLessEqual(b["intensity"], max_single_sz + 1e-6)
+                    kind = b["type"]
+                    self.assertEqual(out_sz[f"light_{idx}"][kind]["intensity_range"], [b["intensity"], b["intensity"]])
+
+                total_sz = sum(r["intensity"] for r in rec_sz)
+                self.assertLessEqual(total_sz, sz_cap + 1e-6)
+                raw_scaled_total = sum(round(r["intensity"] * sz_scale, 1) for r in rec_def)
+                if raw_scaled_total > sz_cap + 1.0:
+                    saw_total_cap_hit = True
+                    self.assertAlmostEqual(total_sz, sz_cap, delta=0.2)
+
+        self.assertTrue(saw_total_cap_hit)
+
     def test_pour_beans_plus_layouts(self):
         from scipy.spatial.transform import Rotation
 
@@ -1492,6 +1620,12 @@ class ContractTests(unittest.TestCase):
                     self.assertEqual(g["beans"]["kind"], pair[4])
                 self.assertEqual(g["levels"], levels)
                 self.assertEqual(scene == layouts.HELD_SCENE, levels["visual"] == 3)
+                if scene == "g1d_shenzhen_lab" and g["lights"]:
+                    sz_scale, sz_cap = layouts.scene_light_limit(scene)
+                    max_single = round(layouts.LIGHT_REF * sz_scale * layouts.LIGHTS[levels["visual"]][1][1], 1)
+                    self.assertLessEqual(sum(r["intensity"] for r in g["lights"]), sz_cap + 1e-6)
+                    for r in g["lights"]:
+                        self.assertLessEqual(r["intensity"], max_single + 1e-6)
                 ids = {g["cups"]["source_cup"], g["cups"]["target_cup"], *g["cups"]["distractors"]}
                 seen[split] |= ids
                 if split == "train" or levels["object"] < 3:
@@ -1686,8 +1820,8 @@ class ContractTests(unittest.TestCase):
 
     def test_registry_entries_are_complete(self):
         reg_path = Path(__file__).with_name("registry.json")
-        if not reg_path.is_file():
-            self.skipTest("internal registry.json not included in OpenFlywheel")
+        if not reg_path.exists():
+            self.skipTest("registry.json not included in public edition")
         registry = json.loads(reg_path.read_text())
         required = {
             "name",
@@ -1701,11 +1835,51 @@ class ContractTests(unittest.TestCase):
             "layouts",
             "location",
         }
+        # Live datagen_registry.d rows converted outside collect/export/audit.
+        # They keep the source fields only; acceptance/code/layouts are not invented.
+        external = {
+            "g1d_blocks_build_house4",
+            "g1d_blocks_build_house4_align",
+            "g1d_blocks_build_house7",
+            "g1d_put_fruit_in_box",
+            "g1d_sort_into_trays",
+        }
+        preserved = {
+            "name",
+            "status",
+            "created",
+            "task",
+            "scene",
+            "env_cfg",
+            "episodes",
+            "frames",
+            "fps",
+            "size_bytes",
+            "format",
+            "location",
+            "published",
+            "validation",
+            "notes",
+        }
+        pipeline_only = {"acceptance", "code", "layouts"}
         names = [d["name"] for d in registry["datasets"]]
         self.assertEqual(len(names), len(set(names)))
+        self.assertLessEqual(external, set(names))
         for dataset in registry["datasets"]:
-            self.assertLessEqual(required, set(dataset), dataset["name"])
+            external_row = dataset["name"] in external
+            need = preserved if external_row else required
+            self.assertLessEqual(need, set(dataset), dataset["name"])
             self.assertIn(dataset["status"], ("released", "superseded", "incomplete"))
+            if not external_row:
+                continue
+            self.assertEqual(dataset["status"], "released")
+            self.assertIn("未做平台 export/audit 质检", dataset.get("validation") or "")
+            self.assertFalse(pipeline_only & set(dataset), dataset["name"])
+            loc = dataset["location"]
+            self.assertEqual(
+                (loc.get("host"), loc.get("run"), loc.get("path")),
+                ("OSS (DSW /mnt/data)", "/data/datasets", dataset["name"]),
+            )
 
 
 if __name__ == "__main__":

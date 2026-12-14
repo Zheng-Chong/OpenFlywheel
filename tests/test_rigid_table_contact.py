@@ -288,6 +288,33 @@ from env.scene_manager.objects import rigid, room_overrides  # noqa: E402
 class PureConfigResolutionTests(unittest.TestCase):
     """Pure-Python tests that run in every CPU environment even when pxr is not installed."""
 
+    def test_resolve_container_mass_floors_light_bean_containers_only(self):
+        # Non-container rigid objects (no cavity or cavity without axis) keep their authored mass.
+        self.assertAlmostEqual(rigid.resolve_container_mass(0.022, {}), 0.022)
+        self.assertAlmostEqual(rigid.resolve_container_mass(0.022, {"cavity": {}}), 0.022)
+        self.assertAlmostEqual(rigid.resolve_container_mass(0.022, {"cavity": {"axis": None}}), 0.022)
+        self.assertAlmostEqual(rigid.resolve_container_mass(0.022, None), 0.022)
+
+        # Light rigid-bean containers (paper_cup 15g, plastic_cup 24g, simready_cup_a01 44g) floor to min mass.
+        cavity_cfg = {"cavity": {"axis": [0.0, 0.0]}, "physics": {"mass": 0.015}}
+        self.assertAlmostEqual(rigid.resolve_container_mass(0.015, cavity_cfg), rigid.CONTAINER_MIN_MASS)
+        self.assertAlmostEqual(rigid.resolve_container_mass(0.044, cavity_cfg), rigid.CONTAINER_MIN_MASS)
+        self.assertAlmostEqual(
+            rigid.resolve_container_mass(0.015, {"cavity": {"axis": [0.0, 0.0]}, "physics": None}),
+            rigid.CONTAINER_MIN_MASS,
+        )
+
+        # Containers already >= CONTAINER_MIN_MASS keep their heavier mass.
+        self.assertAlmostEqual(rigid.resolve_container_mass(0.35, cavity_cfg), 0.35)
+
+        # Explicit physics.min_container_mass overrides the default floor (including 0.0 / negative opt-out).
+        opt_out = {"cavity": {"axis": [0.0, 0.0]}, "physics": {"mass": 0.022, "min_container_mass": 0.0}}
+        self.assertAlmostEqual(rigid.resolve_container_mass(0.022, opt_out), 0.022)
+        neg_opt_out = {"cavity": {"axis": [0.0, 0.0]}, "physics": {"mass": 0.022, "min_container_mass": -0.1}}
+        self.assertAlmostEqual(rigid.resolve_container_mass(0.022, neg_opt_out), 0.022)
+        higher = {"cavity": {"axis": [0.0, 0.0]}, "physics": {"mass": 0.25, "min_container_mass": 0.32}}
+        self.assertAlmostEqual(rigid.resolve_container_mass(0.25, higher), 0.32)
+
     def test_rigid_material_defaults_and_friction_fallback(self):
         # Default backward-compatibility: 0.6 static / 1.5 dynamic / 0.0 restitution, no PhysxMaterialAPI extras.
         default_cfg = rigid.resolve_rigid_material_config({})

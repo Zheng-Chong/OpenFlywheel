@@ -2,7 +2,7 @@
 needs the same cup (the deformable twin, task-side checks).
 
 Clutter/paper_cup/00000 is a single-wall paper cup, black outside, white inside and on the rolled rim. Measured on the
-Real2Sim platform (spec.json updated 2026-10-29 13:46:11 by 徐鹤鸣): mouth outer diameter over the rim bead 87.9 mm,
+Real2Sim platform (spec.json updated 2026-10-29 13:46:11 by author): mouth outer diameter over the rim bead 87.9 mm,
 bottom diameter 60.5 mm, height 136.0 mm, 22 g. The rest of CUP is estimated from the three reference photos.
 
 Half-plane (r, z) in metres, z up from the lowest point of the folded bottom edge, which the cup stands on:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two-tone square PP storage box (open top, no lid) as RoboDojo `Rigid` assets.
 
-- plastic_box/00000: Real2Sim platform registration real2sim/objects/Rigid/plastic_box/00000 (spec.json, by 徐鹤鸣,
+- plastic_box/00000: Real2Sim platform registration real2sim/objects/Rigid/plastic_box/00000 (spec.json, by contributor,
   2026-10-28 12:45:09): PP plastic, white lower body, grey upper band, 151 g; 外边长 151.5 mm, 内边长 140.2 mm
   (measured). A white body with a flat floor, slightly tapered walls and rounded bottom edges, under a thick grey band
   around the open top that overhangs the body; height, band height, overhang, taper and radii are estimated from the

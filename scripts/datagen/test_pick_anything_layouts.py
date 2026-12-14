@@ -61,6 +61,24 @@ class PickAnythingR3Layouts(unittest.TestCase):
             if by[target["family"]] > 1:
                 self.assertGreaterEqual(g["same_family"], 1)
 
+    def test_bright_scene_light_cap(self):
+        sz_scale, sz_cap = plus.scene_light_limit("g1d_shenzhen_lab")
+        max_single_sz = round(plus.LIGHT_REF * sz_scale * plus.LIGHTS[2][1][1], 1)
+        office_max, sz_max = 0.0, 0.0
+        for config, _, lay in self.layouts:
+            recs = lay["Generalization"]["lights"]
+            total = sum(r["intensity"] for r in recs)
+            if config == "g1d_shenzhen_lab":
+                self.assertLessEqual(total, sz_cap + 1e-6)
+                for idx, r in enumerate(recs):
+                    self.assertLessEqual(r["intensity"], max_single_sz + 1e-6)
+                    self.assertEqual(lay["Light"][f"light_{idx}"][r["type"]]["intensity_range"], [r["intensity"]] * 2)
+                sz_max = max(sz_max, total)
+            else:
+                office_max = max(office_max, total)
+        self.assertGreater(office_max, sz_cap)
+        self.assertGreater(sz_max, 0.0)
+
     def test_target_area_and_scale(self):
         fixed = pal.sized()
         pos, scaled = [], 0
@@ -73,16 +91,19 @@ class PickAnythingR3Layouts(unittest.TestCase):
                     s = e["scale"][0]
                     key = f"{e['category']}/{e['category_idx']:05d}"
                     obj = next(o for o in self.pool if (o["cat"], o["idx"]) == (e["category"], e["category_idx"]))
-                    self.assertTrue(pick_anything.graspable([v * s for v in obj["size"]], obj["mass"] * s**3), key)
+                    self.assertTrue(
+                        pick_anything.graspable([round(v * s, 5) for v in obj["size"]], round(obj["mass"] * s**3, 5)),
+                        key,
+                    )
                     if key in fixed:
                         self.assertEqual(s, 1.0)
                     scaled += s != 1.0
                     if e["label"] == "target":
                         pos.append(e["default_pos"][:2])
         self.assertGreater(scaled, 0)
-        # the desk frame's |x| <= 0.25, y -0.53 .. -0.30, moved with the base (<= 3 cm, 5 deg about the robot root)
+        # the desk frame's |x| <= 0.25, y -0.53 .. -0.30, moved with the base (<= 3 cm, 5 deg about robot root y=-0.73)
         for x, y in pos:
-            self.assertLessEqual(abs(x), 0.25 + 0.03 + 0.73 * math.radians(5) * 0.3)
+            self.assertLessEqual(abs(x), 0.25 + 0.03 + (0.73 - 0.30) * math.radians(5))
             self.assertTrue(-0.53 - 0.05 <= y <= -0.30 + 0.05, (x, y))
         self.assertGreater(max(abs(x) for x, _ in pos), 0.19)
 
@@ -109,7 +130,7 @@ class PickAnythingR3Layouts(unittest.TestCase):
 
     def test_commercial_pool(self):
         pool = pick_anything.commercial(self.pool)
-        self.assertEqual(len(pool), 295)
+        self.assertEqual(len(pool), 259)
         self.assertFalse(any(o["cat"].startswith(pick_anything.NONCOMMERCIAL) for o in pool))
         gen = pal.Generator(self.tmp.name, pool, round_="g1d_pick_anything-r6")
         keys = {f"{o['cat']}/{o['idx']:05d}" for o in pool}
@@ -123,9 +144,16 @@ class PickAnythingR3Layouts(unittest.TestCase):
     def test_round_pool(self):
         r6 = pal.round_pool("g1d_pick_anything-r6", commercial=True, pool=self.pool)
         r7 = pal.round_pool("g1d_pick_anything-r7", commercial=True, pool=self.pool)
-        self.assertEqual((len(r6), len(r7)), (295, 293))
-        self.assertEqual({o["cat"] for o in r6} - {o["cat"] for o in r7}, {"sand3d_vehicle"})
-        self.assertEqual(len(pal.round_pool("g1d_pick_anything-r3", pool=self.pool)), 551)
+        self.assertEqual((len(r6), len(r7)), (259, 259))
+        # Synthetic sand3d_vehicle entry is still filtered by round >= r7
+        synth = [
+            *self.pool,
+            dict(cat="sand3d_vehicle", idx=0, family="auto part", name="part", size=[0.04, 0.05, 0.06], mass=0.1),
+        ]
+        r6_s = pal.round_pool("g1d_pick_anything-r6", commercial=True, pool=synth)
+        r7_s = pal.round_pool("g1d_pick_anything-r7", commercial=True, pool=synth)
+        self.assertEqual({o["cat"] for o in r6_s} - {o["cat"] for o in r7_s}, {"sand3d_vehicle"})
+        self.assertEqual(len(pal.round_pool("g1d_pick_anything-r3", pool=self.pool)), 515)
 
     def test_write_unit(self):
         dst = self.gen.write_unit("g1d_shenzhen_lab", 780, 2, per=3)
@@ -189,9 +217,9 @@ class PickAnythingR3Layouts(unittest.TestCase):
         pool = json.loads((ROOT / "scripts/objects/pick_anything_pool.json").read_text())["objects"]
         libs = Counter(idx.source(o["cat"])[0] for o in pool)
         self.assertEqual(libs["AgiBot GenieSim"], 256)
-        self.assertEqual(libs["BanzhiFlywheel Real2Sim"], 39)
+        self.assertEqual(libs["OpenFlywheel Real2Sim"], 39)
         self.assertEqual(libs["RoboDojo (HF RoboDojo-Benchmark/RoboDojo)"], 33)
-        self.assertEqual(sum(libs.values()), 551)
+        self.assertEqual(sum(libs.values()), 515)
 
 
 if __name__ == "__main__":

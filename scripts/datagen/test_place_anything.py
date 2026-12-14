@@ -187,7 +187,7 @@ class Layouts(unittest.TestCase):
             kind = pal.KIND[task]
             self.assertGreater(len(gen.order), 0)
             for i in gen.order[:50]:
-                fit = [pa.fits_some_yaw(geo(r), self.pool[i]["size"], kind) for r in pa.of_kind(POOL_Y, kind)]
+                fit = [pa.fits_some_yaw(geo(r), gen.pool[i]["size"], kind) for r in pa.of_kind(POOL_Y, kind)]
                 self.assertTrue(any(fit))
 
     def test_instruction(self):
@@ -213,20 +213,20 @@ class Licenses(unittest.TestCase):
     def test_later_rounds_leave_out_excluded(self):
         pool = pick_anything.load_pool()
         cats = lambda p: {o["cat"] for o in p}  # noqa: E731
-        car_parts = {(o["cat"], o["idx"]) for o in pool if o["family"] == "car part"}
-        self.assertEqual(len(car_parts), 6)  # filed under other categories, kept (130/235 | 142/243 in round 1)
+        # Sand3D was retired from all pools; verify EXCLUDED still filters sand3d_vehicle, game_controller, hammer
+        self.assertFalse(any(o["cat"].startswith("sand3d_") for o in pool))
         for task in (None, "g1d_pick_anything", "g1d_put_anything_in", "g1d_handover_anything"):
             kept = pick_anything.usable(pool, task)
-            self.assertEqual(len(pool) - len(kept), 2, task)  # sand3d_vehicle only
+            self.assertEqual(len(pool) - len(kept), 0, task)
             self.assertNotIn("sand3d_vehicle", cats(kept), task)
-            self.assertTrue(car_parts <= {(o["cat"], o["idx"]) for o in kept}, task)
             self.assertTrue({"game_controller", "hammer"} <= cats(kept), task)
+            self.assertEqual(pick_anything.usable([{"cat": "sand3d_vehicle", "idx": 0}], task), [])
         place = pick_anything.usable(pool, "g1d_place_anything")
-        self.assertEqual(len(pool) - len(place), 7)
+        self.assertEqual(len(pool) - len(place), 5)
         self.assertFalse(cats(place) & {"sand3d_vehicle", "game_controller", "hammer"})
-        sizes = {"g1d_place_anything": 288, "g1d_put_anything_in": 293}
+        sizes = {"g1d_place_anything": 254, "g1d_put_anything_in": 259}
         for task in pa.TASKS.values():
-            self.assertEqual(len(pal.Generator(task, "Assets", round_=f"{task}-r2").pool), 295, task)
+            self.assertEqual(len(pal.Generator(task, "Assets", round_=f"{task}-r2").pool), 259, task)
             self.assertEqual(len(pal.Generator(task, "Assets", round_=f"{task}-r3").pool), sizes[task], task)
 
     def test_layouts_draw_commercial_x(self):

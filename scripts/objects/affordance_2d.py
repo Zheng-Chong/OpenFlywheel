@@ -1335,7 +1335,7 @@ def _parse_hw(spec: str) -> tuple[int, int]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="BanzhiFlywheel 2D affordance projection & VLM/VLA export")
+    parser = argparse.ArgumentParser(description="OpenFlywheel 2D affordance projection & VLM/VLA export")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_ren = sub.add_parser("render", help="Render multi-view 2D affordance heatmap + BBox overlays")

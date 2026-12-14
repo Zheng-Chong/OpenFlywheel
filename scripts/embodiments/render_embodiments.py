@@ -67,9 +67,18 @@ def main():
     sun = sim_utils.DistantLightCfg(intensity=2500.0, angle=5.0)
     sun.func("/World/sun", sun, orientation=(0.9397, 0.2418, 0.2418, 0.0))  # 40 deg off vertical, for shadows
 
+    from env.environment.isaaclab_compat import writable_usd_dir
+    from env.robot_manager.runtime_embodiment import resolve_overlay_dir
+
     robots, cameras = [], []
     for k, name in enumerate(args.robots):
-        cfg = import_module(f"env.robot_manager.robot_config.{name}").get_robot_config()
+        overlay_dir = resolve_overlay_dir(name)
+        if overlay_dir is not None:
+            cfg = import_module("env.robot_manager.robot_config._g1d_dexhands").get_config(name, directory=overlay_dir)
+            if getattr(getattr(cfg, "spawn", None), "usd_dir", None):
+                cfg.spawn.usd_dir = writable_usd_dir(cfg.spawn.usd_dir)
+        else:
+            cfg = import_module(f"env.robot_manager.robot_config.{name}").get_robot_config()
         pose = cfg.init_state.replace(pos=(0.0, k * SPACING, 0.0), rot=(1.0, 0.0, 0.0, 0.0))
         robot = Articulation(cfg.replace(prim_path=f"/World/robot_{k}", init_state=pose))
         # stand the robot on the floor: its lowest mesh point (a fixed base, so independent of the arm pose) at z=0;

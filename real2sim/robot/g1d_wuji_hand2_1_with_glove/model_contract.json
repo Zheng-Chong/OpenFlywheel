@@ -158,7 +158,7 @@
         }
       },
       "mount_xyz_m": [
-        0.0415,
+        0.0545,
         0.003,
         0.0
       ],
@@ -167,6 +167,7 @@
         -1.5707963267948966,
         0.0
       ],
+      "bridge_flange_thickness_m": 0.013,
       "configured_mass_kg": 0.7088,
       "mjcf_position_gains": {
         "l_thumb_cmc_flex": {
@@ -399,7 +400,7 @@
         }
       },
       "mount_xyz_m": [
-        0.0415,
+        0.0545,
         -0.003,
         0.0
       ],
@@ -408,6 +409,7 @@
         -1.5707963267948966,
         0.0
       ],
+      "bridge_flange_thickness_m": 0.013,
       "configured_mass_kg": 0.7088,
       "mjcf_position_gains": {
         "r_thumb_cmc_flex": {
@@ -1236,6 +1238,10 @@
       "l_thumb_proximal_abd"
     ],
     [
+      "l_mount",
+      "left_wuji_bridge_flange"
+    ],
+    [
       "l_palm_index_cover",
       "l_palm_middle_cover"
     ],
@@ -1686,6 +1692,10 @@
     [
       "l_thumb_proximal_abd",
       "l_wrist"
+    ],
+    [
+      "left_wrist_yaw_link",
+      "left_wuji_bridge_flange"
     ],
     [
       "r_adductor_pollicis_cover",
@@ -2428,6 +2438,10 @@
       "r_thumb_proximal_abd"
     ],
     [
+      "r_mount",
+      "right_wuji_bridge_flange"
+    ],
+    [
       "r_palm_index_cover",
       "r_palm_middle_cover"
     ],
@@ -2878,6 +2892,10 @@
     [
       "r_thumb_proximal_abd",
       "r_wrist"
+    ],
+    [
+      "right_wrist_yaw_link",
+      "right_wuji_bridge_flange"
     ]
   ],
   "tactile": {

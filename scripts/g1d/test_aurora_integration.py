@@ -40,9 +40,13 @@ class AuroraIntegrationTests(unittest.TestCase):
                 self.assertIn(f"{side}_aurora_{sign}_gel_link", names)
 
     def test_body_maps_and_action_dimensions(self):
-        source = (ROOT / "env/robot_manager/robot_manager.py").read_text()
-        self.assertTrue('"classes": ("G1DAuroraLeft", "G1DAuroraRight")' in source)
-        self.assertTrue(f'"{BODY}": "{BODY}"' in source)
+        from env.robot_manager.registry import ROBOT_CLASS_REGISTRY, ROBOT_CONFIG_REGISTRY
+
+        self.assertEqual(
+            ROBOT_CLASS_REGISTRY[BODY],
+            {"module": "g1d_aurora_lite_ws", "classes": ("G1DAuroraLeft", "G1DAuroraRight")},
+        )
+        self.assertEqual(ROBOT_CONFIG_REGISTRY[BODY], BODY)
         info = json.loads((ROOT / "env_cfg/robot/_robot_info.json").read_text())
         self.assertEqual(info[BODY], {"arm_dim": [7, 7], "ee_dim": [1, 1]})
         self.assertIn("g1d_mobile", info)

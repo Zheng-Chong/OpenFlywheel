@@ -1,0 +1,105 @@
+{
+  "status": "simulation_verified_hardware_pending",
+  "hardware_variant": "W01 SE",
+  "finish": "matte_black",
+  "tactile_mode": "W01 SE 标称十路 60×60 @ 30 fps 片上推理触觉阵列（不支持原始图输出）；仿真沿用 TacMap 几何深度接口，原生接触力独立保存",
+  "nominal_hardware_specs": {
+    "dimensions_mm": [208, 90, 50],
+    "weight_kg": 1.3,
+    "active_dof_per_hand": 22,
+    "max_payload_kg": 24,
+    "grip_force_n": 90,
+    "fingertip_force_n": 12,
+    "max_operating_hz": 2,
+    "tactile_resolution": "60x60",
+    "tactile_fps": 30,
+    "tactile_raw_image_output": false,
+    "tactile_inference_mode": "on_board"
+  },
+  "mount": {
+    "reference": "Unitree wrist palm reference + sharp_to_G1D_adapter_flange (sharp_flange.stp)",
+    "adapter_flange": {
+      "name": "sharp_to_G1D_adapter_flange",
+      "source": "sharp_flange.stp (ZW3D, AP214, 133 faces)",
+      "total_height_m": 0.018,
+      "net_wrist_extension_m": 0.008,
+      "mass_kg": 0.042,
+      "radial_screws": 6
+    },
+    "translation_m": {
+      "left": [
+        0.0495,
+        0.003,
+        0.0
+      ],
+      "right": [
+        0.0495,
+        -0.003,
+        0.0
+      ]
+    },
+    "rotation_rpy_rad": {
+      "left": [
+        -1.5707963267948966,
+        0.0,
+        -1.5707963267948966
+      ],
+      "right": [
+        1.5707963267948966,
+        0.0,
+        1.5707963267948966
+      ]
+    },
+    "bolt_pattern_verified": true,
+    "measured_TCP": false
+  },
+  "joint_units": "rad; lift m",
+  "motor_caps": "per-joint official wave_01 URDF preserved (no manufacturer per-joint W01 SE URDF torque table published); nominal SE ratings recorded in model_contract.json",
+  "mass_inertia": "source configuration preserved, not measured; massless query frames use vendor USD numerical placeholders",
+  "head_camera": "inherited other-unit reference, not current-unit extrinsic calibration",
+  "real_SN_calibration_available": false,
+  "hardware_connected": false,
+  "source_commits": {
+    "wuji-description": "5c4dfa16917355d073e2e1d7e3d03897b6cf9508",
+    "sharpa-models": "0d19cac602f46456b819e4b6a2c09a74982c9a3e",
+    "sharpa-tacmap": "e4f8827407e15625368ef0b9cf5a72c44304e16b"
+  },
+  "gpu_smoke": {
+    "slurm_job_id": 38232,
+    "simulator": "Isaac Sim 5.1 + IsaacLab 0.54.3 (RTX 5090)",
+    "urdf_sha256": "35a8211ebd3168d0457f811d0170e782e36502fad99fcad4d92770e811a6dbd6",
+    "fk_max_error_m": 2.587967183667247e-05,
+    "max_steady_error_rad": 0.02410758100450039,
+    "reset_error_rad": 0.0,
+    "passed": true
+  },
+  "appearance_override": {
+    "housing_rgba": "0.016 0.017 0.019 1",
+    "joint_rgba": "0.68 0.70 0.73 1",
+    "elastomer_rgba": "0.015 0.016 0.018 1",
+    "led_cyan_rgba": "0.04 0.76 1.00 1",
+    "led_green_rgba": "0.08 0.96 0.24 1",
+    "led_blue_rgba": "0.10 0.42 1.00 1",
+    "housing_pbr": {
+      "metallic": 0.18,
+      "roughness": 0.50
+    },
+    "joint_pbr": {
+      "metallic": 0.92,
+      "roughness": 0.22
+    },
+    "elastomer_pbr": {
+      "metallic": 0.0,
+      "roughness": 0.92
+    },
+    "cad_separated_visual_parts": [
+      "*_hand_C_MC (palm MCP silver forks + flush dorsal cyan LED ring)",
+      "*_pinky_MC (pinky MCP silver fork)",
+      "*_PP (CAD PIP silver drum + proximal collar + palmar green LED)",
+      "*_MP (CAD DIP silver drum + palmar blue LED)",
+      "*_thumb_PP (CAD IP silver drum)",
+      "*_DP / *_thumb_DP (continuous matte black dorsal hood)",
+      "*_index/middle/ring/pinky_MCP_VL (matte black core inside silver palm forks)"
+    ]
+  }
+}

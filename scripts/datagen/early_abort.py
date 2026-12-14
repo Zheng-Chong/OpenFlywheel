@@ -18,10 +18,12 @@ frame each would have ended at, and any accepted episode one would have ended (t
 """
 
 import argparse
+from collections.abc import Mapping, Sequence
 import glob
 import json
 from pathlib import Path
 import sys
+from typing import Any
 
 import numpy as np
 
@@ -89,8 +91,47 @@ SORT = (
 BLOCK_INTERMEDIATE = (
     "scripts.datagen.plugins.g1d_push_block_to_zone",
     "scripts.datagen.plugins.g1d_build_block_tower",
+    "scripts.datagen.plugins.g1d_build_block_tower_wuji_hand2_1",
     "scripts.datagen.plugins.g1d_copy_block_row_by_card",
     "scripts.datagen.plugins.g1d_assemble_block_arch",
+)
+DEXHAND_TERMINAL_CODES: frozenset[str] = frozenset(
+    {
+        "E_OBJECT_TOPPLED",
+        "E_PREGRASP_COLLISION",
+        "E_TIMEOUT",
+    }
+)
+DEXHAND_RETRY_EXHAUSTED_CODES: frozenset[str] = frozenset(
+    {
+        "E_IK_UNREACHABLE",
+        "E_SLIP_OR_DROP",
+        "E_PLACE_TILT",
+        "E_NO_CONTACT",
+        "E_LOW_OPPOSITION",
+        "E_FINGERTIP_MISS",
+        "E_ONSET_EARLY_COLLISION",
+        "E_INCOMPLETE_HOOK",
+    }
+)
+DEXHAND_STAGE_PLUGINS: tuple[str, ...] = (
+    "scripts.datagen.plugins.g1d_place_anything_sharpa_wave",
+    "scripts.datagen.plugins.g1d_put_anything_in_sharpa_wave",
+    "scripts.datagen.plugins.g1d_handover_anything_sharpa_wave",
+    "scripts.datagen.plugins.g1d_pick_anything_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_place_anything_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_put_anything_in_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_handover_anything_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_place_block_on_mark_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_line_up_blocks_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_build_block_tower_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_build_block_pattern_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_pick_named_block_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_stack_block_on_block_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_rotate_block_parallel_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_put_block_in_tray_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_sort_blocks_by_color_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_sort_blocks_by_shape_wuji_hand2_1",
 )
 LABELS = ("source_cup", "target_cup")
 FLOOR_H = 0.015  # m over the lower cup's underside at the start
@@ -358,9 +399,177 @@ class BlockIntermediate:
         return None
 
 
-def for_episode(plugin, episode):
-    """The checks of a collect.py episode as a callable of the episode after each frame, or None for a plugin without
-    any."""
+def _normalize_stage_outcome(item: Any) -> dict[str, Any]:
+    if isinstance(item, Mapping):
+        code = str(item.get("code", "E_OK" if item.get("ok", False) else "E_TIMEOUT"))
+        return {
+            "ok": bool(item.get("ok", code == "E_OK")),
+            "stage": str(item.get("stage", "unknown")),
+            "code": code,
+            "detail": str(item.get("detail", "")),
+            "metrics": dict(item.get("metrics") or {}),
+            "steps_used": int(item.get("steps_used", 0)),
+        }
+    code = str(getattr(item, "code", "E_OK" if getattr(item, "ok", False) else "E_TIMEOUT"))
+    return {
+        "ok": bool(getattr(item, "ok", code == "E_OK")),
+        "stage": str(getattr(item, "stage", "unknown")),
+        "code": code,
+        "detail": str(getattr(item, "detail", "")),
+        "metrics": dict(getattr(item, "metrics", {}) or {}),
+        "steps_used": int(getattr(item, "steps_used", 0)),
+    }
+
+
+class DexHandStageMonitor:
+    """Opt-in closed-loop dexterous stage attribution & terminal-failure abort monitor.
+
+    Never aborts on recoverable single-attempt codes when ``retry_exhausted=False``
+    so bounded ``AGAIN`` / STCR retries can succeed without false aborts.
+    """
+
+    def __init__(
+        self,
+        *,
+        terminal_codes: frozenset[str] = DEXHAND_TERMINAL_CODES,
+        retry_exhausted_codes: frozenset[str] = DEXHAND_RETRY_EXHAUSTED_CODES,
+        persist: int = 1,
+    ) -> None:
+        self.terminal_codes: frozenset[str] = frozenset(terminal_codes)
+        self.retry_exhausted_codes: frozenset[str] = frozenset(retry_exhausted_codes)
+        self.persist: int = max(1, int(persist))
+        self.history: list[dict[str, Any]] = []
+        self.last_attribution: dict[str, Any] | None = None
+        self._last_seq: list[dict[str, Any]] = []
+        self._last_seq_len: int = 0
+        self._fail_run: int = 0
+        self._fail_key: tuple[str, str] | None = None
+        self._unrecovered_by_stage: dict[str, dict[str, Any]] = {}
+
+    def __call__(self, stage_outcomes: Sequence[Any] | Any = (), *, retry_exhausted: bool = False) -> str | None:
+        is_single = isinstance(stage_outcomes, Mapping) or hasattr(stage_outcomes, "code")
+        if is_single:
+            normalized = [_normalize_stage_outcome(stage_outcomes)]
+            self.history.extend(normalized)
+            self._last_seq = []
+            self._last_seq_len = 0
+            new_items = normalized
+        else:
+            seq = list(stage_outcomes or ())
+            if not seq:
+                return None
+            normalized = [_normalize_stage_outcome(o) for o in seq]
+            prev_len = len(self._last_seq)
+            if prev_len > 0 and len(normalized) >= prev_len and normalized[:prev_len] == self._last_seq:
+                new_items = normalized[prev_len:]
+            else:
+                new_items = normalized
+                self._unrecovered_by_stage.clear()
+            if new_items:
+                self.history.extend(new_items)
+            self._last_seq = list(normalized)
+            self._last_seq_len = len(self._last_seq)
+
+        for item in new_items:
+            st_i = item["stage"]
+            if item["ok"] or item["code"] == "E_OK":
+                self._unrecovered_by_stage.pop(st_i, None)
+            else:
+                self._unrecovered_by_stage[st_i] = item
+
+        target_item: dict[str, Any] | None = None
+        for item in reversed(list(self._unrecovered_by_stage.values())):
+            code_i = item["code"]
+            if (code_i in self.terminal_codes) or (bool(retry_exhausted) and code_i in self.retry_exhausted_codes):
+                target_item = item
+                break
+
+        if target_item is None:
+            self._fail_run = 0
+            self._fail_key = None
+            return None
+
+        stage = target_item["stage"]
+        code = target_item["code"]
+        key = (stage, code)
+        self._fail_run = self._fail_run + 1 if self._fail_key == key else 1
+        self._fail_key = key
+        if self._fail_run >= self.persist:
+            self.last_attribution = {
+                "stage": stage,
+                "code": code,
+                "detail": target_item["detail"],
+                "retry_exhausted": bool(retry_exhausted),
+            }
+            return f"{stage}:{code}"
+        return None
+
+    def attribution_summary(self) -> dict[str, Any]:
+        stage_counts: dict[str, int] = {}
+        for item in self.history:
+            st = str(item.get("stage", "unknown"))
+            stage_counts[st] = stage_counts.get(st, 0) + 1
+        return {
+            "abort_stage": self.last_attribution["stage"] if self.last_attribution else None,
+            "abort_code": self.last_attribution["code"] if self.last_attribution else None,
+            "outcomes": list(self.history),
+            "stage_counts": stage_counts,
+        }
+
+
+def build_episode_stage_attribution(episode: Any) -> dict[str, Any]:
+    """Build a canonical ``stage_attribution`` summary dict from a dexhand ``Episode``."""
+    runner = getattr(episode, "stage_runner", None)
+    monitor = getattr(episode, "dexhand_stage_monitor", None)
+    raw_outcomes = getattr(episode, "dexhand_stage_outcomes", None)
+    base: dict[str, Any] = {}
+    if isinstance(monitor, DexHandStageMonitor):
+        base = monitor.attribution_summary()
+        has_raw = isinstance(raw_outcomes, Sequence) and not isinstance(raw_outcomes, str | bytes)
+        newer_outcomes = raw_outcomes if has_raw and len(raw_outcomes) > 0 else getattr(runner, "history", None)
+        if (
+            isinstance(newer_outcomes, Sequence)
+            and not isinstance(newer_outcomes, str | bytes)
+            and len(newer_outcomes) > len(monitor.history)
+        ):
+            normalized = [_normalize_stage_outcome(o) for o in newer_outcomes]
+            stage_counts: dict[str, int] = {}
+            for item in normalized:
+                st = str(item.get("stage", "unknown"))
+                stage_counts[st] = stage_counts.get(st, 0) + 1
+            base["outcomes"] = normalized
+            base["stage_counts"] = stage_counts
+    elif isinstance(raw_outcomes, Sequence) and not isinstance(raw_outcomes, str | bytes):
+        normalized = [_normalize_stage_outcome(o) for o in raw_outcomes]
+        stage_counts: dict[str, int] = {}
+        for item in normalized:
+            st = str(item.get("stage", "unknown"))
+            stage_counts[st] = stage_counts.get(st, 0) + 1
+        base = {
+            "abort_stage": None,
+            "abort_code": None,
+            "outcomes": normalized,
+            "stage_counts": stage_counts,
+        }
+    else:
+        base = {"abort_stage": None, "abort_code": None, "outcomes": [], "stage_counts": {}}
+
+    if runner is not None:
+        stages_ordered = getattr(runner, "stages_ordered", None)
+        if stages_ordered:
+            base["stages_ordered"] = [str(s) for s in stages_ordered]
+        for key in ("ok", "passes_used", "retries", "steps_used", "step_budget", "first_failed_stage", "terminal_code"):
+            if hasattr(runner, key):
+                val = getattr(runner, key)
+                base[key] = val
+        last_outcomes = getattr(runner, "last_outcomes", None)
+        if isinstance(last_outcomes, Mapping) and not base.get("outcomes"):
+            base["outcomes"] = [_normalize_stage_outcome(v) for v in last_outcomes.values()]
+    return base
+
+
+def _build_legacy_checker(plugin, episode):
+    """Build existing task early-abort checker without changing legacy behavior."""
     name = plugin.__name__
     if name in PLUS:
         summary = episode.summary()
@@ -418,6 +627,46 @@ def for_episode(plugin, episode):
 
         return after_block
     return None
+
+
+def for_episode(plugin, episode):
+    """The checks of a collect.py episode as a callable of the episode after each frame, or None for a plugin without
+    any."""
+    legacy_fn = _build_legacy_checker(plugin, episode)
+    has_dexhand_telemetry = (
+        hasattr(episode, "dexhand_stage_outcomes")
+        or hasattr(episode, "stage_runner")
+        or plugin.__name__ in DEXHAND_STAGE_PLUGINS
+    )
+    if not has_dexhand_telemetry:
+        return legacy_fn
+
+    monitor = getattr(episode, "dexhand_stage_monitor", None)
+    if not isinstance(monitor, DexHandStageMonitor):
+        monitor = DexHandStageMonitor()
+        try:
+            episode.dexhand_stage_monitor = monitor
+        except Exception:
+            pass
+
+    def after_frame_with_dexhand(ep):
+        if legacy_fn is not None:
+            reason = legacy_fn(ep)
+            if reason is not None:
+                return reason
+        outcomes = getattr(ep, "dexhand_stage_outcomes", None)
+        if outcomes is None and hasattr(ep, "stage_runner"):
+            runner = ep.stage_runner
+            outcomes = getattr(runner, "history", None) or getattr(runner, "last_outcomes", ())
+            if isinstance(outcomes, Mapping):
+                outcomes = list(outcomes.values())
+        retry_exhausted = bool(
+            getattr(ep, "dexhand_retry_exhausted", False)
+            or getattr(getattr(ep, "env", None), "_dexhand_retry_exhausted", False)
+        )
+        return monitor(outcomes or (), retry_exhausted=retry_exhausted)
+
+    return after_frame_with_dexhand
 
 
 def replay(quality, privileged):

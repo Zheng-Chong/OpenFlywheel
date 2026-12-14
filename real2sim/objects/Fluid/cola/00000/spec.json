@@ -1,0 +1,24 @@
+{
+  "id": "Fluid/cola/00000",
+  "twin": true,
+  "asset_origin": "physical_object",
+  "name": "可乐",
+  "name_en": "cola",
+  "material": "可乐（可口可乐，含糖碳酸饮料）",
+  "color": "近黑的深棕色液体，倒出的细流呈深棕色，泡沫白色",
+  "features": "可口可乐：溶有 3.75 体积 CO2 的深棕色碳酸饮料，没有固定形状。资产是 330 ml 的圆柱形液体（直径 56 mm、高 134.2 mm，放得进 500-550 ml 塑料瓶），加载时在这个体积里填 PBD 粒子；倒出时释放 CO2 形成白色泡沫，泡沫上升、排液、破裂。",
+  "requirements": "可倾倒的可乐，用于倒饮料任务：液柱连续光滑，杯中和瓶中的可乐近黑、细流深棕、泡沫白色不透明；泡沫产生量按文献（CO2 含量、倒出时的释放比例）计算，泡沫的运动由 PhysX 计算，液体守恒；渲染能实时用于生产（不做离线重建）。",
+  "notes": "流体，带泡沫模型（env/cola）：非刚体，建模流程按 scripts/objects/SKILL.md 的约定，同水（Fluid/water/00000）。质量 343 g 由密度 1.04 g/ml x 330 ml 估计；尺寸是资产液体的形状，不是实物测量。外观材质 Material/Fluid/Cola_Stream.mdl（细流）、Cola_Bulk.mdl（杯中和瓶中）、Cola_Foam.mdl（泡沫）。",
+  "updated_by": "contributor",
+  "updated_at": "2026-11-12 17:00:59",
+  "reference_source": "无照片；按可口可乐的物性（密度约 1.04 g/ml、CO2 3.75 体积）和文献（Liger-Belair 2010 倒出时的 CO2 损失、Teclis FOAMSCOPE 可口可乐零度泡沫排液与衰减、Manica 2016 气泡上升速度等，资产 metadata 的 physics.cola.sources 里逐项列出），外观和物理按用户确认的 v4 物理与 E2 外观（白色泡沫）。",
+  "dimension_policy": "estimate",
+  "mass_policy": "estimate",
+  "physics_requirements": "流体：PBD 粒子，平台 FluidObject 可直接加载；物理步长 0.5 ms（1.0 mm 粒子、16 次迭代、最大速度 2 m/s）。泡沫是第二套 PBD 粒子（3 mm），由 env/cola 加上（CO2 源、跟随液面的支撑柱、排液与液体守恒、自顶衰减、等值面渲染）。验证：用瓶子倒进杯里，可乐大部分进杯、泡沫生成并能溢出、液体守恒。",
+  "modeling_confirmation": {
+    "version": "real-object-v3",
+    "revision": "252256587581a11964d876075aede51a1f4643ec72567eb45035f0c8d24c891d",
+    "by": "contributor",
+    "at": 1794474059.5040178
+  }
+}

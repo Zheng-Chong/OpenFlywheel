@@ -25,6 +25,7 @@ def main():
         "g1d_wuji_hand2_2",
         "g1d_wuji_hand2_2_with_glove",
         "g1d_sharpa_wave",
+        "g1d_sharpa_wave_w01_se",
     ]:
         record = json.loads((a.repo / "real2sim/embodiments" / model / "registration.json").read_text())
         reg = {k: v for k, v in record.items() if k not in ["embodiment", "owner", "updated_by", "updated_at"]}

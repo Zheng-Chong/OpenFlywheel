@@ -11,8 +11,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from scripts.datagen import collect, early_abort  # noqa: E402
+from scripts.datagen import collect, early_abort, stage_attribution  # noqa: E402
 from scripts.datagen.test_datagen import FakeEnv, Plugin  # noqa: E402
+from scripts.dexhands.closed_loop_primitives import PrimitiveOutcome  # noqa: E402
 from scripts.objects.test_cup_profile import straight_cup  # noqa: E402
 
 UP = [1.0, 0.0, 0.0, 0.0]
@@ -383,6 +384,319 @@ class XAnythingEarlyAbortTests(unittest.TestCase):
         for _ in range(early_abort.PERSIST - 1):
             self.assertIsNone(fn(ep))
         self.assertEqual(fn(ep), "distractor_moved")
+
+
+class DexHandEarlyAbortTests(unittest.TestCase):
+    def test_monitor_never_false_aborts_on_recoverable_single_attempt(self):
+        mon = early_abort.DexHandStageMonitor()
+        for code in ("E_NO_CONTACT", "E_FINGERTIP_MISS", "E_LOW_OPPOSITION", "E_ONSET_EARLY_COLLISION"):
+            out = PrimitiveOutcome(ok=False, stage="close_contact", code=code, steps_used=1)
+            self.assertIsNone(mon([out], retry_exhausted=False))
+        # Recovery succeeds cleanly
+        ok_out = PrimitiveOutcome(ok=True, stage="close_contact", code="E_OK", steps_used=1)
+        self.assertIsNone(mon([ok_out], retry_exhausted=False))
+
+    def test_monitor_aborts_on_terminal_codes_and_exhausted_retries(self):
+        for code in ("E_OBJECT_TOPPLED", "E_PREGRASP_COLLISION", "E_TIMEOUT"):
+            mon = early_abort.DexHandStageMonitor()
+            out = PrimitiveOutcome(ok=False, stage="descend", code=code, steps_used=1)
+            self.assertEqual(mon([out], retry_exhausted=False), f"descend:{code}")
+            summary = mon.attribution_summary()
+            self.assertEqual(summary["abort_stage"], "descend")
+            self.assertEqual(summary["abort_code"], code)
+
+        for stage, code in (("descend", "E_IK_UNREACHABLE"), ("close_contact", "E_NO_CONTACT")):
+            mon2 = early_abort.DexHandStageMonitor()
+            rec_out = PrimitiveOutcome(ok=False, stage=stage, code=code, steps_used=2)
+            self.assertIsNone(mon2([rec_out], retry_exhausted=False))
+            self.assertEqual(mon2([rec_out], retry_exhausted=True), f"{stage}:{code}")
+
+    def test_monitor_incremental_history_single_items_noncumulative_and_cumulative_lists(self):
+        # 1. Sequential single PrimitiveOutcome / dict calls append every item
+        mon_single = early_abort.DexHandStageMonitor()
+        o1 = PrimitiveOutcome(ok=True, stage="pre_shape", code="E_OK", steps_used=1)
+        o2 = PrimitiveOutcome(ok=False, stage="close_contact", code="E_NO_CONTACT", steps_used=2)
+        o3 = PrimitiveOutcome(ok=False, stage="descend", code="E_OBJECT_TOPPLED", steps_used=3)
+        self.assertIsNone(mon_single(o1))
+        self.assertIsNone(mon_single(o2.to_dict()))
+        self.assertEqual(mon_single(o3), "descend:E_OBJECT_TOPPLED")
+        summary = mon_single.attribution_summary()
+        self.assertEqual(len(summary["outcomes"]), 3)
+        self.assertEqual([o["code"] for o in summary["outcomes"]], ["E_OK", "E_NO_CONTACT", "E_OBJECT_TOPPLED"])
+
+        # 2. Sequential 1-element non-cumulative lists append every distinct item
+        mon_list = early_abort.DexHandStageMonitor()
+        self.assertIsNone(mon_list([o1]))
+        self.assertIsNone(mon_list([o2]))
+        self.assertEqual(mon_list([o3]), "descend:E_OBJECT_TOPPLED")
+        self.assertEqual(
+            [o["stage"] for o in mon_list.attribution_summary()["outcomes"]],
+            ["pre_shape", "close_contact", "descend"],
+        )
+
+        # 3. Growing cumulative lists do not duplicate prefix entries
+        mon_cum = early_abort.DexHandStageMonitor()
+        self.assertIsNone(mon_cum([o1]))
+        self.assertIsNone(mon_cum([o1, o2]))
+        self.assertIsNone(mon_cum([o1, o2]))  # unchanged snapshot
+        self.assertEqual(mon_cum([o1, o2, o3]), "descend:E_OBJECT_TOPPLED")
+        self.assertEqual(
+            [o["stage"] for o in mon_cum.attribution_summary()["outcomes"]],
+            ["pre_shape", "close_contact", "descend"],
+        )
+
+    def test_build_episode_stage_attribution_merges_newer_lift_outcome(self):
+        from types import SimpleNamespace
+
+        mon = early_abort.DexHandStageMonitor()
+        stages_5 = ("pre_shape", "approach", "descend", "close_contact", "verify_hold")
+        outcomes_5 = [PrimitiveOutcome(ok=True, stage=s, code="E_OK", steps_used=5) for s in stages_5]
+        self.assertIsNone(mon(outcomes_5))
+
+        # Simulate accepted=True where doomed() paused after stable >= 1 and _gen.close() appended lift:E_OK
+        outcomes_6 = outcomes_5 + [PrimitiveOutcome(ok=True, stage="lift", code="E_OK", steps_used=12)]
+        ep = SimpleNamespace(
+            dexhand_stage_monitor=mon,
+            dexhand_stage_outcomes=outcomes_6,
+            stage_runner=SimpleNamespace(
+                stages_ordered=("pre_shape", "approach", "descend", "close_contact", "verify_hold", "lift"),
+                ok=True,
+                terminal_code="E_OK",
+            ),
+        )
+        attr = early_abort.build_episode_stage_attribution(ep)
+        self.assertEqual(len(attr["outcomes"]), 6)
+        self.assertEqual([o["stage"] for o in attr["outcomes"]], [*stages_5, "lift"])
+        self.assertEqual(attr["outcomes"][-1]["code"], "E_OK")
+        self.assertEqual(attr["stage_counts"]["lift"], 1)
+        self.assertIsNone(attr["abort_stage"])
+        self.assertIsNone(attr["abort_code"])
+
+        # Fallback to runner.history when raw dexhand_stage_outcomes is empty
+        ep_runner_hist = SimpleNamespace(
+            dexhand_stage_monitor=mon,
+            dexhand_stage_outcomes=[],
+            stage_runner=SimpleNamespace(
+                stages_ordered=("pre_shape", "approach", "descend", "close_contact", "verify_hold", "lift"),
+                ok=True,
+                terminal_code="E_OK",
+                history=outcomes_6,
+            ),
+        )
+        attr_hist = early_abort.build_episode_stage_attribution(ep_runner_hist)
+        self.assertEqual(len(attr_hist["outcomes"]), 6)
+        self.assertEqual(attr_hist["outcomes"][-1]["stage"], "lift")
+        self.assertEqual(attr_hist["stage_counts"]["lift"], 1)
+
+    def test_for_episode_opt_in_and_collect_integration(self):
+        from types import ModuleType, SimpleNamespace
+
+        # Legacy PICK episode without dexhand telemetry keeps exact legacy behavior
+        legacy_mod = ModuleType("scripts.datagen.plugins.g1d_pick_anything_sharpa_wave")
+        start = np.array([[-0.2, -0.3, 0.75, 1, 0, 0, 0], [-0.1, -0.3, 0.75, 1, 0, 0, 0]], dtype=float)
+        ep_legacy = SimpleNamespace(
+            labels=["distractor_0", "target"],
+            meta=dict(start=start.tolist()),
+            history=dict(object_poses=[start]),
+            env=SimpleNamespace(),
+        )
+        fn_legacy = early_abort.for_episode(legacy_mod, ep_legacy)
+        self.assertIsNone(fn_legacy(ep_legacy))
+        self.assertFalse(hasattr(ep_legacy, "dexhand_stage_monitor"))
+
+        # Opt-in episode with dexhand_stage_outcomes wires DexHandStageMonitor
+        ep_dex = SimpleNamespace(
+            labels=["distractor_0", "target"],
+            meta=dict(start=start.tolist()),
+            history=dict(object_poses=[start]),
+            env=SimpleNamespace(),
+            dexhand_stage_outcomes=[PrimitiveOutcome(ok=False, stage="descend", code="E_NO_CONTACT", steps_used=1)],
+            dexhand_retry_exhausted=False,
+        )
+        fn_dex = early_abort.for_episode(legacy_mod, ep_dex)
+        self.assertIsNone(fn_dex(ep_dex))  # recoverable attempt does not abort
+        ep_dex.dexhand_stage_outcomes.append(
+            PrimitiveOutcome(ok=False, stage="descend", code="E_OBJECT_TOPPLED", steps_used=1)
+        )
+        self.assertEqual(fn_dex(ep_dex), "descend:E_OBJECT_TOPPLED")
+
+        # for_episode reads retry_exhausted from both ep.dexhand_retry_exhausted and ep.env._dexhand_retry_exhausted
+        ep_env_retry = SimpleNamespace(
+            labels=["distractor_0", "target"],
+            meta=dict(start=start.tolist()),
+            history=dict(object_poses=[start]),
+            env=SimpleNamespace(_dexhand_retry_exhausted=False),
+            dexhand_stage_outcomes=[PrimitiveOutcome(ok=False, stage="descend", code="E_IK_UNREACHABLE", steps_used=1)],
+        )
+        fn_env_retry = early_abort.for_episode(legacy_mod, ep_env_retry)
+        self.assertIsNone(fn_env_retry(ep_env_retry))
+        ep_env_retry.env._dexhand_retry_exhausted = True
+        self.assertEqual(fn_env_retry(ep_env_retry), "descend:E_IK_UNREACHABLE")
+
+        # End-to-end collect.record_episode with terminal exhausted dexhand outcome
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "layout.json").write_text("{}")
+            env, plugin = FakeEnv(root / "layout.json"), Plugin()
+            ep_mod = SimpleNamespace(
+                env=SimpleNamespace(_dexhand_retry_exhausted=False),
+                dexhand_stage_outcomes=[PrimitiveOutcome(ok=False, stage="approach", code="E_IK_UNREACHABLE")],
+            )
+            checker = early_abort.for_episode(plugin, ep_mod)
+            self.assertIsNone(checker(ep_mod))
+            ep_mod.env._dexhand_retry_exhausted = True
+
+            def _doomed_on_frame(_ep):
+                return checker(ep_mod)
+
+            cfg = dict(env_cfg="cfg", fps=30, revision=None, trajectory=False, early_abort=True)
+            with patch.object(early_abort, "for_episode", return_value=_doomed_on_frame):
+                collect.record_episode(env, plugin, root, cfg)
+            quality = json.loads((root / "episode_000003.json").read_text())
+            self.assertFalse(quality["accepted"])
+            self.assertEqual(quality["aborted"], dict(reason="approach:E_IK_UNREACHABLE", frame=1))
+
+
+class StageAttributionTests(unittest.TestCase):
+    def _make_record(self, ep_id: str, stage_ok: dict[str, str | None], accepted: bool, steps: int = 20):
+        stages = ("pre_shape", "approach", "close_contact", "lift")
+        outcomes = {}
+        for st in stages:
+            err = stage_ok.get(st)
+            outcomes[st] = {
+                "ok": err is None,
+                "stage": st,
+                "code": "E_OK" if err is None else err,
+                "steps_used": 5,
+            }
+        return stage_attribution.EpisodeStageRecord(
+            episode_id=ep_id,
+            task="g1d_pick_anything",
+            hand_name="sharpa_wave",
+            accepted=accepted,
+            stages_ordered=stages,
+            outcomes=outcomes,
+            steps_used=steps,
+            step_budget=100,
+        )
+
+    def test_pyrua_factorization_zero_div_and_bottleneck_ranking(self):
+        # 4 episodes:
+        # ep1, ep2: all 4 stages pass, accepted=True
+        # ep3: fails at close_contact (E_NO_CONTACT)
+        # ep4: fails at approach (E_IK_UNREACHABLE)
+        records = [
+            self._make_record("ep1", {}, True, steps=20),
+            self._make_record("ep2", {}, True, steps=20),
+            self._make_record("ep3", {"close_contact": "E_NO_CONTACT"}, False, steps=15),
+            self._make_record("ep4", {"approach": "E_IK_UNREACHABLE"}, False, steps=10),
+        ]
+        rep = stage_attribution.analyze_stage_funnel(records)
+        self.assertEqual(rep.total_episodes, 4)
+        self.assertEqual(rep.accepted_episodes, 2)
+        self.assertAlmostEqual(rep.overall_sr, 0.5)
+        self.assertAlmostEqual(rep.overall_sr, rep.tail_conditional_s * rep.product_r_k, places=9)
+
+        by_stage = {r.stage: r for r in rep.stages}
+        self.assertEqual(by_stage["pre_shape"].entered, 4)
+        self.assertAlmostEqual(by_stage["pre_shape"].r_k, 1.0)
+        self.assertAlmostEqual(by_stage["approach"].r_k, 3 / 4)
+        self.assertAlmostEqual(by_stage["close_contact"].r_k, 2 / 3)
+        self.assertEqual(by_stage["close_contact"].failure_code_hist, {"E_NO_CONTACT": 1})
+        self.assertAlmostEqual(by_stage["close_contact"].mean_budget_left, 85.0)
+        self.assertEqual(rep.bottleneck_stage, "close_contact")
+        self.assertEqual(rep.first_missed_counts["approach"], 1)
+        self.assertEqual(rep.first_missed_counts["close_contact"], 1)
+
+        # Zero-entry stage (0/0 -> r_k == 0.0)
+        zero_records = [self._make_record("epz", {"pre_shape": "E_PREGRASP_COLLISION"}, False)]
+        z_rep = stage_attribution.analyze_stage_funnel(zero_records)
+        self.assertEqual(z_rep.stages[1].entered, 0)
+        self.assertEqual(z_rep.stages[1].r_k, 0.0)
+
+    def test_sidecar_loading_ab_gate_and_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base_dir = root / "base"
+            cand_dir = root / "cand"
+            base_dir.mkdir()
+            cand_dir.mkdir()
+
+            base_sidecar = {
+                "episode_id": "b0",
+                "task": "g1d_pick_anything",
+                "hand_name": "sharpa_wave",
+                "accepted": False,
+                "stages_ordered": ["pre_shape", "close_contact"],
+                "stage_outcomes": {
+                    "pre_shape": {"ok": True, "stage": "pre_shape", "code": "E_OK", "steps_used": 2},
+                    "close_contact": {"ok": False, "stage": "close_contact", "code": "E_NO_CONTACT", "steps_used": 4},
+                },
+                "frames": 6,
+                "step_lim": 50,
+            }
+            cand_sidecar = {
+                "episode_id": "c0",
+                "task": "g1d_pick_anything",
+                "hand_name": "sharpa_wave",
+                "accepted": True,
+                "stages_ordered": ["pre_shape", "close_contact"],
+                "stage_outcomes": {
+                    "pre_shape": {"ok": True, "stage": "pre_shape", "code": "E_OK", "steps_used": 2},
+                    "close_contact": {"ok": True, "stage": "close_contact", "code": "E_OK", "steps_used": 4},
+                },
+                "frames": 6,
+                "step_lim": 50,
+            }
+            (base_dir / "ep0.json").write_text(json.dumps(base_sidecar))
+            (cand_dir / "ep0.json").write_text(json.dumps(cand_sidecar))
+
+            out_json = root / "report.json"
+            out_md = root / "report.md"
+            rc = stage_attribution.main(
+                [
+                    "--inputs",
+                    str(cand_dir / "*.json"),
+                    "--compare-baseline",
+                    str(base_dir / "*.json"),
+                    "--out",
+                    str(out_json),
+                    "--md",
+                    str(out_md),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            payload = json.loads(out_json.read_text())
+            self.assertTrue(payload["ab_comparison"]["promote"])
+            self.assertAlmostEqual(payload["ab_comparison"]["delta_sr"], 1.0)
+            self.assertIn("Stage-Funnel Attribution Report", out_md.read_text())
+
+    def test_nonfinite_steps_and_budget_guarded_without_nan_or_warning(self):
+        import math
+
+        sidecar = {
+            "episode_id": "nan_ep",
+            "task": "g1d_pick_anything",
+            "hand_name": "sharpa_wave",
+            "accepted": False,
+            "stages_ordered": ["pre_shape", "close_contact"],
+            "stage_outcomes": {
+                "pre_shape": {"ok": True, "stage": "pre_shape", "code": "E_OK", "steps_used": float("nan")},
+                "close_contact": {
+                    "ok": False,
+                    "stage": "close_contact",
+                    "code": "E_NO_CONTACT",
+                    "steps_used": float("inf"),
+                },
+            },
+            "steps_used": float("nan"),
+            "step_budget": float("inf"),
+        }
+        rec = stage_attribution.episode_record_from_sidecar(sidecar)
+        rep = stage_attribution.analyze_stage_funnel([rec])
+        for row in rep.stages:
+            self.assertTrue(math.isfinite(row.mean_steps_used))
+            self.assertTrue(math.isfinite(row.mean_budget_left))
 
 
 if __name__ == "__main__":

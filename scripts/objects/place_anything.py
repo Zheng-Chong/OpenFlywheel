@@ -525,20 +525,17 @@ def license_of(lib, cat, meta=None):
     if cat.startswith("clutter_"):
         return "MIT (RoboDojo repository; clutter library from ManiTwin-100K, Apache-2.0)"
     if cat.startswith("dex_"):
-        return "BanzhiFlywheel (own models)"
-    if cat.startswith("hima_"):
-        upstream = (src.get("upstream_dataset") or "HIMA Store").strip()
-        return f"{src_lic or 'CC0-1.0'} ({upstream})"
+        return "OpenFlywheel (MIT)"
     if lib == "FMB":
         return "CC-BY-4.0 (FMB)"
     if lib in ("Real2Sim", "Blocks"):
-        return "BanzhiFlywheel (own models)"
+        return "OpenFlywheel (MIT)"
     if src_lic:
         return src_lic
     return "MIT (RoboDojo repository)"
 
 
-def candidates(assets, rules=CANDIDATE_RULES):
+def candidates(assets, rules=CANDIDATE_RULES, *, dedup_sand3d_simready=True, exclude_sand3d=True):
     """Receptacle candidates of the library at `assets` ([{rel, fam, sup, con, size, mass, names, license}]).
 
     Walks LIBRARIES (env.global_configs.OBJECT_LIBRARIES) in precedence order, deduplicating (cat, idx) across
@@ -563,6 +560,10 @@ def candidates(assets, rules=CANDIDATE_RULES):
                 continue
             src = meta.get("source") or {}
             if src.get("physics_kind") == "multi_body" or src.get("runtime_validated") is False:
+                continue
+            if exclude_sand3d and cat.startswith("sand3d_"):
+                continue
+            if dedup_sand3d_simready and src.get("dataset") == "Sandflow/sand3d-simready":
                 continue
             names = json.loads((folder / "description.json").read_text()).get("names") or {}
             fam = (names.get("category") or {}).get("en")

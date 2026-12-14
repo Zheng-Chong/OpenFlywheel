@@ -75,6 +75,28 @@ LIFT_UP = 0.12
 HANDOVER_Y = -0.37
 HANDOVER_Z_ABOVE_TABLE = 0.25
 
+# Unobstructed FOV-clear park posture for the idle arm (left arm joint order:
+# [shoulder_pitch, shoulder_roll, shoulder_yaw, elbow, wrist_roll, wrist_pitch, wrist_yaw]).
+# Places the wrist ~13 cm behind the torso and ~50 cm to the side, clear of stereo cam_head FOV
+# even when the waist pitches forward during grasping or placement.
+IDLE_ARM_PARK_Q_LEFT = np.array([0.75, 0.40, 0.80, 0.65, 0.0, 0.0, 0.0], dtype=np.float64)
+_RIGHT_ARM_MIRROR_SIGN = np.array([1.0, -1.0, -1.0, 1.0, -1.0, 1.0, -1.0], dtype=np.float64)
+
+
+def idle_arm_park_q(side: str, arm_limits: np.ndarray | None = None) -> np.ndarray:
+    """Return a joint-limit-safe arm joint target that parks the unused hand outside cam_head FOV."""
+    q = IDLE_ARM_PARK_Q_LEFT.copy()
+    if side == "right":
+        q = q * _RIGHT_ARM_MIRROR_SIGN
+    if arm_limits is not None:
+        lim = np.asarray(arm_limits, dtype=np.float64).reshape(-1, 2)
+        lo = lim[: q.size, 0] + float(pbs.JOINT_MARGIN)
+        hi = lim[: q.size, 1] - float(pbs.JOINT_MARGIN)
+        valid = lo <= hi
+        q[: lo.size] = np.where(valid, np.clip(q[: lo.size], lo, hi), q[: lo.size])
+    return q
+
+
 _DEFAULT_LIMITS_CACHE: np.ndarray | None = None
 
 
@@ -282,8 +304,11 @@ def primitive_grasp_frame(
 
 
 def resolve_primitive(size: np.ndarray, mass: float | None = None, override: str | None = None) -> str:
-    """Select a Wuji Hand 2.1 grasp primitive from object geometry (mirroring Sharpa Wave)."""
-    return xas.resolve_primitive(size, mass=mass, override=override)
+    """Select a Wuji Hand 2.1 grasp primitive from object geometry (intercepts low-SR `lateral` -> `tripod_pinch`)."""
+    if override is not None:
+        return xas.resolve_primitive(size, mass=mass, override=override)
+    prim = xas.resolve_primitive(size, mass=mass, override=None)
+    return "tripod_pinch" if prim == "lateral" else prim
 
 
 class _WujiWholeBodySession:
@@ -310,6 +335,7 @@ class _WujiWholeBodySession:
         arm_limits = {
             a.arm_key: sd.as_np(a.key.data.soft_joint_pos_limits[0, a.cols]).reshape(-1, 2) for a in self.arms
         }
+        self.arm_limits = arm_limits
         self.limiter = pbs.WholeBodyLimiter(self.arms, self.q, self.h, self.waist0, self.lift0, arm_limits)
 
     def emit(
@@ -425,6 +451,34 @@ class _WujiWholeBodySession:
         for i in range(1, steps + 1):
             u = pbs.smoothstep(i / steps)
             yield from self.emit(waist=w0 + (w1 - w0) * u, lift=l0 + (l1 - l0) * u, loaded=loaded)
+
+    def park_arm(
+        self,
+        idx: int,
+        *,
+        hand_q: np.ndarray | None = None,
+        steps: int = 32,
+        loaded: dict[str, bool] | None = None,
+    ):
+        """Smoothly move an unused arm in joint space to its FOV-clear park posture."""
+        arm = self.arms[idx]
+        side = "left" if "left" in arm.arm_key else "right"
+        q0 = self.q[arm.arm_key].copy()
+        q1 = idle_arm_park_q(side, self.arm_limits.get(arm.arm_key))
+        dq = float(np.max(np.abs(q1 - q0)))
+        h0 = self.h[arm.grip_key].copy()
+        h1 = h0 if hand_q is None else np.asarray(hand_q, dtype=np.float64)
+        dh = float(np.max(np.abs(h1 - h0)))
+        if dq <= 0.04 and dh <= 0.04:
+            return
+        n = max(int(steps), int(np.ceil(dq / 0.045)), 12)
+        for i in range(1, n + 1):
+            u = pbs.smoothstep(i / n)
+            yield from self.emit(
+                q_map={arm.arm_key: q0 + (q1 - q0) * u},
+                h_map={arm.grip_key: h0 + (h1 - h0) * u},
+                loaded=loaded,
+            )
 
 
 def _select_obstacle_free_approach(
@@ -550,32 +604,87 @@ def _lift_with_ceiling_protection(
     lift_delta: float = LIFT_UP,
     hold_n: int = 36,
 ):
-    """Raise via lift column first; if lift hits LIFT_LIMITS ceiling, complete remaining height with arm IK."""
+    """Raise via lift column first; if column hits ceiling or physically jams, finish remaining lift via arm IK."""
     arm = sess.arms[idx]
+    z_before = float(arm.grasp_point()[2])
+    cur_lift = float(sess.cur_lift[0])
     desired_lift = float(lift_grasp[0]) + float(lift_delta)
     clamped_lift = float(np.clip(desired_lift, pbs.LIFT_LIMITS[0, 0], pbs.LIFT_LIMITS[0, 1]))
+    col_dz = max(0.0, clamped_lift - cur_lift)
     residual_z = max(0.0, desired_lift - clamped_lift)
+    steps_col = max(int(hold_n), int(np.ceil(max(col_dz, 0.01) / 0.0024)))
     yield from sess.hold_steps(
-        hold_n,
+        steps_col,
         waist=waist_target,
         lift=np.array([clamped_lift], dtype=np.float64),
         loaded={arm.arm_key: True},
     )
-    if residual_z > 0.008:
-        cur_pt = arm.grasp_point()
+    cur_pt = arm.grasp_point()
+    actual_dz = float(cur_pt[2]) - z_before
+    rem_z = max(residual_z, float(lift_delta) - max(0.0, actual_dz))
+    if rem_z > 0.010:
+        # Cap single arm-IK fallback lift so we stay well within arm workspace
+        arm_dz = float(min(rem_z, float(lift_delta) + 0.02))
         yield from sess.move_arm(
             idx,
-            cur_pt + np.array([0.0, 0.0, residual_z], dtype=np.float64),
+            cur_pt + np.array([0.0, 0.0, arm_dz], dtype=np.float64),
             hand_rot,
-            steps=max(12, int(round(residual_z / 0.006))),
+            steps=max(16, int(np.ceil(arm_dz / 0.0025))),
             loaded=True,
         )
+
+
+def _preposition_torso(
+    sess: _WujiWholeBodySession,
+    waist_target: np.ndarray,
+    lift_target: np.ndarray,
+    idle_idx: int | None = None,
+):
+    """Settle waist/lift FIRST so arm IK runs on a stationary base, while tucking any idle arm out of FOV."""
+    w0, l0 = sess.cur_waist.copy(), sess.cur_lift.copy()
+    w1 = np.asarray(waist_target, dtype=np.float64)
+    l1 = np.asarray(lift_target, dtype=np.float64).reshape(1)
+    dl = float(abs(float(l1[0]) - float(l0[0])))
+    dw = float(np.max(np.abs(w1 - w0)))
+
+    q_idle0 = q_idle1 = None
+    idle_key = None
+    dq_idle = 0.0
+    if idle_idx is not None and 0 <= int(idle_idx) < len(sess.arms):
+        idle_arm = sess.arms[int(idle_idx)]
+        idle_key = idle_arm.arm_key
+        idle_side = "left" if "left" in idle_key else "right"
+        q_idle0 = sess.q[idle_key].copy()
+        arm_lim = getattr(sess, "arm_limits", {}).get(idle_key)
+        q_idle1 = idle_arm_park_q(idle_side, arm_lim)
+        dq_idle = float(np.max(np.abs(q_idle1 - q_idle0)))
+
+    if dl > 0.003 or dw > 0.01 or dq_idle > 0.04:
+        n = max(20, int(np.ceil(dl / 0.0024)), int(np.ceil(dw / 0.011)), int(np.ceil(dq_idle / 0.045)))
+        for i in range(1, n + 1):
+            u = pbs.smoothstep(i / n)
+            q_map = {idle_key: q_idle0 + (q_idle1 - q_idle0) * u} if idle_key is not None else None
+            yield from sess.emit(q_map=q_map, waist=w0 + (w1 - w0) * u, lift=l0 + (l1 - l0) * u)
+
+
+def _reuse_or_create_session(
+    env: Any,
+    reaches: list[np.ndarray],
+    sess: _WujiWholeBodySession | None,
+) -> _WujiWholeBodySession:
+    """Reuse an existing `_WujiWholeBodySession` (preserving WholeBodyLimiter continuity) or create a new one."""
+    if sess is None:
+        return _WujiWholeBodySession(env, reaches)
+    for arm, reach in zip(sess.arms, reaches):
+        arm.REACH = np.asarray(reach, dtype=np.float64)
+    return sess
 
 
 def wuji_pick_anything_actions(
     env: Any,
     primitive: str | None = None,
     info_out: dict[str, Any] | None = None,
+    sess: _WujiWholeBodySession | None = None,
 ):
     """Yield 57D wholebody actions for g1d_pick_anything with Wuji Hand 2.1 hands."""
     plan = _grasp_plan(env, primitive=primitive)
@@ -589,7 +698,7 @@ def wuji_pick_anything_actions(
         else:
             _, idle_reach = side_grasp(-1.0 if side == "left" else 1.0, R_REF)
             reaches.append(idle_reach)
-    sess = _WujiWholeBodySession(env, reaches)
+    sess = _reuse_or_create_session(env, reaches, sess)
     idx = sess.by_side[plan["side"]]
     arm = sess.arms[idx]
 
@@ -598,13 +707,13 @@ def wuji_pick_anything_actions(
     waist_lifted = np.array([waist_grasp[0], min(waist_grasp[1], pbs.WAIST_PITCH_POUR)], dtype=np.float64)
 
     start = plan["grip"] - float(plan.get("slide", SLIDE)) * plan["palm_in"]
+    idle_idx = sess.by_side.get("right" if plan["side"] == "left" else "left")
+    yield from _preposition_torso(sess, waist_grasp, lift_grasp, idle_idx=idle_idx)
     yield from sess.move_arm(
         idx,
         start + np.array([0.0, 0.0, HOVER]),
         plan["hand_rot"],
         hand_q=pre_q,
-        waist=waist_grasp,
-        lift=lift_grasp,
         steps=45,
     )
     yield from sess.move_arm(idx, start, plan["hand_rot"], hand_q=pre_q, steps=24)
@@ -621,8 +730,11 @@ def wuji_place_anything_actions(
     kind: str = "support",
     primitive: str | None = None,
     info_out: dict[str, Any] | None = None,
+    sess: _WujiWholeBodySession | None = None,
 ):
     """Yield 57D wholebody actions for g1d_place_anything (support) or g1d_put_anything_in (container)."""
+    from scripts.g1d import affordance_dexhand as dex_plan
+
     plan = _grasp_plan(env, primitive=primitive)
     _populate_info(info_out, plan)
     robots = [r for r in env.robot_manager.robot_list if r.type == "target"]
@@ -634,7 +746,7 @@ def wuji_place_anything_actions(
         else:
             _, idle_reach = side_grasp(-1.0 if side == "left" else 1.0, R_REF)
             reaches.append(idle_reach)
-    sess = _WujiWholeBodySession(env, reaches)
+    sess = _reuse_or_create_session(env, reaches, sess)
     idx = sess.by_side[plan["side"]]
     arm = sess.arms[idx]
 
@@ -643,13 +755,13 @@ def wuji_place_anything_actions(
     waist_carry = np.array([sess.waist0[0], min(waist_grasp[1], pbs.WAIST_PITCH_POUR)], dtype=np.float64)
 
     start = plan["grip"] - float(plan.get("slide", SLIDE)) * plan["palm_in"]
+    idle_idx = sess.by_side.get("right" if plan["side"] == "left" else "left")
+    yield from _preposition_torso(sess, waist_grasp, lift_grasp, idle_idx=idle_idx)
     yield from sess.move_arm(
         idx,
         start + np.array([0.0, 0.0, HOVER]),
         plan["hand_rot"],
         hand_q=pre_q,
-        waist=waist_grasp,
-        lift=lift_grasp,
         steps=45,
     )
     yield from sess.move_arm(idx, start, plan["hand_rot"], hand_q=pre_q, steps=24)
@@ -659,21 +771,26 @@ def wuji_place_anything_actions(
     yield from sess.hold_steps(8, loaded={arm.arm_key: True})
     yield from _lift_with_ceiling_protection(sess, idx, plan["hand_rot"], waist_carry, lift_grasp, LIFT_UP, hold_n=34)
 
-    place_pt, hover_z, rec_z = _center_biased_receptacle_target(env, kind, plan["grip_up"])
-    waist_place, lift_place = xas.compute_wholebody_grasp_pose(rec_z, place_pt[:2], sess.waist0)
-    above_rec = np.array([place_pt[0], place_pt[1], hover_z], dtype=np.float64)
-    yield from sess.move_arm(idx, above_rec, plan["hand_rot"], loaded=True)
-    yield from sess.move_arm(idx, place_pt, plan["hand_rot"], waist=waist_place, lift=lift_place, steps=36, loaded=True)
-    yield from sess.hold_steps(8, loaded={arm.arm_key: True})
-
-    cur_h = sess.h[arm.grip_key].copy()
-    for h_t in pbs.interp_hand(cur_h, pre_q, 14):
-        yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: False})
-    for h_t in pbs.interp_hand(pre_q, open_q, 14):
-        yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: False})
-    # Retreat vertically FIRST to clear receptacle walls and distractors cleanly
-    yield from sess.move_arm(idx, above_rec, plan["hand_rot"], hand_q=open_q, steps=28, loaded=False)
-    yield from sess.hold_steps(35, loaded={arm.arm_key: False})
+    cur_w_pos, cur_w_rot = arm.pose()
+    live_pos, _, live_half_h = dex_plan._live_object_half_height(env, plan["ext"])
+    yield from dex_plan._carry_place_and_release(
+        env,
+        sess,
+        idx,
+        arm,
+        cur_w_rot,
+        cur_w_pos - live_pos,
+        live_half_h,
+        kind,
+        pre_q,
+        open_q,
+        False,
+        plan["palm_in"],
+        hand_side=plan["side"],
+        obj_ext=plan["ext"],
+        table_z=plan["bottom"],
+        start_obj_rot=plan["rot"],
+    )
 
 
 def wuji_put_anything_in_actions(
@@ -689,6 +806,7 @@ def wuji_handover_anything_actions(
     env: Any,
     primitive: str | None = None,
     info_out: dict[str, Any] | None = None,
+    sess: _WujiWholeBodySession | None = None,
 ):
     """Yield 57D wholebody bimanual handover actions for g1d_handover_anything with Wuji Hand 2.1 hands."""
     centre, rot, ext, bottom, _mass = xas._target_geometry(env)
@@ -701,7 +819,7 @@ def wuji_handover_anything_actions(
 
     robots = [r for r in env.robot_manager.robot_list if r.type == "target"]
     reaches = [g_plan["reach"] if ("left" in r.arm_name) == (giver_side == "left") else t_plan["reach"] for r in robots]
-    sess = _WujiWholeBodySession(env, reaches)
+    sess = _reuse_or_create_session(env, reaches, sess)
     g_idx = sess.by_side[giver_side]
     t_idx = sess.by_side[taker_side]
     g_arm, t_arm = sess.arms[g_idx], sess.arms[t_idx]
@@ -718,13 +836,12 @@ def wuji_handover_anything_actions(
 
     g_grip = ho_plan["g_grip"]
     g_start = g_grip - SLIDE * g_plan["palm_in"]
+    yield from _preposition_torso(sess, waist_grasp, lift_grasp, idle_idx=t_idx)
     yield from sess.move_arm(
         g_idx,
         g_start + np.array([0.0, 0.0, HOVER]),
         g_plan["hand_rot"],
         hand_q=g_pre,
-        waist=waist_grasp,
-        lift=lift_grasp,
         steps=45,
     )
     yield from sess.move_arm(g_idx, g_start, g_plan["hand_rot"], hand_q=g_pre, steps=24)
@@ -765,6 +882,7 @@ def wuji_handover_anything_actions(
         yield from sess.emit(h_map={g_arm.grip_key: h_t}, loaded={t_arm.arm_key: True})
     g_retreat = g_ho_pt - (SLIDE + 0.07) * g_plan["palm_in"]
     yield from sess.move_arm(g_idx, g_retreat, ho_plan["g_ho_rot"], hand_q=g_open, steps=24, loaded=False)
+    yield from sess.park_arm(g_idx, hand_q=g_open, steps=32, loaded={t_arm.arm_key: True})
 
     place_pt, hover_z, rec_z = _center_biased_receptacle_target(env, "support", ho_plan["taker_grip_up"])
     waist_place, lift_place = xas.compute_wholebody_grasp_pose(rec_z, place_pt[:2], sess.waist0)

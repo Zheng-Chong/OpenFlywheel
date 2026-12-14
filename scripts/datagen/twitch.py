@@ -29,6 +29,85 @@ LEROBOT_ARM_SLICES = {
     "left_arm_joint_state": slice(0, 7),
     "right_arm_joint_state": slice(8, 15),
 }
+ARM_DOF = 7
+
+
+def _flatten_feature_names(raw: object) -> list[str]:
+    if not isinstance(raw, list) or not raw:
+        return []
+    if len(raw) == 1 and isinstance(raw[0], list):
+        raw = raw[0]
+    if all(isinstance(x, str) for x in raw):
+        return list(raw)
+    return []
+
+
+def _find_arm_slice_from_names(names: list[str], side: str, arm_dof: int = ARM_DOF) -> slice | None:
+    """Resolve the contiguous `arm_dof`-DOF arm slice for `side` ('left'|'right') from LeRobot feature names."""
+    expected = [f"{side}_joint_{i}" for i in range(arm_dof)]
+    try:
+        start = names.index(expected[0])
+    except ValueError:
+        start = -1
+    if start >= 0 and names[start : start + arm_dof] == expected:
+        return slice(start, start + arm_dof)
+
+    # Named URDF joints (e.g. left_shoulder_pitch_joint .. left_wrist_yaw_joint)
+    arm_tokens = ("shoulder", "elbow", "wrist")
+    arm_indices = [
+        idx for idx, n in enumerate(names) if n.startswith(f"{side}_") and any(tok in n for tok in arm_tokens)
+    ]
+    if len(arm_indices) == arm_dof and arm_indices == list(range(arm_indices[0], arm_indices[0] + arm_dof)):
+        return slice(arm_indices[0], arm_indices[0] + arm_dof)
+    return None
+
+
+def resolve_lerobot_arm_slices(
+    info: dict | None,
+    state_dim: int,
+    *,
+    root: Path | None = None,
+) -> dict[str, slice]:
+    """Resolve left/right 7-DOF arm slices from LeRobot `meta/info.json` feature names (16D/19D/57D/61D/...)."""
+    if state_dim < 15:
+        raise ValueError(f"Expected >= 15 state dims for dual-arm G1-D, got {state_dim} in {root or '<dataset>'}")
+
+    feats = info.get("features") if isinstance(info, dict) else None
+    st_raw = (feats.get("observation.state") or {}).get("names") if isinstance(feats, dict) else None
+    ac_raw = (feats.get("action") or {}).get("names") if isinstance(feats, dict) else None
+    st_names = _flatten_feature_names(st_raw)
+    ac_names = _flatten_feature_names(ac_raw)
+
+    if st_names:
+        if len(st_names) != state_dim:
+            raise ValueError(
+                f"observation.state names length ({len(st_names)}) != state dim ({state_dim}) in {root or '<dataset>'}"
+            )
+        left_sl = _find_arm_slice_from_names(st_names, "left")
+        right_sl = _find_arm_slice_from_names(st_names, "right")
+        if left_sl is None or right_sl is None:
+            raise ValueError(
+                f"Cannot locate 7-DOF left/right arm slices in observation.state names ({state_dim}D) "
+                f"in {root or '<dataset>'}"
+            )
+        if ac_names:
+            ac_left = _find_arm_slice_from_names(ac_names, "left")
+            ac_right = _find_arm_slice_from_names(ac_names, "right")
+            if ac_left != left_sl or ac_right != right_sl:
+                raise ValueError(
+                    f"action arm slices ({ac_left}, {ac_right}) != observation.state slices ({left_sl}, {right_sl}) "
+                    f"in {root or '<dataset>'}"
+                )
+        return {"left_arm_joint_state": left_sl, "right_arm_joint_state": right_sl}
+
+    if state_dim in (16, 19):
+        return dict(LEROBOT_ARM_SLICES)
+
+    raise ValueError(
+        f"Cannot resolve arm slices for {state_dim}D dataset without feature names in meta/info.json: "
+        f"{root or '<dataset>'}"
+    )
+
 
 REASON_KINDS = (
     ("rev_burst_max", "rev_burst"),
@@ -210,7 +289,8 @@ def scan_lerobot(
 
     root = Path(root)
     info_path = root / "meta" / "info.json"
-    fps = float(json.loads(info_path.read_text()).get("fps", 30)) if info_path.is_file() else 30.0
+    info = json.loads(info_path.read_text()) if info_path.is_file() else {}
+    fps = float(info.get("fps", 30)) if isinstance(info, dict) else 30.0
     pq_files = sorted(root.glob("data/chunk-*/file-*.parquet"))
     if not pq_files:
         raise FileNotFoundError(f"No parquet files under {root / 'data'}")
@@ -231,6 +311,7 @@ def scan_lerobot(
         starts = np.flatnonzero(np.r_[True, ep_sorted[1:] != ep_sorted[:-1]])
         ends = np.r_[starts[1:], len(order)]
 
+    arm_slices: dict[str, slice] | None = None
     flagged: list[dict] = []
     by_reason: Counter[str] = Counter()
     for begin, end in zip(starts, ends):
@@ -238,11 +319,11 @@ def scan_lerobot(
         ep = int(ep_sorted[begin])
         state = np.stack(st_all[rows])
         action = np.stack(ac_all[rows])
-        if state.shape[1] < 15:
-            raise ValueError(f"Expected >= 15 state dims for dual-arm G1-D, got {state.shape[1]} in {root}")
+        if arm_slices is None:
+            arm_slices = resolve_lerobot_arm_slices(info, int(state.shape[1]), root=root)
         arms = {
             key: arm_twitch_metrics(state[:, sl], action[:, sl], fps, window_s=window_s, rev_speed=rev_speed)
-            for key, sl in LEROBOT_ARM_SLICES.items()
+            for key, sl in arm_slices.items()
         }
         reasons = twitch_reasons(
             arms,
@@ -277,6 +358,7 @@ def scan_lerobot(
         "dataset": root.name,
         "episodes": total,
         "fps": fps,
+        "arm_slices": {k: [sl.start, sl.stop] for k, sl in (arm_slices or LEROBOT_ARM_SLICES).items()},
         "thresholds": {
             "window_s": window_s,
             "rev_speed": rev_speed,
@@ -294,16 +376,31 @@ def scan_lerobot(
     }
 
 
+def _coerce_ep_index(value: object, source: object) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"Boolean value {value!r} is not a valid episode index in {source}")
+    if isinstance(value, float):
+        raise ValueError(f"Float value {value!r} is not a valid episode index in {source}")
+    idx = int(value)
+    if idx < 0:
+        raise ValueError(f"Negative episode index {idx} is not valid in {source}")
+    return idx
+
+
 def load_excluded_indices(path: Path) -> set[int]:
-    """Load excluded episode indices from a twitch scan report JSON or a plain JSON integer list."""
+    """Load excluded episode indices from OpenWAM meta/excluded_episodes.json, scan reports, or plain int lists."""
     raw = json.loads(Path(path).read_text())
     if isinstance(raw, list):
-        return {int(x) for x in raw}
+        return {_coerce_ep_index(x, path) for x in raw}
     if isinstance(raw, dict):
-        if isinstance(raw.get("excluded_episode_indices"), list):
-            return {int(x) for x in raw["excluded_episode_indices"]}
-        if isinstance(raw.get("excluded"), list):
-            return {int(x) for x in raw["excluded"]}
+        for key in ("episode_indices", "excluded_episode_indices", "excluded"):
+            if isinstance(raw.get(key), list):
+                return {_coerce_ep_index(x, path) for x in raw[key]}
+        if isinstance(raw.get("records"), list) and "dropped" in raw:
+            raise ValueError(
+                f"Unrecognized exclusion list format in {path}: appears to be a pre-export raw-path audit log "
+                f"('dropped'/'records'), not an exported LeRobot episode-index list"
+            )
     raise ValueError(f"Unrecognized exclusion list format in {path}")
 
 

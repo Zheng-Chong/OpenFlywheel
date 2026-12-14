@@ -106,7 +106,14 @@ def sample_camera_pose(camera_name, camera_config, random_config, offset=None, u
 
 def layout_offset(layout_offsets, env_id, camera_name):
     offsets = layout_offsets or []
-    return (offsets[env_id] or {}).get(camera_name) if env_id < len(offsets) else None
+    if env_id < 0 or env_id >= len(offsets):
+        return None
+    env_offsets = offsets[env_id] or {}
+    offset = env_offsets.get(camera_name)
+    if offset is None and camera_name == "cam_head_right":
+        # Preserve rigid stereo head baseline when layouts perturb only cam_head.
+        offset = env_offsets.get("cam_head")
+    return offset
 
 
 def intrinsics(camera_type):

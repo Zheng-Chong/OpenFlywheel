@@ -1,0 +1,21 @@
+robots:
+  - robot_type: arm
+    robot_name: g1d_wuji_hand2_1_with_glove
+    coupled: true
+    need_planner: false
+    # G1-D Blocks studio 54D fixed-base stand (real_scene5 tabletop 0.75-0.81 m).
+    # Arms start lowered/abducted outside stereo cam_head FOV in a natural ready posture
+    # so t=0 observations are unobstructed and initial arm motions avoid large wind-ups.
+    default_root_pos: [0.0, -0.73, 0.1115]
+    default_root_rot: [0.707, 0, 0, 0.707]
+    init_joint_pos:
+      LZ_mt_Joint: 0.035
+      LZ_it_Joint: 0.035
+      left_shoulder_pitch_joint: 0.75
+      right_shoulder_pitch_joint: 0.75
+      left_shoulder_roll_joint: 0.60
+      right_shoulder_roll_joint: -0.60
+      left_shoulder_yaw_joint: 0.65
+      right_shoulder_yaw_joint: -0.65
+      left_elbow_joint: -0.20
+      right_elbow_joint: -0.20

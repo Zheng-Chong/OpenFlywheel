@@ -1886,7 +1886,7 @@ def pick_named_actions(env):
 
 PICK_ANYTHING_LIFT = 0.13  # m above the grasp
 # m of a tall object above the grip point: at Robot's 3 cm the knuckles behind the 60 deg pads pressed 10 cm pegs and
-# bottles over on the way down (5090-2, 11-11)
+# bottles over on the way down (gpu-node, 11-11)
 PICK_ANYTHING_DEPTH = 0.012
 
 

@@ -27,6 +27,7 @@ class AuroraObservationMixin:
 
 class G1DAuroraLeft(AuroraObservationMixin, G1DLeft):
     asset_name = "g1d_aurora_lite_ws"
+    mobile_base = False
 
 
 class G1DAuroraRight(AuroraObservationMixin, G1DRight):

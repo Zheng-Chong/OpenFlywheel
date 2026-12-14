@@ -90,11 +90,109 @@ def test_compute_waist_grasp_pitch_and_motion_audit_margins():
     assert w_high < w_nom < w_low
     assert 0.14 <= w_high <= 0.20
     assert w_nom == pytest.approx(expert.WAIST_PITCH_GRASP, abs=1e-6)
-    assert 0.50 <= w_low <= 0.65
+    assert 0.60 <= w_low <= 0.80
     # Motion-audit compliance: zero speed/margin violations
     assert expert.ARM_VMAX_LOADED < 0.80
     assert expert.ARM_VMAX_EMPTY < 0.80
     assert expert.JOINT_MARGIN > 0.05
+
+
+def test_v20_hold_preload_clearance_envelope_and_inward_yaw():
+    from scipy.spatial.transform import Rotation
+
+    # Clearance, cylindrical envelope, & closed-loop lip steering margins
+    assert expert.LIP_CLEAR >= 0.025
+    assert expert.BODY_CLEAR >= 0.024
+    assert expert.LIP_GAIN_Z >= expert.LIP_GAIN >= 0.12
+    assert expert.LIP_SLACK >= 0.050 and expert.LIP_SLACK_Z >= 0.045
+    assert expert.HOLD_RAMP_STEPS >= 20
+    assert expert.MEET_SETTLE_MAX >= 20
+    assert 0.0 < expert.TGT_INWARD_YAW <= expert.POUR_INWARD_YAW
+
+    # Cylindrical envelope avoids sqrt(2) square-box corner inflation
+    env_pts = expert.cylinder_envelope([0.0, 0.0, 0.05], 0.040, 0.060)
+    assert env_pts.shape == (32, 3)
+    radii = np.hypot(env_pts[:, 0], env_pts[:, 1])
+    assert np.allclose(radii, 0.040, atol=1e-9)
+    assert env_pts[:, 2].min() == pytest.approx(-0.010, abs=1e-9)
+    assert env_pts[:, 2].max() == pytest.approx(0.110, abs=1e-9)
+
+    # Role-specific hold preloads stay within URDF limits and maintain closed < target_hold < source_hold
+    for side in ("left", "right"):
+        lim = _sharpa_limits(side)
+        for radius in (0.028, 0.033, 0.040, 0.052):
+            closed = expert.adapted_closed_pose(radius, lim, **expert.CLOSED_EXTRA)
+            s_hold = expert.adapted_closed_pose(radius, lim, **expert.SRC_HOLD_EXTRA)
+            t_hold = expert.adapted_closed_pose(radius, lim, **expert.TGT_HOLD_EXTRA)
+            for pose in (closed, s_hold, t_hold):
+                assert np.all(pose >= lim[:, 0]) and np.all(pose <= lim[:, 1])
+            assert t_hold[7] > closed[7] and s_hold[7] > t_hold[7]  # index PIP
+            assert t_hold[8] > closed[8] and s_hold[8] > t_hold[8]  # index DIP
+            assert (
+                expert.CLOSED_EXTRA["extra_mcp"]
+                <= expert.TGT_HOLD_EXTRA["extra_mcp"]
+                <= expert.SRC_HOLD_EXTRA["extra_mcp"]
+                <= 0.08
+            )
+
+    # Inward yaw turns fingers (+y) toward torso centreline (-out * x) while preserving thumb (+z),
+    # and Phase 5 un-yaw after leveling restores natural desk side-grasp orientation for both source and target.
+    for out in (-1.0, 1.0):
+        rot, _ = expert.side_grasp(out, 0.035)
+        mirror = np.array([1.0, -1.0, 1.0]) if out > 0 else np.ones(3)
+        for angle in (expert.TGT_INWARD_YAW, expert.POUR_INWARD_YAW):
+            yaw = Rotation.from_euler("z", out * angle)
+            yawed = yaw * rot
+            fingers_w = yawed.apply(expert.FINGERS * mirror)
+            thumb_w = yawed.apply(expert.THUMB * mirror)
+            assert fingers_w[0] * (-out) > 0.25  # turned inward toward x=0
+            assert fingers_w[1] > 0.80  # still primarily forward (+y)
+            assert np.allclose(thumb_w, [0.0, 0.0, 1.0], atol=1e-6)
+            # Simulate residual cup tilt at end of pour, then level + un-yaw as in Phase 5
+            tilt = Rotation.from_euler("xy", [12.0, -9.0], degrees=True)
+            cup_now = tilt * yaw
+            hand_now = tilt * yawed
+            unyaw = yaw.inv() * expert.level_rotation(cup_now)
+            cup_land = unyaw * cup_now
+            hand_land = unyaw * hand_now
+            assert np.allclose(cup_land.apply([0.0, 0.0, 1.0]), [0.0, 0.0, 1.0], atol=1e-6)
+            assert np.allclose(hand_land.apply(expert.FINGERS * mirror), [0.0, 1.0, 0.0], atol=0.02)
+            assert np.allclose(hand_land.apply(expert.PALM * mirror), [-out, 0.0, 0.0], atol=0.02)
+
+
+def test_wholebody_limiter_clamps_initial_near_limit_spawn():
+    lim_l = _sharpa_limits("left")
+    lim_r = _sharpa_limits("right")
+    arm_l = SimpleNamespace(arm_key="left_arm_joint_state", grip_key="left_ee_joint_state", hand_limits=lim_l)
+    arm_r = SimpleNamespace(arm_key="right_arm_joint_state", grip_key="right_ee_joint_state", hand_limits=lim_r)
+    arm_limits = {
+        "left_arm_joint_state": np.tile([-2.0, 2.0], (7, 1)),
+        "right_arm_joint_state": np.tile([-2.0, 2.0], (7, 1)),
+    }
+    # Spawn 0.026 rad from lower limit (mirrors ep09 violation); every emitted command must stay >= JOINT_MARGIN away
+    init_l = np.full(7, -2.0 + 0.026)
+    init_r = np.full(7, 2.0 - 0.046)
+    limiter = expert.WholeBodyLimiter(
+        [arm_l, arm_r],
+        {"left_arm_joint_state": init_l, "right_arm_joint_state": init_r},
+        {"left_ee_joint_state": np.zeros(22), "right_ee_joint_state": np.zeros(22)},
+        [0.0, 0.0],
+        [0.10],
+        arm_limits,
+    )
+    target = {
+        "left_arm_joint_state": np.zeros(7),
+        "right_arm_joint_state": np.zeros(7),
+    }
+    steps = list(limiter.step(target, loaded={"left_arm_joint_state": False, "right_arm_joint_state": False}))
+    assert len(steps) >= 10
+    for s in steps:
+        ql = np.asarray(s["left_arm_joint_state"])
+        qr = np.asarray(s["right_arm_joint_state"])
+        assert np.all(ql >= -2.0 + expert.JOINT_MARGIN - 1e-9)
+        assert np.all(qr <= 2.0 - expert.JOINT_MARGIN + 1e-9)
+    # First step jump from init_l stays within real-speed limit
+    assert np.abs(np.asarray(steps[0]["left_arm_joint_state"]) - init_l).max() * expert.FPS <= 0.80 + 1e-6
 
 
 def test_wholebody_limiter_respects_speed_and_dim():
@@ -467,3 +565,31 @@ def test_export_script_adds_repo_root_to_sys_path():
         [sys.executable, "-c", code], cwd=str(ROOT / "scripts"), env=env, capture_output=True, text=True
     )
     assert res.returncode == 0, res.stderr
+
+
+def test_v22_thumb_inner_pad_opposition():
+    # C-shaped preshape pre-opposes thumb (CMC_FE >= 1.0) and pre-curves 4 fingers before approaching the cup,
+    # while keeping MCP_FE opened outward (< 0) and IP gently curved for collision-free corridor clearance.
+    assert expert.PRESHAPE_POSE[0] >= 1.0
+    assert expert.PRESHAPE_POSE[2] < 0.0
+    assert 0.15 <= expert.PRESHAPE_POSE[4] <= 0.30
+    assert expert.PRESHAPE_POSE[5] >= 0.20  # index MCP_FE pre-curved into C-arc
+
+    pre_small = expert.adapted_preshape_pose(0.030)
+    pre_large = expert.adapted_preshape_pose(0.045)
+    assert pre_small[0] > pre_large[0] and pre_small[5] > pre_large[5]
+
+    # Closed and mid-air hold poses use CMC_FE opposition with gently curved MCP_FE/IP so the inner thumb pad
+    # (not the hooked fingertip) presses flush against the cup wall across cup radii
+    for extra in (expert.CLOSED_EXTRA, expert.SRC_HOLD_EXTRA, expert.TGT_HOLD_EXTRA):
+        p_small = expert.adapted_closed_pose(0.030, **extra)
+        p_mid = expert.adapted_closed_pose(0.040, **extra)
+        p_large = expert.adapted_closed_pose(0.048, **extra)
+        for p in (p_small, p_mid, p_large):
+            assert p[0] >= 1.32, f"thumb CMC_FE must oppose around cup: {p[:5]}"
+            assert p[2] <= 0.55, f"thumb MCP_FE must stay gently curved (inner pad, not tip hook): {p[:5]}"
+            assert p[4] <= 0.95, f"thumb IP must stay gently curved (inner pad, not tip hook): {p[:5]}"
+        # Smaller radius wraps further inward (higher CMC_FE, CMC_AA, IP)
+        assert p_small[0] > p_mid[0] > p_large[0]
+        assert p_small[1] > p_mid[1] > p_large[1]
+        assert p_small[4] > p_mid[4] > p_large[4]

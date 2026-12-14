@@ -1,6 +1,7 @@
 {
   "input_sha256.json": "985f45f29e4373dd3e552be77bd8493eeeff32b4ff0b505912b367797863ac8d",
   "left_robot_config.yml": "a773212d3ad897f4fffd9b5bc39dd32b71cb75e86fcc90f0ee5f5480e468d5c0",
+  "meshes/adapter/wuji_bridge_flange_13mm.STL": "c0a6f29600df25eb3ae6c9222f1fe361db85b8dca05af557dd326fdc03bc1df0",
   "meshes/g1d/m_005fb67fbd3e_head_link.STL": "005fb67fbd3eff94aa8bf4a6e83238174e9f91b6721f7111594322f223724411",
   "meshes/g1d/m_031fb6edebed_LZ_it_Link.STL": "031fb6edebed09abb62fcff327bfaaa22ab0488e61e252bc5c82581106c7e35d",
   "meshes/g1d/m_10c28c57b042_LZ_ot_Link.STL": "10c28c57b042263080dcf5b508da7142f156c6d3e696fc8a0bc59ded81287910",
@@ -132,8 +133,8 @@
   "meshes/right/m_ece3f36af8ed_r_wrist.STL": "ece3f36af8ed61079d0061dd9d9b11e5eae76ce9640287d0975c1522f8731fc6",
   "meshes/right/m_f57f246a820a_r_thumb_distal.STL": "f57f246a820aac32a693e86f3dd418912ccc37cc434ac5db841270c095f6a135",
   "meshes/right/m_ff116b0393b9_r_pinky_proximal_cover.STL": "ff116b0393b9a0728e10d07796e92f65334d819b3171a6bd63dbd9b3eba9a07d",
-  "model_contract.json": "a64e7a498b6f5e686aadd77adbff86dc24c65486c7f3c2dba4bb426cad6fa072",
+  "model_contract.json": "2e9933959da4b9f824d87a5e201fd526323e5a8502677ba6091d3a03bb754aa6",
   "right_robot_config.yml": "cd32e32493e31821a87b1cd99cae7d6b2e1a719d3524373ca9284fca393128b0",
-  "robot.urdf": "025b3c563316afd79a1f6fff4f556a4d4b2cb668f8f80f291d07b68780de5c01",
+  "robot.urdf": "6dd4a9962c4f733ee8c26535854dc80db7f81d3a698341d776067194c149901a",
   "vendor_dynamics.json": "b648bb62eefee533704c20557e71889acb0c8514c9a3b78e90bcd160597e4aa5"
 }

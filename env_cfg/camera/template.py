@@ -47,7 +47,7 @@ DEX1_RGB = {
     "vertical_aperture": 16.107,
     "clipping_range": (0.01, 10.0),
 }
-# Calibrated cameras of the G1-D JiuHuaShan (g1_d_jiuhuashan, Assets/Robots/g1d_calib/camera_setup_ours.json):
+# Calibrated cameras of the G1-D real-robot calibration asset (Assets/Robots/g1d_calib/camera_setup_ours.json):
 # checkerboard K plus the identified wrist autofocus delta (fx valid at 0.2-0.4 m); the principal point is set
 # through the aperture offsets (camera_manager.py); distortion is not modelled (compare with undistorted frames).
 G1D_CALIB_HEAD_LEFT = {  # fx 279.32, fy 279.875, cx 314.997, cy 234.187 px

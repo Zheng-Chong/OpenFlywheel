@@ -1,0 +1,44 @@
+# OpenFlywheel Real2Sim reference recipe: Rigid/basket/00000
+# Spec: 358 x 253 x 96 mm (measured), 266 g, cream PP perforated storage basket with grey grips.
+# Coordinate system: Z-up, mm (auto-converted to Y-up metres in GLB, then Z-up centred metres by sculta_to_usd.py).
+# Compatible with Sculta CLI v0.4.6 (--scene --strict --critique).
+
+units("mm")
+
+L = 358.0
+W = 253.0
+H = 96.0
+T = 2.6
+FZ = 3.0
+LIP_H = 7.0
+LIP_OUT = 3.5
+GRIP_L = 74.0
+GRIP_H = 16.0
+GRIP_T = LIP_OUT + T
+
+# Outer basket body: rounded rectangular wall + rolled rim lip, hollow interior
+_body_box = box(L - 2.0 * LIP_OUT, W - 2.0 * LIP_OUT, H) | bevel(vertical, 24.0, segs=6) | align_z0(0.0)
+_rim_lip = box(L, W, LIP_H) | bevel(vertical, 26.0, segs=6) | align_z0(H - LIP_H)
+_outer_shell = _body_box | add(_rim_lip)
+
+# Inner cavity subtracted to form open-top hollow basket (floor thickness = FZ + T = 5.6 mm)
+_cavity = box(L - 2.0 * LIP_OUT - 2.0 * T, W - 2.0 * LIP_OUT - 2.0 * T, H) | bevel(vertical, 21.0, segs=6) | align_z0(FZ + T)
+
+# Floor perforation grid (9 x 7 = 63 through-holes across bottom)
+_floor_row = cyl(3.0, FZ + T + 4.0, segs=12) | move(-104.0, 0.0, (FZ + T) / 2.0) | array(9, (26.0, 0.0, 0.0))
+_floor_holes = _floor_row | move(0.0, -72.0, 0.0) | array(7, (0.0, 24.0, 0.0))
+
+# Side hand slots cut through both +/-X short ends (z in [60, 80], y in [-33, 33])
+_slot_pos = box(40.0, 66.0, 20.0) | move((L - 2.0 * LIP_OUT) / 2.0, 0.0, H - GRIP_H - 10.0)
+_slot_neg = box(40.0, 66.0, 20.0) | move(-(L - 2.0 * LIP_OUT) / 2.0, 0.0, H - GRIP_H - 10.0)
+
+# Rim notches on both +/-X short ends (z in [80, 96], y in [-37, 37]) to seat flush top-rim grip inserts
+_notch_pos = box(GRIP_T + 10.0, GRIP_L, GRIP_H + 4.0) | move(L / 2.0 - GRIP_T / 2.0 + 5.0, 0.0, H - GRIP_H / 2.0 + 2.0)
+_notch_neg = box(GRIP_T + 10.0, GRIP_L, GRIP_H + 4.0) | move(-(L / 2.0 - GRIP_T / 2.0 + 5.0), 0.0, H - GRIP_H / 2.0 + 2.0)
+
+model = _outer_shell | cut(_cavity) | cut(_floor_holes) | cut(_slot_pos) | cut(_slot_neg) | cut(_notch_pos) | cut(_notch_neg) | mat("BodyPP", color=(0.906, 0.847, 0.675), roughness=0.45)
+
+# Grey rubber handle grip inserts seated flush in the +/-X rim notches above the hand slots,
+# matching the L = 358.0 x W = 253.0 x H = 96.0 mm outer envelope (0 FLOATING_SHELL, 0 PART_INTERSECTION)
+grip_pos = box(GRIP_T, GRIP_L, GRIP_H) | move(L / 2.0 - GRIP_T / 2.0, 0.0, H - GRIP_H / 2.0) | mat("GripPP", color=(0.435, 0.427, 0.451), roughness=0.60)
+grip_neg = box(GRIP_T, GRIP_L, GRIP_H) | move(-(L / 2.0 - GRIP_T / 2.0), 0.0, H - GRIP_H / 2.0) | mat("GripPP", color=(0.435, 0.427, 0.451), roughness=0.60)

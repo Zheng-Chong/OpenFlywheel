@@ -36,8 +36,8 @@ Rigid:
         name: block_tray
         index: [0]
       -
-        name: sand3d_tableware
-        index: [18]
+        name: simready_dishware_plate_a04
+        index: [0]
 
     select_mode:
       nums: 1

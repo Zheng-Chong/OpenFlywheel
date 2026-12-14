@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Photo-fitted paper knife: Rigid/paper_knife/00000 and three colour-only variants.
 
-Source: platform spec re-confirmed by 刘小凡, 2026-10-30 09:37:20.
+Source: platform spec re-confirmed by author, 2026-10-30 09:37:20.
 Measured thickness 17.14 mm; current input revision is checked at build.
 Measured: length 152.88, maximum width 39.44, middle width 32.83, thickness 17.14 mm;
 mass 58.9 g. Other contour/detail coordinates are photo-derived reconstruction

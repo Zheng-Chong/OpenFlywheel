@@ -18,8 +18,8 @@ Rigid:
         name: pen
         index: [4]
       -
-        name: sand3d_tableware
-        index: [64]
+        name: simready_kitchenware_fork_a01
+        index: [0]
 
     select_mode:
       nums: 1
@@ -35,11 +35,11 @@ Rigid:
 
     category:
       -
-        name: sand3d_tableware
-        index: [3]
+        name: simready_dishware_plate_a04
+        index: [0]
       -
-        name: sand3d_tableware
-        index: [18]
+        name: simready_dishware_plastic_tray_a01
+        index: [0]
 
     select_mode:
       nums: 1
