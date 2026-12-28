@@ -9,20 +9,7 @@ import mujoco
 import numpy as np
 import torch
 
-
-def resolve_matching_names(keys, names, preserve_order=False):
-    """isaaclab.utils.string.resolve_matching_names: (indices, names) of `names` fully matching the regexes in `keys`;
-    in `names` order, or in `keys` order with preserve_order. Every key must match."""
-    keys = [keys] if isinstance(keys, str) else list(keys)
-    matches = {k: [i for i, n in enumerate(names) if re.fullmatch(k, n)] for k in keys}
-    missing = [k for k, ids in matches.items() if not ids]
-    if missing:
-        raise ValueError(f"no names match {missing}; available: {names}")
-    if preserve_order:
-        ids = [i for k in keys for i in matches[k]]
-    else:
-        ids = sorted({i for v in matches.values() for i in v})
-    return ids, [names[i] for i in ids]
+from env.backends._common import grid_origins, resolve_matching_names  # noqa: F401
 
 
 def _ids(ids, n):
@@ -287,13 +274,3 @@ class MjScene:
 
     def update(self, dt):
         pass
-
-
-def grid_origins(num_envs, spacing):
-    """IsaacLab's env grid (InteractiveScene, cloner): rows of ceil(sqrt(n)) envs, centred on the world origin."""
-    rows = int(np.ceil(np.sqrt(num_envs)))
-    cols = int(np.ceil(num_envs / rows))
-    ii, jj = np.meshgrid(np.arange(rows), np.arange(cols), indexing="ij")
-    x = -(ii.flatten()[:num_envs] - (rows - 1) / 2) * spacing
-    y = (jj.flatten()[:num_envs] - (cols - 1) / 2) * spacing
-    return np.stack([x, y, np.zeros(num_envs)], axis=1)

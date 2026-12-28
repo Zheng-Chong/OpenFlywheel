@@ -4,6 +4,30 @@ All notable changes to **OpenFlywheel** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), using calendar release tags (`vYYYY.MM.DD`).
 
+## [v2026.12.29] - 2026-12-29
+
+### Added
+- **Unified Multi-Backend Simulation Layer & Asset Compiler**:
+  - Added backend protocol, capability contracts, and registry (`env/backends/{protocol,contracts,registry,_common}.py`, `env/sim_backend.py`) with a new Genesis backend (`env/backends/genesis/`), Isaac Sim adapters (`env/backends/isaacsim/`), and expanded IsaacLab Newton & MuJoCo backends, plus a multi-backend benchmark runner (`scripts/benchmarks/backend_compare.py`, `scripts/prototypes/genesis_5090_spike.py`).
+  - Added lazy content-addressed backend asset compiler & multi-format resolver (`env/assets/{manifest,resolver,compiler}.py`) and backend-neutral robot spec contracts covering all 11 G1-D embodiments (`env/robot_manager/robot_config/{specs,dexhand_spec,_g1d_bake}.py`).
+- **Zero-GIL C++17 Native Acceleration (`src/ofw_native/`)**:
+  - Added `scripts/build_native.sh` and C++17 native modules (`src/ofw_native/_ofw_kin_geom.cpp`, `src/ofw_native/ofw_hash.cpp`) providing zero-GIL URDF FK, batched DLS-IK, BVH-SDF triangle distance queries, and multi-threaded SHA-256 / JPEG validation / mirror hardlink tooling (`tests/test_ofw_native.py`).
+- **Human Physiological Joint Limits, Whole-Body Dexterous Framework & New Manipulation Tasks**:
+  - Added anatomical joint limits and torso-clearance projection (`scripts/dexhands/{human_limits,humanlike_motion,sharpa_table_clearance}.py`), standardized whole-body/fingertip IK & expert framework (`scripts/dexhands/{wholebody_ik,fingertip_ik,wb_control,arm_kin,expert_framework,expert_template}.py`), and G1-D trim meshes across all 8 robot URDFs (`real2sim/robot/*/meshes/g1d_trim/`).
+  - Added Sharpa Wave block manipulation plugins (13 tasks), mobile whole-body block/pour-beans layouts (`scripts/datagen/{blocks_mobile_layouts,pour_beans_mobile_layouts}.py`), beverage row pick/place, pyramid bottle pick, water cup pouring/placing, and GPU cloth towel folding & table wiping (`task/RoboDojo/tasks/g1d_{fold_towel,wipe_table_towel,pick_beverage_row,place_beverage,pick_pyramid_bottle,place_water_cup,pour_water_bottle_cup}.py`, `env/scene_manager/objects/garment_grasp.py`).
+  - Added 19-DoF fixed-base wholebody pour-beans expert (`scripts/datagen/plugins/g1d_pour_beans_plus_wholebody.py`) and side-by-side target decoy recipes (`scripts/datagen/recipes/`).
+- **Lossless 16-bit FFV1 Depth Video, Head LiDAR & Stereo 61-D Policy Eval**:
+  - Upgraded raw HDF5 and LeRobot v3 depth recording/export to lossless 16-bit `ffv1` (`gray16le`, `.mkv`) with default depth capture enabled across camera/env configs (`scripts/datagen/{depth_video,_lerobot_exporter}.py`).
+  - Added Livox Mid-360 head LiDAR simulation (`env/lidar_manager/lidar_manager.py`, `env_cfg/lidar/`, `scripts/g1d/check_head_lidar.py`) and tactile map runtime (`env/observation_manager/tacmap_runtime.py`).
+  - Added 61-D head-stereo WebSocket policy server/client (`scripts/g1d/{serve_ewam_g1d_dex61,remote_policy_dex61}.py`).
+- **Asset Quality Gate, Mesh Optimization & Beverage Asset Builders**:
+  - Added unified 6-rule asset quality auditor (`scripts/objects/audit_asset_library.py`), UV-safe mesh/texture optimizer (`optimize_assets.py`), blindspot/caption/material/deformable repair tools (`fix_blindspot_defects.py`, `fix_captions_audit.py`, `fix_objaverse_materials.py`, `repair_usdcraft_daily_deformable.py`), package layering (`pkg_layering.py`), and beverage bottle/can builders (`make_{fanta_can,genki_bottle,nongfu_green_bottle,capped_full_plastic_bottle,rigid_plastic_bottle}.py`, `sketchfab_soda_cans.py`).
+
+### Changed
+- Refactored `env/environment/` (`sim_config.py`, `task_lifecycle.py`) and `env/reward_manager/` (`_geometry_ops.py`, `_spatial_predicates.py`, `_task_predicates.py`) for cleaner modularity and hot-loop performance.
+- Added symbol-scoped expert release fingerprinting (`scripts/datagen/experts.py`), paired A/B comparison (`paired_ab_compare.py`), and G1-D robot appearance baking (`scripts/g1d/bake_robot_appearance.py`).
+- Upgraded `scripts/embodiments/` with wrist close-up verification renders (`render_wrist_closeups.py`) and frame-mass queries.
+
 ## [v2026.12.14] - 2026-12-14
 
 ### Added

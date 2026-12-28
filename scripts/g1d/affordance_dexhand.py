@@ -451,11 +451,14 @@ def predict_shoulder_base_transform(
     waist_target: Sequence[float],
     *,
     waist_pivot_z_offset: float = 0.28,
+    base_yaw: float = 0.0,
+    waist_pivot_xy: Sequence[float] | None = None,
 ) -> np.ndarray:
     """Predict 4x4 world shoulder base transform after moving `(lift_now, waist_now) -> (lift_target, waist_target)`.
 
     Used by whole-body coordinated IK filtering so arm reachability is evaluated at the planned
-    grasp torso posture before moving the robot.
+    grasp torso posture before moving the robot. Respects non-zero mobile `base_yaw` and live
+    waist pivot XY when supplied.
     """
     base = np.asarray(base_now, dtype=np.float64).copy()
     w0 = np.asarray(waist_now, dtype=np.float64).reshape(2)
@@ -465,13 +468,19 @@ def predict_shoulder_base_transform(
     dyaw = float(w1[0] - w0[0])
     dpitch = float(w1[1] - w0[1])
 
-    # Approximate waist pivot directly below shoulder centreline
+    # Waist pivot sits directly below torso centreline at the robot's current base XY
     pivot = base[:3, 3].copy()
-    pivot[0] = 0.0
+    if waist_pivot_xy is not None:
+        pivot[0] = float(waist_pivot_xy[0])
+        pivot[1] = float(waist_pivot_xy[1])
+    else:
+        pivot[0] = 0.0
     pivot[2] = float(base[2, 3]) - float(waist_pivot_z_offset)
 
-    # Robot faces +Y: +yaw rotates about +Z, +pitch leans torso forward toward +Y (rotation about -X)
-    r_delta = Rotation.from_euler("z", dyaw).as_matrix() @ Rotation.from_euler("x", -dpitch).as_matrix()
+    # Robot faces +Y rotated by base_yaw: +yaw rotates about +Z, +pitch leans torso forward about -robot_right
+    by = float(base_yaw)
+    pitch_axis = np.array([-math.cos(by), -math.sin(by), 0.0], dtype=np.float64)
+    r_delta = Rotation.from_euler("z", dyaw).as_matrix() @ Rotation.from_rotvec(pitch_axis * dpitch).as_matrix()
     out = np.eye(4, dtype=np.float64)
     out[:3, :3] = r_delta @ base[:3, :3]
     out[:3, 3] = pivot + r_delta @ (base[:3, 3] - pivot) + np.array([0.0, 0.0, dz_lift], dtype=np.float64)
@@ -574,6 +583,10 @@ class DexHandAffordancePlanner:
         top_k: int = 16,
         sample_temperature: float = 0.0,
         rng: np.random.Generator | None = None,
+        base_yaw: float = 0.0,
+        allow_yaw_jitter: bool = False,
+        obj_height: float | None = None,
+        capsule_obstacle_check: bool = False,
     ) -> list[PlannedDexGrasp]:
         """Transform, mirror, DR-adapt, filter, and rank Sharpa Wave grasp candidates."""
         if hand_side not in ("left", "right"):
@@ -613,10 +626,13 @@ class DexHandAffordancePlanner:
                 if t_name not in prefer_bonuses:
                     prefer_bonuses[t_name] = 0.35 if n_pref <= 1 else (0.35 - 0.30 * (rank / (n_pref - 1)))
 
-        # Expected ergonomic horizontal approach direction: left arm approaches from -X (+X into obj),
-        # right arm approaches from +X (-X into obj), and both prefer approaching from robot side (+Y).
+        # Expected ergonomic horizontal approach direction in the robot's LIVE base frame (+Y rotated by base_yaw):
+        # left arm approaches from robot -X (+right), right arm from robot +X (-right), both from +fwd.
         side_in_x = 1.0 if hand_side == "left" else -1.0
-        candidates: list[PlannedDexGrasp] = []
+        by_rad = float(base_yaw)
+        robot_right_xy = np.array([math.cos(by_rad), math.sin(by_rad)], dtype=np.float64)
+        robot_fwd_xy = np.array([-math.sin(by_rad), math.cos(by_rad)], dtype=np.float64)
+        pre_candidates: list[tuple[float, dict[str, Any]]] = []
         cap_cache: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
 
         for g_raw in raw_grasps:
@@ -656,6 +672,20 @@ class DexHandAffordancePlanner:
             exec_mode = "pinch_bridge" if gtype in PINCH_BRIDGE_TYPES else f"dex{self.spec.dof}_staged"
             source_tag = "affordance_verified" if is_verified else "affordance_geom"
             grip_fingers = tuple(str(f) for f in (g.get("grip_fingers") or g.get("contact_fingers") or ()))
+            q_pre_src = g["qpos_pre"] if "qpos_pre" in g else g["preshape_qpos"]
+            q_sq_src = g["qpos_squeeze"] if "qpos_squeeze" in g else g["target_qpos"]
+            q_gr_src = g["qpos_grasp"] if "qpos_grasp" in g else q_sq_src
+            need_caps = (table_z is not None) or (capsule_obstacle_check and bool(obs_list))
+            palm_local = np.asarray(self.spec.palm_surface_point, dtype=np.float64) * (
+                np.array([1.0, -1.0, 1.0]) if hand_side == "right" else np.ones(3)
+            )
+            sym_mode = str(sym_meta.get("z_axis", "none")) if isinstance(sym_meta, Mapping) else "none"
+            if gtype == "tripod_pinch" and sym_mode != "continuous":
+                yaw_variants: tuple[float, ...] = (
+                    (0.0, 180.0, 18.0, -18.0, 162.0, -162.0) if allow_yaw_jitter else (0.0, 180.0)
+                )
+            else:
+                yaw_variants = (0.0,)
 
             for sym_idx, theta in enumerate(sym_angles):
                 scaled = scale_dex_grasp_local(g, scale_vec, sym_theta=theta, sym_axis=sym_axis)
@@ -665,21 +695,22 @@ class DexHandAffordancePlanner:
                 if width_sc < w_lo or width_sc > w_hi:
                     continue
 
-                # Tripod pinch is 180-deg antipodally symmetric around approach_dir at the pinch center,
-                # giving the arm both wrist-yaw orientations even for discrete-symmetry off-center end grasps.
-                sym_mode = str(sym_meta.get("z_axis", "none")) if isinstance(sym_meta, Mapping) else "none"
-                flip_modes = (False, True) if (gtype == "tripod_pinch" and sym_mode != "continuous") else (False,)
-                for flipped in flip_modes:
+                # Hoisted out of yaw_variants loop: qpos adaptation depends only on width_sc
+                q_pre = q_tgt = q_grasp = None
+                cap_p0 = cap_p1 = cap_r = None
+
+                for var_deg in yaw_variants:
+                    flipped = abs(var_deg) > 1e-3
                     if not flipped:
                         p_sc, r_sem_sc, p_w_sc, r_w_sc = p_sc_base, r_sem_sc_base, p_w_sc_base, r_w_sc_base
                     else:
-                        # Rotate 180 deg about local approach_dir at p_sc_base: R_flip = 2 * a a^T - I
                         a_loc = r_sem_sc_base[:, 0]
-                        r_flip = 2.0 * np.outer(a_loc, a_loc) - np.eye(3, dtype=np.float64)
+                        a_u = a_loc / max(float(np.linalg.norm(a_loc)), 1e-12)
+                        r_var = Rotation.from_rotvec(a_u * math.radians(var_deg)).as_matrix()
                         p_sc = p_sc_base
-                        r_sem_sc = r_flip @ r_sem_sc_base
-                        p_w_sc = p_sc_base + r_flip @ (p_w_sc_base - p_sc_base)
-                        r_w_sc = r_flip @ r_w_sc_base
+                        r_sem_sc = r_var @ r_sem_sc_base
+                        p_w_sc = p_sc_base + r_var @ (p_w_sc_base - p_sc_base)
+                        r_w_sc = r_var @ r_w_sc_base
 
                     p_world = p_obj + r_obj @ p_sc
                     r_sem_w = r_obj @ r_sem_sc
@@ -694,142 +725,270 @@ class DexHandAffordancePlanner:
                     if float(app_w[2]) > self.max_approach_z:
                         continue
 
-                    q_pre_src = g["qpos_pre"] if "qpos_pre" in g else g["preshape_qpos"]
-                    q_sq_src = g["qpos_squeeze"] if "qpos_squeeze" in g else g["target_qpos"]
-                    q_gr_src = g["qpos_grasp"] if "qpos_grasp" in g else q_sq_src
-                    q_pre, q_tgt = adapt_qpos_for_scale(
-                        q_pre_src,
-                        q_sq_src,
-                        w_raw,
-                        width_sc,
-                        side=hand_side,
-                        kin=self.kin,
-                    )
-                    _, q_grasp = adapt_qpos_for_scale(
-                        q_pre_src,
-                        q_gr_src,
-                        w_raw,
-                        width_sc,
-                        side=hand_side,
-                        kin=self.kin,
-                    )
+                    if q_pre is None:
+                        q_pre, q_tgt = adapt_qpos_for_scale(
+                            q_pre_src,
+                            q_sq_src,
+                            w_raw,
+                            width_sc,
+                            side=hand_side,
+                            kin=self.kin,
+                        )
+                        _, q_grasp = adapt_qpos_for_scale(
+                            q_pre_src,
+                            q_gr_src,
+                            w_raw,
+                            width_sc,
+                            side=hand_side,
+                            kin=self.kin,
+                        )
+                        if need_caps:
+                            cache_key = (gid, f"{hand_side}_{round(width_sc, 4)}")
+                            if cache_key not in cap_cache:
+                                cap_cache[cache_key] = self.kin.link_capsules(q_pre, side=hand_side)
+                            cap_p0, cap_p1, cap_r = cap_cache[cache_key]
 
                     # Tabletop clearance check using exact URDF FK hand capsules at preshape_qpos
-                    if table_z is not None:
-                        cache_key = (gid, f"{hand_side}_{round(width_sc, 4)}")
-                        if cache_key not in cap_cache:
-                            cap_cache[cache_key] = self.kin.link_capsules(q_pre, side=hand_side)
-                        cap_p0, cap_p1, cap_r = cap_cache[cache_key]
+                    if table_z is not None and cap_p0 is not None:
                         a_z = (cap_p0 @ wrist_r_w[2, :]) + float(wrist_p_w[2]) - cap_r
                         b_z = (cap_p1 @ wrist_r_w[2, :]) + float(wrist_p_w[2]) - cap_r
                         min_hand_z = float(min(np.min(a_z), np.min(b_z)))
                         if min_hand_z < float(table_z) - self.table_clear:
                             continue
 
-                    # Distractor obstacle collision check (hand anchor + wrist + approach corridor)
+                    # Distractor obstacle collision check (hand anchor + wrist + approach corridor + optional capsules)
                     if obs_list:
-                        palm_w = wrist_p_w + wrist_r_w @ (
-                            np.asarray(self.spec.palm_surface_point, dtype=np.float64)
-                            * (np.array([1.0, -1.0, 1.0]) if hand_side == "right" else np.ones(3))
-                        )
+                        palm_w = wrist_p_w + wrist_r_w @ palm_local
                         pre_w = wrist_p_w - self.slide_dist * app_w
                         pre_p = p_world - self.slide_dist * app_w
                         test_pts = (p_world, wrist_p_w, palm_w, pre_w, pre_p)
                         if _collides_obstacles(test_pts, obs_list, margin=self.obstacle_margin):
                             continue
+                        if capsule_obstacle_check and cap_p0 is not None:
+                            pts_g0 = (cap_p0 @ wrist_r_w.T) + wrist_p_w
+                            pts_g1 = (cap_p1 @ wrist_r_w.T) + wrist_p_w
+                            cap_pts = tuple(pts_g0) + tuple(pts_g1)
+                            if _collides_obstacles(cap_pts, obs_list, margin=0.002):
+                                continue
 
-                    wrist_rot = Rotation.from_matrix(wrist_r_w)
-                    ik_penalty = 0.0
-                    if ik_filter is not None:
-                        ok, pen = ik_filter(wrist_p_w, wrist_rot, gtype, width_sc)
-                        if not ok:
-                            continue
-                        ik_penalty = float(pen)
-
-                    # Composite score: verified bonus + arm-side ergonomic alignment + tag preference - ik_penalty
-                    score = base_score + (0.15 if is_verified else 0.0)
-                    # Prefer approaches coming from the active arm's side and from the robot (+Y)
-                    score += 0.08 * float(app_w[0] * side_in_x)
-                    score += 0.06 * float(np.clip(app_w[1], -0.5, 1.0))
-                    # Prefer thumb pointing upward for power/hook grasps (avoids inverted wrist)
+                    # Compute pre-IK geometric score first so expensive IK runs lazily in score-descending order
+                    pre_score = base_score + (0.15 if is_verified else 0.0)
+                    app_right = float(np.dot(app_w[:2], robot_right_xy))
+                    app_fwd = float(np.dot(app_w[:2], robot_fwd_xy))
+                    pre_score += 0.08 * float(app_right * side_in_x)
+                    pre_score += 0.06 * float(np.clip(app_fwd, -0.5, 1.0))
+                    if abs(var_deg % 180.0) > 1e-3:
+                        pre_score -= 0.22
                     if gtype in POWER_STAGED_TYPES:
-                        score += 0.08 * float(np.clip(thm_w[2], -1.0, 1.0))
-                        # Empirically power_spherical has much lower real-sim lift rate (~10%) than
-                        # tripod_pinch/power_cylindrical (~60%); keep it as fallback only when sole option.
+                        pre_score += 0.08 * float(np.clip(thm_w[2], -1.0, 1.0))
                         if gtype == "power_spherical":
-                            score -= 0.25
+                            pre_score -= 0.85
+                        elif (
+                            gtype == "power_cylindrical"
+                            and is_verified
+                            and obj_height is not None
+                            and obj_height >= 0.16
+                        ):
+                            pre_score += 0.30
                     else:
-                        # For tripod_pinch, strongly reward vertical top-down approach and wrist clearance above desk
-                        # so 45-deg tilted low-wrist grasps don't jam knuckles/forearm into the tabletop.
-                        score += 0.28 * float(np.clip(-app_w[2], 0.0, 1.0))
+                        pre_score += 0.28 * float(np.clip(-app_w[2], 0.0, 1.0))
                         if table_z is not None:
                             wrist_clear = float(wrist_p_w[2]) - float(table_z)
                             if wrist_clear < 0.125:
-                                score -= 1.5 * (0.125 - wrist_clear)
+                                pre_score -= 1.5 * (0.125 - wrist_clear)
                     if prefer_bonuses:
-                        score += prefer_bonuses.get(tag, 0.0)
-                    score -= ik_penalty
+                        pre_score += prefer_bonuses.get(tag, 0.0)
 
                     suffix = f"_s{sym_idx}" if sym_idx else ""
-                    if flipped:
+                    if abs(var_deg - 180.0) < 1e-3:
                         suffix += "_f"
-                    candidates.append(
-                        PlannedDexGrasp(
-                            grasp_id=f"{gid}{suffix}",
-                            hand_side=hand_side,
-                            ee_frame=self.spec.ee_frame(hand_side),
-                            grasp_type=gtype,
-                            position=p_world.copy(),
-                            rotation=Rotation.from_matrix(r_sem_w),
-                            wrist_position=wrist_p_w.copy(),
-                            wrist_rotation=wrist_rot,
-                            approach_dir=app_w.copy(),
-                            closing_axis=cls_w.copy(),
-                            thumb_dir=thm_w.copy(),
-                            width=width_sc,
-                            preshape_qpos=q_pre,
-                            target_qpos=q_tgt,
-                            thumb_first_joints=thumb_first,
-                            thumb_lead_ratio=thumb_lead,
-                            part_tag=tag,
-                            score=round(float(score), 5),
-                            base_score=round(float(base_score), 5),
-                            verified=is_verified,
-                            source=source_tag,
-                            execution_mode=exec_mode,
-                            name=f"{self.spec.id_prefix}:{gtype}:{tag}:{gid}{suffix}",
-                            hand_type=self.hand_key,
-                            qpos_pre=q_pre,
-                            qpos_grasp=q_grasp,
-                            qpos_squeeze=q_tgt,
-                            grip_fingers=grip_fingers,
+                    elif flipped:
+                        suffix += f"_y{int(round(var_deg))}"
+
+                    pre_candidates.append(
+                        (
+                            pre_score,
+                            {
+                                "grasp_id": f"{gid}{suffix}",
+                                "gtype": gtype,
+                                "p_world": p_world,
+                                "r_sem_w": r_sem_w,
+                                "wrist_p_w": wrist_p_w,
+                                "wrist_r_w": wrist_r_w,
+                                "app_w": app_w,
+                                "cls_w": cls_w,
+                                "thm_w": thm_w,
+                                "width_sc": width_sc,
+                                "q_pre": q_pre,
+                                "q_tgt": q_tgt,
+                                "q_grasp": q_grasp,
+                                "thumb_first": thumb_first,
+                                "thumb_lead": thumb_lead,
+                                "tag": tag,
+                                "base_score": base_score,
+                                "is_verified": is_verified,
+                                "source_tag": source_tag,
+                                "exec_mode": exec_mode,
+                                "grip_fingers": grip_fingers,
+                                "gid": gid,
+                                "suffix": suffix,
+                            },
                         )
                     )
 
-        if not candidates:
+        if not pre_candidates:
             return []
 
-        # Deduplicate near-identical world wrist poses
-        candidates.sort(key=lambda c: c.score, reverse=True)
-        deduped: list[PlannedDexGrasp] = []
+        pre_candidates.sort(key=lambda item: item[0], reverse=True)
         cos_ang = math.cos(math.radians(15.0))
-        for cand in candidates:
-            if len(deduped) >= max(top_k * 2, 32):
-                break
-            dup = False
-            for kept in deduped:
-                if (
-                    cand.grasp_type == kept.grasp_type
-                    and np.linalg.norm(cand.wrist_position - kept.wrist_position) < 0.015
-                ):
+        dedup_cap = max(top_k * 2, 32)
+        candidates: list[PlannedDexGrasp] = []
+
+        if ik_filter is None:
+            for pre_score, meta in pre_candidates:
+                if len(candidates) >= dedup_cap:
+                    break
+                dup = False
+                for kept in candidates:
                     if (
-                        float(np.dot(cand.approach_dir, kept.approach_dir)) >= cos_ang
-                        and float(np.dot(cand.closing_axis, kept.closing_axis)) >= cos_ang
+                        meta["gtype"] == kept.grasp_type
+                        and np.linalg.norm(meta["wrist_p_w"] - kept.wrist_position) < 0.015
+                        and float(np.dot(meta["app_w"], kept.approach_dir)) >= cos_ang
+                        and float(np.dot(meta["cls_w"], kept.closing_axis)) >= cos_ang
                     ):
                         dup = True
                         break
-            if not dup:
-                deduped.append(cand)
+                if dup:
+                    continue
+                candidates.append(
+                    PlannedDexGrasp(
+                        grasp_id=meta["grasp_id"],
+                        hand_side=hand_side,
+                        ee_frame=self.spec.ee_frame(hand_side),
+                        grasp_type=meta["gtype"],
+                        position=meta["p_world"].copy(),
+                        rotation=Rotation.from_matrix(meta["r_sem_w"]),
+                        wrist_position=meta["wrist_p_w"].copy(),
+                        wrist_rotation=Rotation.from_matrix(meta["wrist_r_w"]),
+                        approach_dir=meta["app_w"].copy(),
+                        closing_axis=meta["cls_w"].copy(),
+                        thumb_dir=meta["thm_w"].copy(),
+                        width=meta["width_sc"],
+                        preshape_qpos=meta["q_pre"],
+                        target_qpos=meta["q_tgt"],
+                        thumb_first_joints=meta["thumb_first"],
+                        thumb_lead_ratio=meta["thumb_lead"],
+                        part_tag=meta["tag"],
+                        score=round(float(pre_score), 5),
+                        base_score=round(float(meta["base_score"]), 5),
+                        verified=meta["is_verified"],
+                        source=meta["source_tag"],
+                        execution_mode=meta["exec_mode"],
+                        name=f"{self.spec.id_prefix}:{meta['gtype']}:{meta['tag']}:{meta['gid']}{meta['suffix']}",
+                        hand_type=self.hand_key,
+                        qpos_pre=meta["q_pre"],
+                        qpos_grasp=meta["q_grasp"],
+                        qpos_squeeze=meta["q_tgt"],
+                        grip_fingers=meta["grip_fingers"],
+                    )
+                )
+            deduped = candidates
+        else:
+            # Exact branch-and-bound lazy IK evaluation:
+            # Because spatial deduplication is non-transitive, we maintain the exact score-sorted
+            # deduplicated list `true_dedup` over accepted `candidates`. Since `pre_candidates` is
+            # sorted by descending `pre_score` and standard IK filters have `ik_penalty >= 0`,
+            # any future candidate has `score <= pre_score`:
+            # - A candidate in `true_dedup` with `kept.score > pre_score + 1e-5` can never be
+            #   outscored or displaced by any future candidate, so any future spatial duplicate
+            #   of `kept` is guaranteed to be dropped in the final deduplication pass.
+            # - Once `len(true_dedup) >= top_k` and `true_dedup[top_k - 1].score > pre_score + 1e-5`,
+            #   no future candidate can enter `true_dedup[:top_k]` or displace any entry in it.
+            def _dedup_exact(cands: list[PlannedDexGrasp]) -> list[PlannedDexGrasp]:
+                ordered = sorted(cands, key=lambda c: c.score, reverse=True)
+                out: list[PlannedDexGrasp] = []
+                for c in ordered:
+                    if len(out) >= dedup_cap:
+                        break
+                    if not any(
+                        c.grasp_type == k.grasp_type
+                        and np.linalg.norm(c.wrist_position - k.wrist_position) < 0.015
+                        and float(np.dot(c.approach_dir, k.approach_dir)) >= cos_ang
+                        and float(np.dot(c.closing_axis, k.closing_axis)) >= cos_ang
+                        for k in out
+                    ):
+                        out.append(c)
+                return out
+
+            true_dedup: list[PlannedDexGrasp] = []
+            saw_neg_penalty = False
+            for pre_score, meta in pre_candidates:
+                if not saw_neg_penalty and len(true_dedup) >= top_k and true_dedup[top_k - 1].score > pre_score + 1e-5:
+                    break
+                # Skip exact duplicate of a permanently-locked higher-scoring grasp before paying IK cost
+                if not saw_neg_penalty:
+                    dup_accepted = False
+                    for kept in true_dedup:
+                        if kept.score <= pre_score + 1e-5:
+                            break
+                        if (
+                            meta["gtype"] == kept.grasp_type
+                            and np.linalg.norm(meta["wrist_p_w"] - kept.wrist_position) < 0.015
+                            and float(np.dot(meta["app_w"], kept.approach_dir)) >= cos_ang
+                            and float(np.dot(meta["cls_w"], kept.closing_axis)) >= cos_ang
+                        ):
+                            dup_accepted = True
+                            break
+                    if dup_accepted:
+                        continue
+
+                wrist_rot = Rotation.from_matrix(meta["wrist_r_w"])
+                ok, pen = ik_filter(meta["wrist_p_w"], wrist_rot, meta["gtype"], meta["width_sc"])
+                if not ok:
+                    continue
+                ik_penalty = float(pen)
+                if ik_penalty < 0.0:
+                    saw_neg_penalty = True
+                score = pre_score - ik_penalty
+                cand = PlannedDexGrasp(
+                    grasp_id=meta["grasp_id"],
+                    hand_side=hand_side,
+                    ee_frame=self.spec.ee_frame(hand_side),
+                    grasp_type=meta["gtype"],
+                    position=meta["p_world"].copy(),
+                    rotation=Rotation.from_matrix(meta["r_sem_w"]),
+                    wrist_position=meta["wrist_p_w"].copy(),
+                    wrist_rotation=wrist_rot,
+                    approach_dir=meta["app_w"].copy(),
+                    closing_axis=meta["cls_w"].copy(),
+                    thumb_dir=meta["thm_w"].copy(),
+                    width=meta["width_sc"],
+                    preshape_qpos=meta["q_pre"],
+                    target_qpos=meta["q_tgt"],
+                    thumb_first_joints=meta["thumb_first"],
+                    thumb_lead_ratio=meta["thumb_lead"],
+                    part_tag=meta["tag"],
+                    score=round(float(score), 5),
+                    base_score=round(float(meta["base_score"]), 5),
+                    verified=meta["is_verified"],
+                    source=meta["source_tag"],
+                    execution_mode=meta["exec_mode"],
+                    name=f"{self.spec.id_prefix}:{meta['gtype']}:{meta['tag']}:{meta['gid']}{meta['suffix']}",
+                    hand_type=self.hand_key,
+                    qpos_pre=meta["q_pre"],
+                    qpos_grasp=meta["q_grasp"],
+                    qpos_squeeze=meta["q_tgt"],
+                    grip_fingers=meta["grip_fingers"],
+                )
+                candidates.append(cand)
+                true_dedup = _dedup_exact(candidates)
+
+            if not candidates:
+                return []
+            deduped = true_dedup
+
+        if not deduped:
+            return []
 
         top = deduped[:top_k]
         if sample_temperature > 0.0 and len(top) > 1:
@@ -984,10 +1143,411 @@ def _collect_scene_obstacles(env: Any, exclude_label: str = "target") -> list[di
                 half_w + np.array([0.010, 0.010, 0.0], dtype=np.float64),
                 np.array([0.018, 0.018, 0.008], dtype=np.float64),
             )
-            obstacles.append({"min": p - half_w, "max": p + half_w})
+            obstacles.append({"label": str(lbl), "min": p - half_w, "max": p + half_w})
         except Exception:
             continue
     return obstacles
+
+
+# G1-D whole-body self-collision & environment clearance constants (real2sim/robot/g1d_sharpa_wave_w01_se/robot.urdf)
+G1D_TORSO_AABB_MIN = np.array([-0.070, -0.110, -0.015], dtype=np.float64)
+G1D_TORSO_AABB_MAX = np.array([0.088, 0.110, 0.305], dtype=np.float64)
+G1D_HEAD_AABB_MIN = np.array([-0.070, -0.082, 0.315], dtype=np.float64)
+G1D_HEAD_AABB_MAX = np.array([0.078, 0.082, 0.535], dtype=np.float64)
+G1D_COLUMN_AABB_MIN = np.array([-0.088, -0.088, -0.450], dtype=np.float64)
+G1D_COLUMN_AABB_MAX = np.array([0.088, 0.088, -0.015], dtype=np.float64)
+ARM_TORSO_CLEARANCE_M = 0.006  # m true air gap beyond physical STL link radii + 4 mm torso box margin
+ARM_TABLE_CLEARANCE_M = 0.010  # m minimum air gap above tabletop beyond forearm/elbow STL radii
+ARM_OBSTACLE_CLEARANCE_M = 0.015  # m strict air gap from distractors/receptacles beyond forearm/wrist radii
+TORSO_DESK_CLEARANCE_M = 0.025  # m minimum standoff between torso/belly and desk front edge below tabletop
+TORSO_OBSTACLE_CLEARANCE_M = 0.055  # m minimum 3D clearance between torso/chest and desk objects
+CROSS_BODY_MIDLINE_TOL_M = 0.045  # m max lateral offset past midline where opposite-side arm may be considered
+
+
+def _segment_aabb_distance(p0: np.ndarray, p1: np.ndarray, bmin: np.ndarray, bmax: np.ndarray) -> float:
+    """Minimum Euclidean distance (m) between 3D line segment `p0 -> p1` and AABB `[bmin, bmax]`."""
+    ts = np.linspace(0.0, 1.0, 9, dtype=np.float64)[:, None]
+    pts = p0[None, :] + ts * (p1 - p0)[None, :]
+    clamped = np.clip(pts, bmin[None, :], bmax[None, :])
+    return float(np.min(np.linalg.norm(pts - clamped, axis=-1)))
+
+
+def check_arm_torso_self_collision(
+    reach_solver: Any,
+    q: np.ndarray,
+    hand_side: str,
+    *,
+    clearance_m: float = ARM_TORSO_CLEARANCE_M,
+    cross_body_guard: bool = True,
+) -> tuple[bool, float, str]:
+    """Check 7-DoF arm links against G1-D torso, head, and lift column in `torso_link` local frame.
+
+    Uses `reach_solver.fk(q, axes)` directly (zero world-frame ambiguity at any base/waist/lift pose).
+    Returns `(is_clear, min_clearance_m, reason)`.
+    """
+    axes: list[tuple[np.ndarray, np.ndarray]] = []
+    try:
+        t_ee = reach_solver.fk(np.asarray(q, dtype=np.float64), axes)
+    except Exception:
+        return True, 1.0, "fk_unavailable"
+    if len(axes) < 7:
+        return True, 1.0, "non_7dof"
+
+    p_elbow = np.asarray(axes[3][0], dtype=np.float64)
+    p_w_roll = np.asarray(axes[4][0], dtype=np.float64)
+    p_flange = np.asarray(t_ee[:3, 3], dtype=np.float64)
+    p_hand_mid = p_flange + np.asarray(t_ee[:3, :3], dtype=np.float64) @ np.array([0.0, 0.0, 0.085], dtype=np.float64)
+
+    if cross_body_guard:
+        # In torso_link frame: +X is forward, +Y is left, -Y is right.
+        side_y = 1.0 if hand_side == "left" else -1.0
+        if side_y * float(p_elbow[1]) < -0.010:
+            return False, float(side_y * p_elbow[1]), "cross_body_elbow"
+        if side_y * float(p_w_roll[1]) < -0.040 and float(p_w_roll[0]) < 0.25:
+            return False, float(side_y * p_w_roll[1]), "cross_body_forearm"
+        if side_y * float(p_flange[1]) < -0.070 and float(p_flange[0]) < 0.27:
+            return False, float(side_y * p_flange[1]), "cross_body_wrist"
+
+    capsules = (
+        ("elbow", p_elbow, p_elbow, 0.036),
+        ("forearm", p_elbow, p_w_roll, 0.035),
+        ("wrist", p_w_roll, p_flange, 0.034),
+        ("hand", p_flange, p_hand_mid, 0.045),
+    )
+    boxes = (
+        ("torso", G1D_TORSO_AABB_MIN, G1D_TORSO_AABB_MAX),
+        ("head", G1D_HEAD_AABB_MIN, G1D_HEAD_AABB_MAX),
+        ("column", G1D_COLUMN_AABB_MIN, G1D_COLUMN_AABB_MAX),
+    )
+    min_clear = 1e9
+    worst = "ok"
+    for cname, a, b, rad in capsules:
+        for bname, bmin, bmax in boxes:
+            c = _segment_aabb_distance(a, b, bmin, bmax) - rad
+            if c < min_clear:
+                min_clear = c
+                worst = f"{cname}_{bname}"
+    if min_clear < float(clearance_m):
+        return False, float(min_clear), f"self_collision:{worst}"
+    return True, float(min_clear), "ok"
+
+
+def check_arm_environment_clearance(
+    reach_solver: Any,
+    q: np.ndarray,
+    table_z: float,
+    obstacles: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    table_margin_m: float = ARM_TABLE_CLEARANCE_M,
+    obs_margin_m: float = ARM_OBSTACLE_CLEARANCE_M,
+) -> tuple[bool, float, str]:
+    """Check world-frame elbow, forearm, and wrist links against tabletop and scene obstacle AABBs."""
+    axes: list[tuple[np.ndarray, np.ndarray]] = []
+    try:
+        t_ee = reach_solver.fk(np.asarray(q, dtype=np.float64), axes)
+        base = np.asarray(reach_solver.base, dtype=np.float64)
+    except Exception:
+        return True, 1.0, "fk_unavailable"
+    if len(axes) < 7 or base.shape != (4, 4):
+        return True, 1.0, "non_7dof"
+
+    r_b, t_b = base[:3, :3], base[:3, 3]
+    p_elbow = r_b @ np.asarray(axes[3][0], dtype=np.float64) + t_b
+    p_w_roll = r_b @ np.asarray(axes[4][0], dtype=np.float64) + t_b
+    p_w_yaw = r_b @ np.asarray(axes[6][0], dtype=np.float64) + t_b
+    p_flange = r_b @ np.asarray(t_ee[:3, 3], dtype=np.float64) + t_b
+
+    tz = float(table_z)
+    el_clr = float(p_elbow[2]) - (tz + 0.038 + float(table_margin_m))
+    wr_clr = float(p_w_roll[2]) - (tz + 0.034 + float(table_margin_m))
+    wy_clr = float(p_w_yaw[2]) - (tz + 0.030 + min(0.012, float(table_margin_m)))
+    min_clr = min(el_clr, wr_clr, wy_clr)
+    if el_clr < 0.0:
+        return False, el_clr, "elbow_table"
+    if wr_clr < 0.0:
+        return False, wr_clr, "forearm_table"
+    if wy_clr < 0.0:
+        return False, wy_clr, "wrist_table"
+
+    if obstacles:
+        for obs in obstacles:
+            if "min" not in obs or "max" not in obs:
+                continue
+            bmin = np.asarray(obs["min"], dtype=np.float64).reshape(3)
+            bmax = np.asarray(obs["max"], dtype=np.float64).reshape(3)
+            c_fore = _segment_aabb_distance(p_elbow, p_w_roll, bmin, bmax) - 0.038
+            c_wr = _segment_aabb_distance(p_w_roll, p_flange, bmin, bmax) - 0.034
+            # Forearm keeps full obs_margin_m; distal wrist allows tighter margin on dense desks (still contact-free)
+            wr_thresh = max(0.0, float(obs_margin_m) - 0.006)
+            min_clr = min(min_clr, c_fore, c_wr)
+            if c_fore < float(obs_margin_m) or c_wr < wr_thresh:
+                return False, float(min(c_fore, c_wr)), f"arm_obstacle:{obs.get('label', 'obs')}"
+    return True, float(min_clr), "ok"
+
+
+def check_wholebody_desk_clearance(
+    base_xy: Sequence[float],
+    base_yaw: float,
+    lift: float,
+    waist: Sequence[float],
+    table_z: float,
+    obstacles: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    desk_front_fwd_m: float = 0.15,
+    desk_yaw_rad: float = 0.0,
+    desk_margin_m: float = TORSO_DESK_CLEARANCE_M,
+    obs_margin_m: float = TORSO_OBSTACLE_CLEARANCE_M,
+) -> tuple[bool, float, str]:
+    """Check G1-D torso/chest/belly/head clearance against yaw-aligned desk front edge and scene objects."""
+    wy = float(waist[0])
+    wp = float(waist[1])
+    l_val = float(lift)
+    bx, by = float(base_xy[0]), float(base_xy[1])
+    c_b, s_b = math.cos(float(base_yaw)), math.sin(float(base_yaw))
+    c_dy, s_dy = math.cos(float(desk_yaw_rad)), math.sin(float(desk_yaw_rad))
+    c_p, s_p = math.cos(wp), math.sin(wp)
+    c_y, s_y = math.cos(wy), math.sin(wy)
+
+    # Sample chest/belly/head front surface using real torso_link & head_link STL profiles (+X fwd, +Y left, +Z up)
+    min_clr = 1e9
+    worst = "ok"
+    for z_t, x_t, y_half in (
+        (0.00, 0.070, 0.088),
+        (0.12, 0.080, 0.100),
+        (0.25, 0.084, 0.106),
+        (0.40, 0.075, 0.070),
+    ):
+        for y_t in (-y_half, 0.0, y_half):
+            # Rotate by torso_Joint yaw (about +Z) then Pitching/Yaw_Joint pitch (about +Y)
+            xr = c_y * x_t - s_y * y_t
+            yr = s_y * x_t + c_y * y_t
+            zr = 0.104 + z_t
+            # AGV frame (+X fwd toward desk, +Y left, +Z up; Yaw_Joint at (0.0555, 0, 0.741 + lift))
+            x_agv = 0.0555 + c_p * xr + s_p * zr
+            y_agv = yr
+            z_w = 0.741 + l_val - s_p * xr + c_p * zr
+            # 1. Desk front edge check: ONLY when torso point sits at or below tabletop height (+1.5 cm rim),
+            #    projecting along desk normal (accounting for non-zero desk_yaw_rad when AGV stops angled).
+            if z_w <= float(table_z) + 0.015:
+                x_desk_fwd = c_dy * x_agv - s_dy * y_agv
+                d_desk = float(desk_front_fwd_m) - x_desk_fwd
+                if d_desk < min_clr:
+                    min_clr = d_desk
+                    worst = "torso_desk_edge"
+                if d_desk < float(desk_margin_m):
+                    return False, float(d_desk), "torso_desk_edge"
+            # 2. Scene objects check in world coordinates (AGV +X = world +Y rotated by base_yaw, +Y = world -X)
+            wx = bx + (-c_b * y_agv - s_b * x_agv)
+            wy_w = by + (-s_b * y_agv + c_b * x_agv)
+            p_w = np.array([wx, wy_w, z_w], dtype=np.float64)
+            if obstacles:
+                for obs in obstacles:
+                    if "min" not in obs or "max" not in obs:
+                        continue
+                    bmin = np.asarray(obs["min"], dtype=np.float64).reshape(3)
+                    bmax = np.asarray(obs["max"], dtype=np.float64).reshape(3)
+                    cl = np.clip(p_w, bmin, bmax)
+                    d_obs = float(np.linalg.norm(p_w - cl))
+                    if d_obs < min_clr:
+                        min_clr = d_obs
+                        worst = f"torso_obstacle:{obs.get('label', 'obs')}"
+                    if d_obs < float(obs_margin_m):
+                        return False, float(d_obs), worst
+    return True, float(min_clr), "ok"
+
+
+def clamp_posture_for_desk_clearance(
+    posture: WholeBodyPosture,
+    base_xy: Sequence[float],
+    base_yaw: float,
+    table_z: float,
+    obstacles: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    desk_front_fwd_m: float = 0.15,
+    desk_yaw_rad: float = 0.0,
+) -> WholeBodyPosture:
+    """Safely back off `waist_pitch` (and raise `lift` slightly if needed) so torso clears desk & front objects."""
+    wy = float(posture.waist_grasp[0])
+    wp = float(posture.waist_grasp[1])
+    l_g = float(posture.lift_grasp[0])
+    ok, _, _ = check_wholebody_desk_clearance(
+        base_xy,
+        base_yaw,
+        l_g,
+        (wy, wp),
+        table_z,
+        obstacles,
+        desk_front_fwd_m=desk_front_fwd_m,
+        desk_yaw_rad=desk_yaw_rad,
+    )
+    if ok:
+        return posture
+    # First try reducing forward pitch and/or raising lift so torso belly/chest clears high desk rims & front objects
+    best_wp, best_l = wp, l_g
+    found = False
+    dl_clear_table = max(0.0, float(table_z) + 0.05 - (0.835 + l_g))
+    dl_grid = sorted({0.0, 0.03, 0.06, min(0.18, dl_clear_table), min(0.22, dl_clear_table + 0.03)})
+    for dl in dl_grid:
+        cand_l = float(np.clip(l_g + dl, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))
+        for pitch_scale in (1.0, 0.82, 0.65, 0.48, 0.30, 0.15, 0.0):
+            cand_wp = float(np.clip(wp * pitch_scale, WAIST_LIMITS[1, 0], WAIST_LIMITS[1, 1]))
+            ok_c, _, _ = check_wholebody_desk_clearance(
+                base_xy,
+                base_yaw,
+                cand_l,
+                (wy, cand_wp),
+                table_z,
+                obstacles,
+                desk_front_fwd_m=desk_front_fwd_m,
+                desk_yaw_rad=desk_yaw_rad,
+            )
+            if ok_c:
+                best_wp, best_l = cand_wp, cand_l
+                found = True
+                break
+        if found:
+            break
+    if not found:
+        best_wp = max(float(WAIST_LIMITS[1, 0]), min(wp, 0.12))
+        best_l = float(np.clip(l_g + 0.05, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))
+    lift_delta = best_l - l_g
+    return WholeBodyPosture(
+        waist_grasp=np.array([wy, best_wp], dtype=np.float64),
+        lift_grasp=np.array([best_l], dtype=np.float64),
+        waist_lift=np.array(
+            [float(posture.waist_lift[0]), min(float(posture.waist_lift[1]), best_wp)], dtype=np.float64
+        ),
+        lift_up=np.array(
+            [float(np.clip(float(posture.lift_up[0]) + lift_delta, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))],
+            dtype=np.float64,
+        ),
+        use_column_lift=posture.use_column_lift,
+    )
+
+
+def _needs_arm_prelift_for_posture(
+    init_lift: float,
+    init_waist_pitch: float,
+    max_obs_z: float,
+    *,
+    margin_m: float = 0.05,
+) -> bool:
+    """Return True iff moving torso to `(init_lift, init_waist_pitch)` would drop `init_joint_pos` fingertips
+    within `margin_m` of `max_obs_z` (tall desk / tall distractors). Avoids unnecessary high arm swings on low desks.
+    """
+    tip_z_at_init = 0.977 + float(init_lift) - 0.33 * max(0.0, float(init_waist_pitch))
+    return bool(tip_z_at_init < float(max_obs_z) + float(margin_m))
+
+
+def _blend_pinch_toward_closed(
+    q_base: np.ndarray,
+    q_closed_side: np.ndarray,
+    frac: float,
+    curl: float,
+    hand_side: str,
+    kin: Any,
+) -> np.ndarray:
+    """Tighten Sharpa tripod_pinch strictly along `[q_base -> q_closed_side]` with proximal + distal compliant preload.
+
+    Adds proportional preload to stiffer proximal joints (`index/middle MCP_FE` kp=4.76, `thumb CMC_FE`/`IP`
+    kp=6.95/2.2) along `sign(q_closed_side - q_base)` to compensate for W01 SE's soft distal PIP/DIP (kp=0.9).
+    """
+    f = float(np.clip(frac, 0.0, 0.95))
+    c = float(max(0.0, curl))
+    q_out = np.asarray(q_base, dtype=np.float64).copy()
+    q_cl = np.asarray(q_closed_side, dtype=np.float64)
+    q_out[:13] = (1.0 - f) * q_out[:13] + f * q_cl[:13]
+    for j_idx in (7, 8, 11, 12):
+        q_out[j_idx] += c
+    # Proximal finger MCP_FE preload (index=5, middle=9; always positive closing direction on both hands)
+    for j_mcp in (5, 9):
+        q_out[j_mcp] += 0.45 * c
+    # Thumb proximal/IP preload strictly along the closing direction (never inverts thumb_IP)
+    for j_th in (0, 4):
+        d_th = float(q_cl[j_th] - q_base[j_th])
+        if abs(d_th) > 1e-4:
+            q_out[j_th] += 0.35 * c * float(np.sign(d_th))
+    return kin.clip_qpos(q_out, side=hand_side, enforce_mcp_aa=True)
+
+
+def _recover_hover_ik_branch(
+    sess: Any,
+    idx: int,
+    arm: Any,
+    hover_w: np.ndarray,
+    wrist_rot: Rotation,
+    hand_q: np.ndarray,
+    hand_side: str,
+    table_z: float,
+    obstacles: Sequence[Mapping[str, Any]] | None = None,
+):
+    """Free-air hover branch recovery when online step-IK stalls (> 15 mm) in a local-minimum arm configuration.
+
+    Solves exact `q_hover` on live `sd.Reach(arm)`, verifies arm-to-torso self-collision AND arm-to-environment
+    clearance along the entire joint-space transition, and smoothly interpolates via `WholeBodyLimiter` (zero twitch).
+    """
+    from scripts.dexhands import pour_beans_sharpa as pbs
+    from scripts.g1d import scripted_demo as sd
+
+    cur_p, _ = arm.pose()
+    hover_err = float(np.linalg.norm(cur_p - np.asarray(hover_w, dtype=np.float64)))
+    if hover_err <= 0.015:
+        return
+    orig_reach = arm.REACH
+    arm.REACH = np.zeros(3, dtype=np.float64)
+    try:
+        reach = sd.Reach(arm)
+        raw_lim = sd.as_np(arm.key.data.soft_joint_pos_limits[0, arm.cols]).reshape(-1, 2)
+        reach.lim = raw_lim + np.array([pbs.JOINT_MARGIN, -pbs.JOINT_MARGIN], dtype=np.float64)
+    except Exception:
+        return
+    finally:
+        arm.REACH = orig_reach
+
+    q_cur = arm.q()
+    sgn = 1.0 if hand_side == "left" else -1.0
+    seeds = (
+        q_cur,
+        np.array([-0.25, sgn * 0.30, sgn * 0.20, -0.75, 0.0, 0.0, 0.0], dtype=np.float64),
+        np.array([0.25, sgn * 0.75, sgn * 0.65, -0.80, 0.0, 0.0, 0.0], dtype=np.float64),
+    )
+    best_q = None
+    best_dq = 1e9
+    for seed in seeds:
+        q_cand, pe, re = reach.solve(np.asarray(hover_w, dtype=np.float64), wrist_rot, seed, iters=180)
+        if pe > 0.012 or re > 12.0:
+            continue
+        max_dq = float(np.max(np.abs(q_cand - q_cur)))
+        if max_dq > 1.8:
+            continue
+        # Verify entire joint-space interpolation stays clear of torso, tabletop, and obstacles
+        path_ok = True
+        for u_chk in (0.2, 0.4, 0.6, 0.8, 1.0):
+            q_mid = q_cur + (q_cand - q_cur) * u_chk
+            ok_self, _, _ = check_arm_torso_self_collision(reach, q_mid, hand_side)
+            if not ok_self:
+                path_ok = False
+                break
+            ok_env, _, _ = check_arm_environment_clearance(reach, q_mid, table_z, obstacles)
+            if not ok_env:
+                path_ok = False
+                break
+        if path_ok and max_dq < best_dq:
+            best_dq = max_dq
+            best_q = q_cand
+
+    if best_q is None:
+        return
+    n_rec = max(18, int(math.ceil(best_dq / 0.024)))
+    print(
+        f"[sharpa_aff] hover IK branch recovery ({hand_side}): "
+        f"err={hover_err:.3f}m max_dq={best_dq:.2f}rad steps={n_rec}",
+        flush=True,
+    )
+    for step_i in range(1, n_rec + 1):
+        u_r = pbs.smoothstep(step_i / n_rec)
+        q_step = q_cur + (best_q - q_cur) * u_r
+        yield from sess.emit(q_map={arm.arm_key: q_step}, h_map={arm.grip_key: hand_q}, loaded={arm.arm_key: False})
 
 
 def _make_wholebody_ik_filter(
@@ -1000,17 +1560,25 @@ def _make_wholebody_ik_filter(
     pos_tol_m: float = 0.012,
     rot_tol_deg: float = 12.0,
     live_base: bool = False,
+    base_yaw: float = 0.0,
+    waist_pivot_xy: Sequence[float] | None = None,
+    waist_pivot_z_offset: float = 0.28,
+    hand_side: str | None = None,
+    obstacles: Sequence[Mapping[str, Any]] | None = None,
+    check_self_collision: bool = True,
+    arm_obs_margin_m: float = ARM_OBSTACLE_CLEARANCE_M,
 ) -> DexIKFilterFn:
     """Build a coordinated whole-body `(lift, waist_pitch, arm_q7)` IK filter for `arm`.
 
     When `live_base=True` (torso already positioned at grasp posture), evaluates exact incremental
-    step-IK rollout (`_rollout_step_ik`) on the live shoulder base so selected candidates are
-    guaranteed to converge cleanly under `Arm.ik`.
+    step-IK rollout (`_rollout_step_ik`) on the live shoulder base plus arm-to-torso self-collision
+    and arm-to-tabletop/obstacle clearance checks so selected candidates execute safely and cleanly.
     """
     from scripts.dexhands import pour_beans_sharpa as pbs
     from scripts.g1d import affordance_grasp as aff_g, scripted_demo as sd
 
     q0 = arm.q()
+    side_resolved = hand_side or ("left" if str(getattr(arm, "arm_key", "")).startswith("left") else "right")
     orig_reach = arm.REACH
     arm.REACH = np.zeros(3, dtype=np.float64)
     try:
@@ -1037,13 +1605,40 @@ def _make_wholebody_ik_filter(
                 waist0,
                 float(posture.lift_grasp[0]),
                 posture.waist_grasp,
+                waist_pivot_z_offset=waist_pivot_z_offset,
+                base_yaw=base_yaw,
+                waist_pivot_xy=waist_pivot_xy,
             )
-        # 1. Fast global IK check at target grip pose
+        # 1. Fast global IK check at target grip pose + arm-torso / arm-environment collision gate
         q_grip, perr, rerr = reach_solver.solve(wrist_p, wrist_r, q0)
         if perr > pos_tol_m or rerr > rot_tol_deg:
             return False, 1.0
-        # 2. Verify incremental step-IK path from q0 -> hover -> grip converges without stalling
-        p_hover = wrist_p + np.array([0.0, 0.0, 0.07], dtype=np.float64)
+        min_self_clr = 1.0
+        if check_self_collision:
+            ok_self_g, clr_g, _ = check_arm_torso_self_collision(reach_solver, q_grip, side_resolved)
+            if not ok_self_g:
+                return False, 1.0
+            min_self_clr = min(min_self_clr, clr_g)
+            ok_env_g, _, _ = check_arm_environment_clearance(
+                reach_solver, q_grip, table_z, obstacles, obs_margin_m=arm_obs_margin_m
+            )
+            if not ok_env_g:
+                return False, 1.0
+        # 2. Verify hover pose & incremental step-IK path from q0 -> hover -> grip converge without stalling or clashing
+        p_hover = wrist_p + np.array([0.0, 0.0, 0.10], dtype=np.float64)
+        if check_self_collision:
+            q_hov, pe_h, _ = reach_solver.solve(p_hover, wrist_r, q0, iters=70)
+            if pe_h <= 0.03:
+                for q_chk in (q_hov, 0.5 * (q_hov + q_grip)):
+                    ok_self_h, clr_h, _ = check_arm_torso_self_collision(reach_solver, q_chk, side_resolved)
+                    if not ok_self_h:
+                        return False, 1.0
+                    min_self_clr = min(min_self_clr, clr_h)
+                    ok_env_h, _, _ = check_arm_environment_clearance(
+                        reach_solver, q_chk, table_z, obstacles, obs_margin_m=arm_obs_margin_m
+                    )
+                    if not ok_env_h:
+                        return False, 1.0
         roll_pos, roll_deg = aff_g._rollout_step_ik(
             reach_solver,
             q0,
@@ -1055,7 +1650,13 @@ def _make_wholebody_ik_filter(
         if roll_pos > pos_tol_m or roll_deg > rot_tol_deg:
             return False, 1.0
         dq = float(np.linalg.norm(q_grip - q0))
-        penalty = 0.10 * (roll_pos / max(pos_tol_m, 1e-6)) + 0.05 * (roll_deg / max(rot_tol_deg, 1e-6)) + 0.03 * dq
+        torso_pen = 0.12 * max(0.0, 0.045 - min_self_clr) / 0.045
+        penalty = (
+            0.10 * (roll_pos / max(pos_tol_m, 1e-6))
+            + 0.05 * (roll_deg / max(rot_tol_deg, 1e-6))
+            + 0.03 * dq
+            + torso_pen
+        )
         return True, penalty
 
     return _filter
@@ -1083,6 +1684,8 @@ class GraspExecContext:
     ext: np.ndarray
     mass: float | None
     start_obj_rot: Rotation | None = None
+    desk_front_fwd_m: float = 0.15
+    desk_yaw_rad: float = 0.0
 
 
 def _record_selected_grasp(
@@ -1157,15 +1760,137 @@ def _settle_arm_closed_loop(
     max_steps: int = 35,
     loaded: bool = False,
     smooth: bool = True,
+    torso_trim: bool = False,
+    table_z: float | None = None,
+    obstacles: Sequence[Mapping[str, Any]] | None = None,
+    desk_front_fwd_m: float = 0.15,
+    desk_yaw_rad: float = 0.0,
 ):
-    """Closed-loop DLS IK settle until position < 4 mm and orientation < 3.5 deg."""
+    """Closed-loop DLS IK settle until position < 4 mm and orientation < 3.5 deg.
+
+    If `plus_dls` (`smooth=True`) stalls near a joint limit (> 12 mm / > 8 deg), automatically runs a
+    standard limit-zeroing DLS pass (`smooth=False`, still strictly rate-limited by `WholeBodyLimiter`).
+    When `torso_trim=True` and residual position error still exceeds 15 mm (e.g. torso gravity sag under
+    the 1.34 kg hand or workspace edge), applies a gentle bounded lift/waist trim and re-settles.
+    """
     for _ in range(max_steps):
         perr = float(np.linalg.norm(arm.grasp_point() - target_pos))
         rerr = float(np.degrees((target_rot * arm.pose()[1].inv()).magnitude()))
         if perr < 0.004 and rerr < 3.5:
-            break
+            return
         q_ik = arm.ik(target_pos, target_rot, smooth=smooth)
         yield from sess.emit(q_map={arm.arm_key: q_ik}, h_map={arm.grip_key: hand_q}, loaded={arm.arm_key: loaded})
+
+    if smooth:
+        perr = float(np.linalg.norm(arm.grasp_point() - target_pos))
+        rerr = float(np.degrees((target_rot * arm.pose()[1].inv()).magnitude()))
+        if perr > 0.012 or rerr > 8.0:
+            best_p = perr
+            stall = 0
+            for _ in range(18):
+                perr = float(np.linalg.norm(arm.grasp_point() - target_pos))
+                rerr = float(np.degrees((target_rot * arm.pose()[1].inv()).magnitude()))
+                if perr < 0.004 and rerr < 3.5:
+                    return
+                if perr < best_p - 5e-4:
+                    best_p = perr
+                    stall = 0
+                else:
+                    stall += 1
+                    if stall >= 4:
+                        break
+                q_prev = sess.q[arm.arm_key]
+                q_ik = arm.ik(target_pos, target_rot, smooth=False)
+                # Damped 0.5x blend prevents limit-boundary oscillation / rev_burst twitch
+                q_damp = q_prev + 0.5 * (q_ik - q_prev)
+                yield from sess.emit(
+                    q_map={arm.arm_key: q_damp}, h_map={arm.grip_key: hand_q}, loaded={arm.arm_key: loaded}
+                )
+
+    if torso_trim and hasattr(sess, "cur_lift") and hasattr(sess, "cur_waist"):
+        err_vec = np.asarray(target_pos, dtype=np.float64) - np.asarray(arm.grasp_point(), dtype=np.float64)
+        perr = float(np.linalg.norm(err_vec))
+        if perr > 0.015:
+            bxy_t = np.array([0.0, -0.73], dtype=np.float64)
+            byaw = 0.0
+            if hasattr(sess, "base_world_pose"):
+                bxy_t, byaw = sess.base_world_pose()
+            err_right = float(math.cos(byaw) * err_vec[0] + math.sin(byaw) * err_vec[1])
+            err_fwd = float(-math.sin(byaw) * err_vec[0] + math.cos(byaw) * err_vec[1])
+            new_l = float(
+                np.clip(
+                    float(sess.cur_lift[0]) + float(np.clip(err_vec[2], -0.04, 0.04)),
+                    LIFT_LIMITS[0, 0],
+                    LIFT_LIMITS[0, 1],
+                )
+            )
+            d_wy = float(np.clip(-err_right / 0.45, -0.10, 0.10))
+            d_wp = float(np.clip(err_fwd / 0.35 - 0.5 * err_vec[2] / 0.35, -0.08, 0.12))
+            new_w = np.array(
+                [
+                    float(np.clip(float(sess.cur_waist[0]) + d_wy, WAIST_LIMITS[0, 0], WAIST_LIMITS[0, 1])),
+                    float(np.clip(float(sess.cur_waist[1]) + d_wp, WAIST_LIMITS[1, 0], WAIST_LIMITS[1, 1])),
+                ],
+                dtype=np.float64,
+            )
+            trim_safe = True
+            if table_z is not None:
+                trim_safe = False
+                for wp_fac, l_cand in (
+                    (1.0, new_l),
+                    (0.5, max(new_l, float(sess.cur_lift[0]))),
+                    (0.0, max(new_l, float(sess.cur_lift[0]))),
+                ):
+                    cand_w = np.array(
+                        [
+                            new_w[0],
+                            float(
+                                np.clip(
+                                    float(sess.cur_waist[1]) + wp_fac * d_wp, WAIST_LIMITS[1, 0], WAIST_LIMITS[1, 1]
+                                )
+                            ),
+                        ],
+                        dtype=np.float64,
+                    )
+                    ok_tr, _, _ = check_wholebody_desk_clearance(
+                        bxy_t,
+                        byaw,
+                        l_cand,
+                        cand_w,
+                        float(table_z),
+                        obstacles,
+                        desk_front_fwd_m=desk_front_fwd_m,
+                        desk_yaw_rad=desk_yaw_rad,
+                    )
+                    if ok_tr:
+                        new_w = cand_w
+                        new_l = l_cand
+                        trim_safe = True
+                        break
+            if trim_safe and (
+                abs(new_l - float(sess.cur_lift[0])) > 0.004 or float(np.max(np.abs(new_w - sess.cur_waist))) > 0.012
+            ):
+                yield from sess.hold_steps(10, waist=new_w, lift=np.array([new_l]), loaded={arm.arm_key: loaded})
+                best_p2 = float(np.linalg.norm(arm.grasp_point() - target_pos))
+                stall2 = 0
+                for _ in range(14):
+                    perr = float(np.linalg.norm(arm.grasp_point() - target_pos))
+                    rerr = float(np.degrees((target_rot * arm.pose()[1].inv()).magnitude()))
+                    if perr < 0.004 and rerr < 3.5:
+                        break
+                    if perr < best_p2 - 5e-4:
+                        best_p2 = perr
+                        stall2 = 0
+                    else:
+                        stall2 += 1
+                        if stall2 >= 4:
+                            break
+                    q_prev2 = sess.q[arm.arm_key]
+                    q_ik = arm.ik(target_pos, target_rot, smooth=False)
+                    q_damp2 = q_prev2 + 0.5 * (q_ik - q_prev2)
+                    yield from sess.emit(
+                        q_map={arm.arm_key: q_damp2}, h_map={arm.grip_key: hand_q}, loaded={arm.arm_key: loaded}
+                    )
 
 
 def _pose_to_T(pos: Sequence[float], rot: Rotation) -> np.ndarray:
@@ -1206,6 +1931,10 @@ class _GenericDexWholeBodySession:
             self.arms.append(arm)
         self.by_side = {("left" if a.arm_key.startswith("left") else "right"): i for i, a in enumerate(self.arms)}
         body_rb = next(r for r in self.robots if hasattr(r, "body_dims"))
+        self.body_rb = body_rb
+        from scripts.dexhands import x_anything_sharpa as xas
+
+        self.emit_base_velocity = xas._mobile_base_recording_enabled(env, body_rb)
         body0 = env.robot_manager.get_body_state(body_rb, env_idx_list=[0])[0]
         self.waist0 = np.asarray(body0["waist_joint_state"], dtype=float)
         self.lift0 = np.asarray(body0["lift_joint_state"], dtype=float).reshape(1)
@@ -1221,8 +1950,64 @@ class _GenericDexWholeBodySession:
             except Exception:
                 arm_limits[a.arm_key] = np.tile(np.array([-3.14, 3.14], dtype=np.float64), (7, 1))
         self.limiter = pbs.WholeBodyLimiter(self.arms, self.q, self.h, self.waist0, self.lift0, arm_limits)
+        art_names = list(getattr(self.arms[0].key, "body_names", ()) or ()) if self.arms else []
+        self._agv_idx = art_names.index("AGV_link") if "AGV_link" in art_names else None
+        self._env_origin = (
+            sd.as_np(env.scene_manager.env_origins[0])
+            if getattr(getattr(env, "scene_manager", None), "env_origins", None) is not None
+            else np.zeros(3, dtype=float)
+        )
+        root_pos = getattr(body_rb, "default_root_pos", None)
+        self._root0_xy = (
+            np.array([float(root_pos[0]), float(root_pos[1])], dtype=float)
+            if root_pos is not None and len(root_pos) >= 2
+            else np.array([0.0, -0.73], dtype=float)
+        )
 
-    def emit(self, q_map=None, h_map=None, waist=None, lift=None, loaded=None):
+    def read_base_pose(self) -> tuple[float, float, float]:
+        bst = self.env.robot_manager.get_body_state(self.body_rb, env_idx_list=[0])[0]
+        bp = bst.get("base_pose", (0.0, 0.0, 0.0))
+        return float(bp[0]), float(bp[1]), float(bp[2])
+
+    def read_base_velocity(self) -> tuple[float, float]:
+        bst = self.env.robot_manager.get_body_state(self.body_rb, env_idx_list=[0])[0]
+        bv = bst.get("base_velocity", (0.0, 0.0))
+        return float(bv[0]), float(bv[1])
+
+    def read_body_posture(self) -> tuple[np.ndarray, float]:
+        bst = self.env.robot_manager.get_body_state(self.body_rb, env_idx_list=[0])[0]
+        w = np.asarray(bst.get("waist_joint_state", self.cur_waist), dtype=float).reshape(2)
+        lv = np.asarray(bst.get("lift_joint_state", self.cur_lift), dtype=float).reshape(-1)
+        return w, float(lv[0])
+
+    def base_world_pose(self) -> tuple[np.ndarray, float]:
+        from env.environment.isaaclab_compat import pose_wxyz
+        from scripts.g1d import scripted_demo as sd
+
+        bx, by, byaw = self.read_base_pose()
+        if self._agv_idx is not None and self.arms:
+            agv = (
+                sd.as_np(pose_wxyz(self.arms[0].key.data.body_link_pose_w[0, self._agv_idx]))[:2] - self._env_origin[:2]
+            )
+            return np.array([float(agv[0]), float(agv[1])], dtype=np.float64), byaw
+        return np.array([float(self._root0_xy[0] - by), float(self._root0_xy[1] + bx)], dtype=np.float64), byaw
+
+    def world_to_robot_desk_xy(self, world_xy) -> np.ndarray:
+        from scripts.dexhands import x_anything_sharpa as xas
+
+        base_xy, byaw = self.base_world_pose()
+        return xas.world_to_robot_desk_xy(world_xy, base_xy, byaw, ref_root_y=float(self._root0_xy[1]))
+
+    def world_vec_to_robot_right(self, vec_xy) -> float:
+        _, byaw = self.base_world_pose()
+        return float(math.cos(byaw) * float(vec_xy[0]) + math.sin(byaw) * float(vec_xy[1]))
+
+    def drive_to_base_pose(self, target_bx: float, target_by: float, target_byaw: float, **kwargs):
+        from scripts.dexhands import x_anything_sharpa as xas
+
+        return (yield from xas.drive_session_to_base_pose(self, target_bx, target_by, target_byaw, **kwargs))
+
+    def emit(self, q_map=None, h_map=None, waist=None, lift=None, loaded=None, base_vel=(0.0, 0.0)):
         if q_map:
             for k, v in q_map.items():
                 self.q[k] = np.asarray(v, dtype=float).copy()
@@ -1239,7 +2024,14 @@ class _GenericDexWholeBodySession:
             "waist_joint_state": self.cur_waist.tolist(),
             "lift_joint_state": self.cur_lift.tolist(),
         }
-        yield from self.limiter.step(raw, loaded=loaded)
+        want_bv = self.emit_base_velocity or (
+            getattr(self.body_rb, "mobile", False) and any(abs(float(v)) > 1e-9 for v in base_vel)
+        )
+        bv = [float(base_vel[0]), float(base_vel[1])]
+        for out_cmd in self.limiter.step(raw, loaded=loaded):
+            if want_bv:
+                out_cmd["base_velocity"] = bv
+            yield out_cmd
 
     def move_arm(self, idx, target_pos, target_rot, hand_q=None, waist=None, lift=None, steps=None, loaded=False):
         from scripts.dexhands import pour_beans_sharpa as pbs
@@ -1811,38 +2603,22 @@ def _grasp_and_lift_sharpa_affordance(
     # Set up whole-body session with zero reach (direct ee_frame control)
     robots = [r for r in env.robot_manager.robot_list if r.type == "target"]
     sess = _create_dex_session(env, robots, hand_spec)
-    primary_side = "left" if float(centre[0]) <= 0.0 else "right"
-    other_side = "right" if primary_side == "left" else "left"
-    candidate_sides = (
+
+    # Pre-seed selected_grasp_world before Phase-0 driving / torso settle so frame-0 VLM annotations are finite.
+    _target_xy_pre = (
+        sess.world_to_robot_desk_xy(centre[:2]) if hasattr(sess, "world_to_robot_desk_xy") else np.asarray(centre[:2])
+    )
+    _pre_primary = "left" if float(_target_xy_pre[0]) <= 0.0 else "right"
+    _pre_other = "right" if _pre_primary == "left" else "left"
+    _pre_sides = (
         tuple(s for s in allowed_sides if s in sess.by_side)
         if allowed_sides is not None
-        else tuple(s for s in (primary_side, other_side) if s in sess.by_side)
-    )
-    if not candidate_sides:
-        candidate_sides = tuple(sess.by_side.keys())
-
-    coord = (
-        DexHandClosedLoopCoordinator(
-            env,
-            hand_spec,
-            side=candidate_sides[0],
-            expert_mode=mode,
-            info_out=info,
-        )
-        if mode == "optimized"
-        else None
-    )
-
-    est_wrist_z = float(bottom + ext[2]) + 0.16
-    init_posture = compute_wholebody_posture(
-        "tripod_pinch", centre[:2], table_z, sess.waist0, float(sess.lift0[0]), wrist_z=est_wrist_z
-    )
+        else tuple(s for s in (_pre_primary, _pre_other) if s in sess.by_side)
+    ) or tuple(sess.by_side.keys())
     obstacles = _collect_scene_obstacles(env, exclude_label="target")
-
-    # Pre-seed selected_grasp_world before torso settle (t=0..23) so frame-0 VLM annotations are finite.
     if raw_sw:
         pre_planner = DexHandAffordancePlanner(hand=hand_spec, table_clear=0.012)
-        for side in candidate_sides:
+        for side in _pre_sides:
             pre_cands = pre_planner.plan_grasps(
                 aff_data,
                 obj_pos,
@@ -1870,80 +2646,479 @@ def _grasp_and_lift_sharpa_affordance(
             obj_quat,
         )
 
-    # 0. Pre-position torso (waist + lift) FIRST so sd.Reach(arm) & _rollout_step_ik run on the
-    #    exact live shoulder base transform (zero approximation error!).
+    # Phase 0 (mobile base): when the layout specifies a far-start mobile approach (random valid stop zone),
+    # drive smoothly via closed-loop base_velocity while concurrently raising the lift column & uprighting
+    # waist_pitch so hanging Sharpa arms clear high desks/distractors before desktop manipulation.
+    saved_layouts = getattr(lm, "saved_layouts", None) or []
+    layout_doc = saved_layouts[0] if saved_layouts else {}
+    mobile_meta = (
+        (layout_doc.get("Generalization") or {}).get("mobile_base") if isinstance(layout_doc, Mapping) else None
+    )
+    if (
+        isinstance(mobile_meta, Mapping)
+        and mobile_meta.get("stop_base") is not None
+        and getattr(getattr(sess, "body_rb", None), "mobile", False)
+        and hasattr(sess, "drive_to_base_pose")
+    ):
+        sbx, sby, sbyaw = [float(v) for v in mobile_meta["stop_base"]]
+        max_scene_z = float(table_z) + max(0.18, float(ext[2]))
+        for obs in obstacles:
+            if "max" in obs:
+                max_scene_z = max(max_scene_z, float(obs["max"][2]))
+        # At init_joint_pos with waist_pitch=0, Sharpa fingertips sit at z = 0.977 + lift:
+        # raise lift concurrently so fingertips clear max_scene_z by >= 6 cm before entering desk reach.
+        drive_lift = max(
+            float(sess.cur_lift[0]),
+            float(np.clip(max_scene_z + 0.08 - 0.96, LIFT_LIMITS[0, 0], 0.415)),
+        )
+        drive_waist = np.array([0.0, 0.0], dtype=np.float64)
+        approach_diag = yield from sess.drive_to_base_pose(
+            sbx, sby, sbyaw, drive_lift=drive_lift, drive_waist=drive_waist
+        )
+        approach_diag["start_desk"] = list(mobile_meta.get("start_desk") or [])
+        approach_diag["stop_desk"] = list(mobile_meta.get("stop_desk") or [])
+        info["mobile_approach"] = approach_diag
+        print(
+            f"[sharpa_aff] mobile_approach target={approach_diag['target_base_pose']} "
+            f"final={approach_diag['final_base_pose']} pos_err={approach_diag['pos_err_m']:.3f}m "
+            f"yaw_err={approach_diag['yaw_err_deg']:.1f}deg steps={approach_diag['steps']}",
+            flush=True,
+        )
+        # Re-read live object pose & obstacles after base approach
+        obj_pos_raw, obj_quat_raw = lm.get_instance_pose(0, label="target")
+        obj_pos = sd.as_np(obj_pos_raw)
+        obj_quat = sd.as_np(obj_quat_raw)
+        start_obj_rot = sd.from_wxyz(obj_quat)
+        centre, _, ext, bottom, mass = xas._target_geometry(env)
+        table_z = float(bottom)
+        obstacles = _collect_scene_obstacles(env, exclude_label="target")
+
+    base_xy_live, base_yaw_live = (
+        sess.base_world_pose() if hasattr(sess, "base_world_pose") else (np.array([0.0, -0.73]), 0.0)
+    )
+    target_xy_local = (
+        sess.world_to_robot_desk_xy(centre[:2]) if hasattr(sess, "world_to_robot_desk_xy") else np.asarray(centre[:2])
+    )
+    primary_side = "left" if float(target_xy_local[0]) <= 0.0 else "right"
+    other_side = "right" if primary_side == "left" else "left"
+    # Cross-body protection: strictly prefer same-side arm across all torso postures; only allow the opposite
+    # arm when target sits near the midline (|x_local| <= CROSS_BODY_MIDLINE_TOL_M) unless caller forced sides.
+    if allowed_sides is not None:
+        same_sides = tuple(s for s in allowed_sides if s in sess.by_side) or tuple(sess.by_side.keys())
+        midline_other_sides: tuple[str, ...] = ()
+    else:
+        same_sides = (primary_side,) if primary_side in sess.by_side else tuple(sess.by_side.keys())
+        midline_other_sides = (
+            (other_side,)
+            if (abs(float(target_xy_local[0])) <= CROSS_BODY_MIDLINE_TOL_M and other_side in sess.by_side)
+            else ()
+        )
+    candidate_sides = same_sides + tuple(s for s in midline_other_sides if s not in same_sides)
+
+    # Exact live desk front edge distance & heading in desk frame (canonical desk front y = -0.58 vs AGV y = -0.73)
+    if (
+        isinstance(mobile_meta, Mapping)
+        and isinstance(mobile_meta.get("start_desk"), list | tuple)
+        and len(mobile_meta["start_desk"]) >= 3
+        and hasattr(sess, "read_base_pose")
+    ):
+        _sy_d = float(mobile_meta["start_desk"][1])
+        _syaw_d = math.radians(float(mobile_meta["start_desk"][2]))
+        _lbx, _lby, _lbyaw = sess.read_base_pose()
+        _live_stop_y_desk = _sy_d - math.sin(_syaw_d) * _lby + math.cos(_syaw_d) * _lbx
+        desk_front_fwd_m = 0.15 - _live_stop_y_desk
+        desk_yaw_rad = _syaw_d + _lbyaw
+    else:
+        stop_y_desk = (
+            float(mobile_meta["stop_desk"][1])
+            if isinstance(mobile_meta, Mapping)
+            and isinstance(mobile_meta.get("stop_desk"), list | tuple)
+            and len(mobile_meta["stop_desk"]) >= 2
+            else 0.0
+        )
+        desk_front_fwd_m = 0.15 - stop_y_desk
+        desk_yaw_rad = (
+            math.radians(float(mobile_meta["stop_desk"][2]))
+            if isinstance(mobile_meta, Mapping)
+            and isinstance(mobile_meta.get("stop_desk"), list | tuple)
+            and len(mobile_meta["stop_desk"]) >= 3
+            else float(base_yaw_live)
+        )
+
+    coord = (
+        DexHandClosedLoopCoordinator(
+            env,
+            hand_spec,
+            side=candidate_sides[0],
+            expert_mode=mode,
+            info_out=info,
+        )
+        if mode == "optimized"
+        else None
+    )
+
+    est_wrist_z = float(bottom + ext[2]) + 0.16
+    init_posture = clamp_posture_for_desk_clearance(
+        compute_wholebody_posture(
+            "tripod_pinch", target_xy_local, table_z, sess.waist0, float(sess.lift0[0]), wrist_z=est_wrist_z
+        ),
+        base_xy_live,
+        base_yaw_live,
+        table_z,
+        obstacles,
+        desk_front_fwd_m=desk_front_fwd_m,
+        desk_yaw_rad=desk_yaw_rad,
+    )
+
+    # 0. Conditionally pre-lift hanging arms into wide high-ready posture ONLY when lowering lift / pitching waist
+    #    to `init_posture` would bring hanging fingertips within 5 cm of the tallest desk object (V2-A: avoids
+    #    unnecessary high arm swings on low desks while still protecting high desks/distractors).
+    max_obs_z_post = float(table_z) + float(ext[2])
+    for obs in obstacles:
+        if "max" in obs:
+            max_obs_z_post = max(max_obs_z_post, float(obs["max"][2]))
+    need_prelift = _needs_arm_prelift_for_posture(
+        float(init_posture.lift_grasp[0]),
+        float(init_posture.waist_grasp[1]),
+        max_obs_z_post,
+        margin_m=0.05,
+    )
+    if need_prelift and hand_spec.name == "sharpa_wave" and sess.arms:
+        ready_q_map = {}
+        for a in sess.arms:
+            sgn = 1.0 if a.arm_key.startswith("left") else -1.0
+            q_cur = a.q()
+            if len(q_cur) == 7:
+                q_ready = np.array([0.25, sgn * 0.75, sgn * 0.65, -0.80, 0.0, 0.0, 0.0], dtype=np.float64)
+                ready_q_map[a.arm_key] = q_ready
+        if ready_q_map:
+            q0_map = {k: sess.q[k].copy() for k in ready_q_map}
+            n_pre = 22
+            for step_i in range(1, n_pre + 1):
+                u_pre = pbs.smoothstep(step_i / n_pre)
+                yield from sess.emit(
+                    q_map={k: q0_map[k] + (ready_q_map[k] - q0_map[k]) * u_pre for k in ready_q_map},
+                    loaded=dict.fromkeys(ready_q_map, False),
+                )
+
     yield from sess.hold_steps(24, waist=init_posture.waist_grasp, lift=init_posture.lift_grasp)
+    # Short physical settle so G1-D SysID waist/lift tracking lag decays before sd.Reach(arm) captures base
+    yield from sess.hold_steps(6)
+
+    def _plan_at_posture(
+        posture_cand: WholeBodyPosture,
+        *,
+        live_base: bool,
+        t_clear: float,
+        allow_yaw_jitter: bool,
+        capsule_obs: bool,
+        sides_to_try: Sequence[str] | None = None,
+    ) -> tuple[PlannedDexGrasp | None, int]:
+        nonlocal coord
+        planner = DexHandAffordancePlanner(hand=hand_spec, table_clear=t_clear)
+        best_cand: PlannedDexGrasp | None = None
+        best_n = 0
+        for side in sides_to_try if sides_to_try is not None else same_sides:
+            arm_s = sess.arms[sess.by_side[side]]
+            ik_fn = _make_wholebody_ik_filter(
+                arm_s,
+                lambda _gt, _wz: posture_cand,
+                float(sess.cur_lift[0]),
+                sess.cur_waist,
+                table_z,
+                live_base=live_base,
+                base_yaw=base_yaw_live,
+                waist_pivot_xy=base_xy_live,
+                waist_pivot_z_offset=0.35,
+                hand_side=side,
+                obstacles=obstacles,
+                check_self_collision=True,
+                arm_obs_margin_m=ARM_OBSTACLE_CLEARANCE_M if capsule_obs else 0.006,
+            )
+            cands = planner.plan_grasps(
+                aff_data,
+                obj_pos,
+                obj_quat,
+                hand_side=side,
+                scale=scale_val,
+                table_z=table_z,
+                part_tags=part_tags,
+                exclude_tags=exclude_tags,
+                prefer_tags=prefer_tags,
+                grasp_types=grasp_types,
+                verified_only=verified_only,
+                obstacles=obstacles,
+                ik_filter=ik_fn,
+                top_k=12 if handover_giver_side is not None else 8,
+                base_yaw=base_yaw_live,
+                allow_yaw_jitter=allow_yaw_jitter,
+                obj_height=float(ext[2]),
+                capsule_obstacle_check=capsule_obs,
+            )
+            if coord is not None and cands and live_base:
+                if coord.side != side:
+                    coord = DexHandClosedLoopCoordinator(
+                        env,
+                        hand_spec,
+                        side=side,
+                        expert_mode=mode,
+                        info_out=info,
+                    )
+                cands = coord.preview_and_refine_candidates(cands, obj_pos, ext, obj_quat, table_z=table_z)
+            if cands:
+                best_n = len(cands)
+                if handover_giver_side is not None and len(cands) > 1:
+                    g_out = -1.0 if handover_giver_side == "left" else 1.0
+                    pick_c = max(
+                        cands,
+                        key=lambda c: (
+                            c.score
+                            + 0.14 * float(np.clip((c.position[0] - obj_pos[0]) * g_out / 0.04, -1.0, 1.0))
+                            + (
+                                0.05
+                                if c.part_tag == "end_grip" and (c.position[0] - obj_pos[0]) * g_out > 0.01
+                                else 0.0
+                            )
+                        ),
+                    )
+                else:
+                    pick_c = cands[0]
+                if best_cand is None or (
+                    best_cand.grasp_type == "power_spherical" and pick_c.grasp_type != "power_spherical"
+                ):
+                    best_cand = pick_c
+                if best_cand.grasp_type != "power_spherical":
+                    return best_cand, best_n
+        return best_cand, best_n
 
     chosen: PlannedDexGrasp | None = None
+    active_posture = init_posture
     if raw_sw:
-        # Try strict 6 mm tabletop capsule slack first; relax once to 12 mm only if needed for flat 2 cm objects.
-        for t_clear in (0.006, 0.012):
-            planner = DexHandAffordancePlanner(hand=hand_spec, table_clear=t_clear)
-            for side in candidate_sides:
-                arm = sess.arms[sess.by_side[side]]
-
-                def _posture_for(gt: str, wz: float) -> WholeBodyPosture:
-                    return init_posture
-
-                ik_fn = _make_wholebody_ik_filter(
-                    arm,
-                    _posture_for,
-                    float(sess.cur_lift[0]),
-                    sess.cur_waist,
-                    table_z,
-                    live_base=True,
-                )
-                cands = planner.plan_grasps(
-                    aff_data,
-                    obj_pos,
-                    obj_quat,
-                    hand_side=side,
-                    scale=scale_val,
-                    table_z=table_z,
-                    part_tags=part_tags,
-                    exclude_tags=exclude_tags,
-                    prefer_tags=prefer_tags,
-                    grasp_types=grasp_types,
-                    verified_only=verified_only,
-                    obstacles=obstacles,
-                    ik_filter=ik_fn,
-                    top_k=12 if handover_giver_side is not None else 8,
-                )
-                if coord is not None and cands:
-                    if coord.side != side:
-                        coord = DexHandClosedLoopCoordinator(
-                            env,
-                            hand_spec,
-                            side=side,
-                            expert_mode=mode,
-                            info_out=info,
-                        )
-                    cands = coord.preview_and_refine_candidates(cands, obj_pos, ext, obj_quat, table_z=table_z)
-                info["candidates_after_filter"] = len(cands)
-                if cands:
-                    if handover_giver_side is not None and len(cands) > 1:
-                        g_out = -1.0 if handover_giver_side == "left" else 1.0
-                        chosen = max(
-                            cands,
-                            key=lambda c: (
-                                c.score
-                                + 0.14 * float(np.clip((c.position[0] - obj_pos[0]) * g_out / 0.04, -1.0, 1.0))
-                                + (
-                                    0.05
-                                    if c.part_tag == "end_grip" and (c.position[0] - obj_pos[0]) * g_out > 0.01
-                                    else 0.0
-                                )
-                            ),
-                        )
-                    else:
-                        chosen = cands[0]
+        # Pass 1 (live init_posture): strict capsule obstacle check + exact 0/180 deg verified grasps first;
+        # always try exact 0/180 deg without capsule check BEFORE ever enabling +-18 deg wrist-yaw jitter.
+        search_schedule = (
+            (0.006, False, True),
+            (0.012, False, True),
+            (0.012, False, False),
+            (0.012, True, False),
+            (0.018, True, False),
+        )
+        for t_clear, allow_yj, cap_obs in search_schedule:
+            cand_live, n_live = _plan_at_posture(
+                active_posture, live_base=True, t_clear=t_clear, allow_yaw_jitter=allow_yj, capsule_obs=cap_obs
+            )
+            info["candidates_after_filter"] = n_live
+            if cand_live is not None:
+                if chosen is None or (
+                    chosen.grasp_type == "power_spherical" and cand_live.grasp_type != "power_spherical"
+                ):
+                    chosen = cand_live
+                if chosen.grasp_type != "power_spherical":
                     break
-            if chosen is not None:
-                break
+
+        # Pass 2 (Adaptive whole-body torso search): if live init_posture filtered all same-side verified grasps
+        # to 0 (or only found 0%-SR power_spherical), test 2 desk-cleared adapted torso postures (side-wrap low lift /
+        # deeper reach) for `same_sides` FIRST, before ever considering near-midline `midline_other_sides`.
+        if chosen is None or chosen.grasp_type == "power_spherical":
+            strong_yaw = float(
+                np.clip(
+                    float(sess.waist0[0]) - float(target_xy_local[0]) / 0.45,
+                    -0.45,
+                    0.45,
+                )
+            )
+            posture_side = clamp_posture_for_desk_clearance(
+                WholeBodyPosture(
+                    waist_grasp=np.array(
+                        [
+                            strong_yaw,
+                            float(np.clip(init_posture.waist_grasp[1] + 0.14, WAIST_LIMITS[1, 0], 0.72)),
+                        ],
+                        dtype=np.float64,
+                    ),
+                    lift_grasp=np.array(
+                        [float(np.clip(table_z - LIFT_TABLE_REF, LIFT_LIMITS[0, 0], 0.25))], dtype=np.float64
+                    ),
+                    waist_lift=np.array(
+                        [
+                            strong_yaw,
+                            float(np.clip(init_posture.waist_grasp[1] + 0.14, WAIST_LIMITS[1, 0], 0.72)),
+                        ],
+                        dtype=np.float64,
+                    ),
+                    lift_up=np.array(
+                        [float(np.clip(table_z - LIFT_TABLE_REF + lift_raise, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))],
+                        dtype=np.float64,
+                    ),
+                    use_column_lift=True,
+                ),
+                base_xy_live,
+                base_yaw_live,
+                table_z,
+                obstacles,
+                desk_front_fwd_m=desk_front_fwd_m,
+                desk_yaw_rad=desk_yaw_rad,
+            )
+            posture_deep = clamp_posture_for_desk_clearance(
+                WholeBodyPosture(
+                    waist_grasp=np.array(
+                        [
+                            strong_yaw,
+                            float(np.clip(init_posture.waist_grasp[1] + 0.22, WAIST_LIMITS[1, 0], 0.78)),
+                        ],
+                        dtype=np.float64,
+                    ),
+                    lift_grasp=np.array(
+                        [float(np.clip(float(bottom + ext[2]) + 0.13 - 0.94, LIFT_LIMITS[0, 0], 0.30))],
+                        dtype=np.float64,
+                    ),
+                    waist_lift=np.array(
+                        [
+                            strong_yaw,
+                            float(np.clip(init_posture.waist_grasp[1] + 0.22, WAIST_LIMITS[1, 0], 0.78)),
+                        ],
+                        dtype=np.float64,
+                    ),
+                    lift_up=np.array(
+                        [
+                            float(
+                                np.clip(
+                                    float(bottom + ext[2]) + 0.13 - 0.94 + lift_raise,
+                                    LIFT_LIMITS[0, 0],
+                                    LIFT_LIMITS[0, 1],
+                                )
+                            )
+                        ],
+                        dtype=np.float64,
+                    ),
+                    use_column_lift=True,
+                ),
+                base_xy_live,
+                base_yaw_live,
+                table_z,
+                obstacles,
+                desk_front_fwd_m=desk_front_fwd_m,
+                desk_yaw_rad=desk_yaw_rad,
+            )
+            for p_try in (posture_side, posture_deep):
+                cand_pred, _ = _plan_at_posture(
+                    p_try,
+                    live_base=False,
+                    t_clear=0.015,
+                    allow_yaw_jitter=True,
+                    capsule_obs=False,
+                    sides_to_try=same_sides,
+                )
+                if cand_pred is not None and cand_pred.grasp_type != "power_spherical":
+                    yield from sess.hold_steps(20, waist=p_try.waist_grasp, lift=p_try.lift_grasp)
+                    yield from sess.hold_steps(6)
+                    cand_recheck, n_recheck = _plan_at_posture(
+                        p_try,
+                        live_base=True,
+                        t_clear=0.018,
+                        allow_yaw_jitter=True,
+                        capsule_obs=False,
+                        sides_to_try=same_sides,
+                    )
+                    if cand_recheck is not None and cand_recheck.grasp_type != "power_spherical":
+                        active_posture = p_try
+                        chosen = cand_recheck
+                        info["candidates_after_filter"] = n_recheck
+                        print(
+                            f"[sharpa_aff] adaptive posture rescued {chosen.name} "
+                            f"waist={np.round(p_try.waist_grasp, 2).tolist()} lift={p_try.lift_grasp[0]:.3f}",
+                            flush=True,
+                        )
+                        break
+
+        # Pass 3 (Collision-guarded opposite side after same-side exhausted): ONLY if `same_sides` found 0 valid
+        # grasps across ALL 3 postures, check `other_side` — un-turned `active_posture` is allowed ONLY inside the
+        # midline band (|x_local| <= CROSS_BODY_MIDLINE_TOL_M); outside midline, MUST turn `waist_yaw` toward the
+        # target first (`posture_other`), always strictly gated by URDF arm-torso self-collision + cross-body guard.
+        if (chosen is None or chosen.grasp_type == "power_spherical") and allowed_sides is None:
+            guard_other_sides = (other_side,) if (other_side in sess.by_side and other_side not in same_sides) else ()
+            if guard_other_sides:
+                cand_o, n_o = (None, 0)
+                if abs(float(target_xy_local[0])) <= CROSS_BODY_MIDLINE_TOL_M:
+                    cand_o, n_o = _plan_at_posture(
+                        active_posture,
+                        live_base=True,
+                        t_clear=0.015,
+                        allow_yaw_jitter=True,
+                        capsule_obs=False,
+                        sides_to_try=guard_other_sides,
+                    )
+                if cand_o is not None and (chosen is None or cand_o.grasp_type != "power_spherical"):
+                    chosen = cand_o
+                    info["candidates_after_filter"] = n_o
+                elif abs(float(target_xy_local[0])) <= 0.25:
+                    # Turn torso waist_yaw toward target so target sits in front of `other_side`'s shoulder
+                    other_sh_x = -0.14 if other_side == "left" else 0.14
+                    turn_yaw = float(
+                        np.clip(
+                            -(float(target_xy_local[0]) - other_sh_x) / 0.42,
+                            -0.52,
+                            0.52,
+                        )
+                    )
+                    posture_other = clamp_posture_for_desk_clearance(
+                        WholeBodyPosture(
+                            waist_grasp=np.array([turn_yaw, float(init_posture.waist_grasp[1])], dtype=np.float64),
+                            lift_grasp=init_posture.lift_grasp.copy(),
+                            waist_lift=np.array([turn_yaw, float(init_posture.waist_lift[1])], dtype=np.float64),
+                            lift_up=init_posture.lift_up.copy(),
+                            use_column_lift=True,
+                        ),
+                        base_xy_live,
+                        base_yaw_live,
+                        table_z,
+                        obstacles,
+                        desk_front_fwd_m=desk_front_fwd_m,
+                        desk_yaw_rad=desk_yaw_rad,
+                    )
+                    cand_op, _ = _plan_at_posture(
+                        posture_other,
+                        live_base=False,
+                        t_clear=0.015,
+                        allow_yaw_jitter=True,
+                        capsule_obs=False,
+                        sides_to_try=guard_other_sides,
+                    )
+                    if cand_op is not None and cand_op.grasp_type != "power_spherical":
+                        yield from sess.hold_steps(22, waist=posture_other.waist_grasp, lift=posture_other.lift_grasp)
+                        yield from sess.hold_steps(6)
+                        cand_or, n_or = _plan_at_posture(
+                            posture_other,
+                            live_base=True,
+                            t_clear=0.018,
+                            allow_yaw_jitter=True,
+                            capsule_obs=False,
+                            sides_to_try=guard_other_sides,
+                        )
+                        if cand_or is not None and cand_or.grasp_type != "power_spherical":
+                            active_posture = posture_other
+                            chosen = cand_or
+                            info["candidates_after_filter"] = n_or
+                            print(
+                                f"[sharpa_aff] torso-turned {other_side} rescued {chosen.name} "
+                                f"waist={np.round(posture_other.waist_grasp, 2).tolist()} "
+                                f"lift={posture_other.lift_grasp[0]:.3f}",
+                                flush=True,
+                            )
+
+    # If only 0%-SR power_spherical survived, replace it with refitted tripod_pinch (compact objects) or
+    # working power_wrap fallback (tall objects > 0.145 m) instead of executing 0%-SR power_spherical.
+    power_spherical_backup: PlannedDexGrasp | None = None
+    if chosen is not None and chosen.grasp_type == "power_spherical":
+        if float(min(ext[0], ext[1])) <= 0.075 and float(ext[2]) <= 0.145:
+            power_spherical_backup = chosen
+            chosen = None
+        elif float(ext[2]) > 0.145:
+            chosen = None
 
     if chosen is None:
         # Automatic fallback: try refitted top-down tripod_pinch across narrow side for compact/unverified objects.
-        # Preserve working `power_wrap` fallback on tall objects (ext[2] > 0.14) in Pick/Place/Put-In, while
+        # Preserve working `power_wrap` fallback on tall objects (ext[2] > 0.145) in Pick/Place/Put-In, while
         # intercepting 0%-success `lateral` primitives and tall Handover objects (up to 78 mm wide / 19 cm tall).
         kin = dex_aff.get_dexhand_kinematics(hand_spec)
         narrow_w = float(min(ext[0], ext[1]))
@@ -1995,13 +3170,17 @@ def _grasp_and_lift_sharpa_affordance(
                     f_arm_live = sess.arms[sess.by_side[fb_side]]
                     f_ik = _make_wholebody_ik_filter(
                         f_arm_live,
-                        lambda *_: init_posture,
+                        lambda *_: active_posture,
                         float(sess.cur_lift[0]),
                         sess.cur_waist,
                         table_z,
                         pos_tol_m=fb_pos_tol,
                         rot_tol_deg=fb_rot_tol,
                         live_base=True,
+                        hand_side=fb_side,
+                        obstacles=obstacles,
+                        check_self_collision=True,
+                        arm_obs_margin_m=0.006,
                     )
                     M_hand_fb = hand_spec.hand_mirror_matrix()
                     side_pen = 0.0 if fb_side == candidate_sides[0] else 0.10
@@ -2085,12 +3264,14 @@ def _grasp_and_lift_sharpa_affordance(
                     hand_type=hand_spec.name,
                 )
                 print(f"[sharpa_aff] fallback -> refitted tripod_pinch ({fb_side}) w={w_use:.3f}", flush=True)
+        if chosen is None and power_spherical_backup is not None:
+            chosen = power_spherical_backup
         if chosen is None:
             fb_side_force = candidate_sides[0] if allowed_sides is not None else None
             # Empirically `lateral` fallback is 0/182 (0.0%) across Pick/Place/Put-In; remap to `power_wrap`.
             fb_prim_override = "power_wrap" if prim_heur == "lateral" else None
             if hand_spec.name == "sharpa_wave":
-                plan = xas._grasp_plan(env, side=fb_side_force, primitive=fb_prim_override)
+                plan = xas._grasp_plan(env, side=fb_side_force, primitive=fb_prim_override, sess=sess)
             else:
                 plan = _build_generic_fallback_plan(
                     env, hand_spec, side_force=fb_side_force, primitive_override=fb_prim_override
@@ -2145,10 +3326,31 @@ def _grasp_and_lift_sharpa_affordance(
                 pre_q = kin.clip_qpos(q_pre_l * signs_fb, side=plan["side"], enforce_mcp_aa=True)
                 closed_q = kin.clip_qpos(q_tgt_l * signs_fb, side=plan["side"], enforce_mcp_aa=True)
                 thumb_q = pre_q.copy()
-            w_grasp, l_grasp = xas.compute_wholebody_grasp_pose(plan["bottom"], plan["centre"][:2], sess.waist0)
-            l_up = np.array(
-                [float(np.clip(l_grasp[0] + lift_raise, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))], dtype=float
+            fb_xy_local = (
+                sess.world_to_robot_desk_xy(plan["centre"][:2])
+                if hasattr(sess, "world_to_robot_desk_xy")
+                else plan["centre"][:2]
             )
+            w_grasp_raw, l_grasp_raw = xas.compute_wholebody_grasp_pose(plan["bottom"], fb_xy_local, sess.waist0)
+            fb_posture = clamp_posture_for_desk_clearance(
+                WholeBodyPosture(
+                    waist_grasp=w_grasp_raw,
+                    lift_grasp=l_grasp_raw,
+                    waist_lift=w_grasp_raw.copy(),
+                    lift_up=np.array(
+                        [float(np.clip(l_grasp_raw[0] + lift_raise, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))],
+                        dtype=float,
+                    ),
+                    use_column_lift=True,
+                ),
+                base_xy_live,
+                base_yaw_live,
+                table_z,
+                obstacles,
+                desk_front_fwd_m=desk_front_fwd_m,
+                desk_yaw_rad=desk_yaw_rad,
+            )
+            w_grasp, l_grasp, l_up = fb_posture.waist_grasp, fb_posture.lift_grasp, fb_posture.lift_up
             standoff_fb = xas.SLIDE
             open_frac_fb = 1.0
             up_delta_fb = 0.0
@@ -2165,7 +3367,16 @@ def _grasp_and_lift_sharpa_affordance(
                         enforce_mcp_aa=True,
                     )
             start = plan["grip"] - standoff_fb * plan["palm_in"]
+            fb_obs_top_z = float(table_z) + float(ext[2])
+            for obs in obstacles:
+                if "min" in obs and "max" in obs:
+                    oc = 0.5 * (
+                        np.asarray(obs["min"], dtype=np.float64)[:2] + np.asarray(obs["max"], dtype=np.float64)[:2]
+                    )
+                    if float(np.linalg.norm(oc - obj_pos[:2])) <= 0.34:
+                        fb_obs_top_z = max(fb_obs_top_z, float(obs["max"][2]))
             hover_fb = start + np.array([0.0, 0.0, xas.HOVER + up_delta_fb], dtype=np.float64)
+            hover_fb[2] = max(float(hover_fb[2]), fb_obs_top_z + 0.065)
             if coord is not None:
                 coord.record_pre_shape_and_approach(open_q, pre_q)
             yield from sess.move_arm(
@@ -2281,6 +3492,8 @@ def _grasp_and_lift_sharpa_affordance(
                 ext=np.asarray(ext, dtype=np.float64),
                 mass=mass,
                 start_obj_rot=start_obj_rot,
+                desk_front_fwd_m=desk_front_fwd_m,
+                desk_yaw_rad=desk_yaw_rad,
             )
 
     _record_selected_grasp(info, chosen.position, obj_pos, obj_quat)
@@ -2314,11 +3527,11 @@ def _grasp_and_lift_sharpa_affordance(
             info_out=info,
         )
     posture = WholeBodyPosture(
-        waist_grasp=init_posture.waist_grasp.copy(),
-        lift_grasp=init_posture.lift_grasp.copy(),
-        waist_lift=init_posture.waist_grasp.copy(),
+        waist_grasp=active_posture.waist_grasp.copy(),
+        lift_grasp=active_posture.lift_grasp.copy(),
+        waist_lift=active_posture.waist_grasp.copy(),
         lift_up=np.array(
-            [float(np.clip(init_posture.lift_grasp[0] + lift_raise, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))],
+            [float(np.clip(active_posture.lift_grasp[0] + lift_raise, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))],
             dtype=np.float64,
         ),
         use_column_lift=True,
@@ -2331,6 +3544,23 @@ def _grasp_and_lift_sharpa_affordance(
     )
     obj_geoms_live = _object_geoms_from_bounds(obj_pos, ext, obj_quat)
 
+    # Compute local obstacle ceiling along the arm-to-target corridor so hover_w clears nearby tall distractors.
+    arm_xy_now = arm.pose()[0][:2]
+    local_obs_top_z = float(table_z) + float(ext[2])
+    for obs in obstacles:
+        if "min" in obs and "max" in obs:
+            omin = np.asarray(obs["min"], dtype=np.float64)
+            omax = np.asarray(obs["max"], dtype=np.float64)
+            oc = 0.5 * (omin[:2] + omax[:2])
+            d_tgt = float(np.linalg.norm(oc - obj_pos[:2]))
+            # Distance from obstacle center to horizontal segment arm_xy_now -> obj_pos[:2]
+            seg = obj_pos[:2] - arm_xy_now
+            seg_len2 = float(np.dot(seg, seg))
+            t_seg = float(np.clip(np.dot(oc - arm_xy_now, seg) / max(seg_len2, 1e-9), 0.0, 1.0))
+            d_seg = float(np.linalg.norm(oc - (arm_xy_now + t_seg * seg)))
+            if d_tgt <= 0.32 or d_seg <= 0.16:
+                local_obs_top_z = max(local_obs_top_z, float(omax[2]))
+
     def _track_peak(peak_now: float) -> float:
         f = xas.read_fingertip_forces(env, robot)
         return max(peak_now, float(np.max(f))) if f is not None else peak_now
@@ -2338,7 +3568,9 @@ def _grasp_and_lift_sharpa_affordance(
     if chosen.execution_mode == "pinch_bridge":
         kin_cur = dex_aff.get_dexhand_kinematics(hand_spec)
         bridge = build_pinch_bridge_spec(chosen, kin=kin_cur)
-        arm.REACH = bridge.pinch_center_hand
+        # Keep arm.REACH = [0, 0, 0] (direct wrist frame) during hover_w -> pre_w -> grip_w so runtime IK
+        # matches _make_wholebody_ik_filter 1:1 (eliminates the 16 cm pinch-lever Jacobian stall!).
+        arm.REACH = np.zeros(3, dtype=np.float64)
         standoff_pinch = max(0.0, float(coord.repair_params.get("standoff_m", 0.045))) if coord is not None else 0.045
         open_frac_pinch = (
             float(np.clip(coord.repair_params.get("open_frac", 1.0), 0.25, 1.0)) if coord is not None else 1.0
@@ -2355,35 +3587,53 @@ def _grasp_and_lift_sharpa_affordance(
                 side=chosen.hand_side,
                 enforce_mcp_aa=True,
             )
-        hover_w, pre_w, grip_w, _ = compute_dex_pre_grasp_waypoints(
-            chosen, table_z=table_z, slide_dist=standoff_pinch, hover_dist=0.075, lift_dist=PINCH_ARM_LIFT
-        )
         off_w = chosen.wrist_rotation.apply(bridge.pinch_center_hand)
-        hover_p = hover_w + off_w + np.array([0.0, 0.0, up_delta_pinch], dtype=np.float64)
-        pre_p = pre_w + off_w + np.array([0.0, 0.0, up_delta_pinch], dtype=np.float64)
-        grip_p = grip_w + off_w
+        # Raise hover_w high enough to clear nearby obstacles while staying within [0.10, 0.16] m of IK filter p_hover
+        need_hover_pinch = (local_obs_top_z + 0.050) - float(chosen.wrist_position[2] + off_w[2])
+        hover_dist_pinch = float(np.clip(max(0.10, need_hover_pinch), 0.10, 0.16))
+        hover_w, pre_w, grip_w, _ = compute_dex_pre_grasp_waypoints(
+            chosen, table_z=table_z, slide_dist=standoff_pinch, hover_dist=hover_dist_pinch, lift_dist=PINCH_ARM_LIFT
+        )
+        if abs(up_delta_pinch) > 1e-6:
+            hover_w = hover_w + np.array([0.0, 0.0, up_delta_pinch], dtype=np.float64)
+            pre_w = pre_w + np.array([0.0, 0.0, up_delta_pinch], dtype=np.float64)
 
         if coord is not None:
             coord.record_pre_shape_and_approach(open_q, q_pre_pinch)
 
-        # 1. Hover above pinch point while adapting waist/lift and opening to preshape
+        # 1. Hover directly above wrist target while adapting waist/lift and opening to preshape
         yield from sess.move_arm(
             idx,
-            hover_p,
+            hover_w,
             chosen.wrist_rotation,
             hand_q=q_pre_pinch,
             waist=posture.waist_grasp,
             lift=posture.lift_grasp,
             steps=55,
         )
-        # 2. Descend to pre-grasp and pinch point, then settle closed-loop IK directly on wrist pose
-        yield from sess.move_arm(idx, pre_p, chosen.wrist_rotation, hand_q=q_pre_pinch, steps=22)
-        yield from sess.move_arm(idx, grip_p, chosen.wrist_rotation, hand_q=q_pre_pinch, steps=26)
-        arm.REACH = np.zeros(3, dtype=np.float64)
-        yield from _settle_arm_closed_loop(sess, arm, grip_w, chosen.wrist_rotation, q_pre_pinch, max_steps=35)
+        # 1.5. Free-air hover IK branch recovery (guarded by arm-torso & arm-env collision checks) before descent
+        yield from _recover_hover_ik_branch(
+            sess, idx, arm, hover_w, chosen.wrist_rotation, q_pre_pinch, chosen.hand_side, table_z, obstacles
+        )
+        # 2. Descend cleanly to pre-grasp and grip wrist poses, then settle closed-loop IK (with torso trim fallback)
+        yield from sess.move_arm(idx, pre_w, chosen.wrist_rotation, hand_q=q_pre_pinch, steps=22)
+        yield from sess.move_arm(idx, grip_w, chosen.wrist_rotation, hand_q=q_pre_pinch, steps=26)
+        yield from _settle_arm_closed_loop(
+            sess,
+            arm,
+            grip_w,
+            chosen.wrist_rotation,
+            q_pre_pinch,
+            max_steps=35,
+            torso_trim=True,
+            table_z=table_z,
+            obstacles=obstacles,
+            desk_front_fwd_m=desk_front_fwd_m,
+            desk_yaw_rad=desk_yaw_rad,
+        )
         grip_err = float(np.linalg.norm(arm.grasp_point() - grip_w))
         info["grip_err_m"] = round(grip_err, 4)
-        print(f"[sharpa_aff] pinch grip_err={grip_err:.4f} m lift={posture.lift_grasp[0]:.3f}", flush=True)
+        print(f"[sharpa_aff] pinch grip_err={grip_err:.4f} m lift={sess.cur_lift[0]:.3f}", flush=True)
 
         if coord is not None:
             w_meas_p, w_meas_r = arm.pose()
@@ -2426,40 +3676,38 @@ def _grasp_and_lift_sharpa_affordance(
             )
 
             def _blend_toward_closed(q_base: np.ndarray, frac: float, curl: float) -> np.ndarray:
-                f = float(np.clip(frac, 0.0, 0.85))
-                q_out = q_base.copy()
-                q_out[:13] = (1.0 - f) * q_base[:13] + f * q_closed_side[:13]
-                for j_idx in (7, 8, 11, 12):
-                    q_out[j_idx] += curl
-                return kin.clip_qpos(q_out, side=chosen.hand_side, enforce_mcp_aa=True)
+                return _blend_pinch_toward_closed(q_base, q_closed_side, frac, curl, chosen.hand_side, kin)
 
             if handover_giver_side is not None:
                 init_frac = 0.28 if chosen.width >= 0.035 else 0.22
+                init_curl = 0.045
             else:
-                init_frac = 0.22 if chosen.width >= 0.035 else 0.16
-            q_firm = _blend_toward_closed(bridge.target_qpos, init_frac, 0.035)
+                init_frac = 0.28 if chosen.width >= 0.035 else 0.22
+                init_curl = 0.060
+            q_firm = _blend_toward_closed(bridge.target_qpos, init_frac, init_curl)
             peak_f = 0.0
             for h_t in pbs.interp_hand(q_pre_pinch, q_firm, 30):
                 yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: True})
                 peak_f = _track_peak(peak_f)
-            # Live tactile boost: gentle manifold tightening when initial contact is light.
-            # Handover Giver carries off-center cantilever torque, so require bilateral (thumb + finger) contact!
+            # Live tactile boost: require TRUE bilateral (thumb + opposing finger) contact rather than
+            # unilateral max(f_th, f_opp) so single-finger/desk touches never prematurely halt closure.
             cur_frac = init_frac
-            cur_curl = 0.035
-            for _boost_k in range(2):
+            cur_curl = init_curl
+            for _boost_k in range(3):
                 f_now = xas.read_fingertip_forces(env, robot)
                 if f_now is None:
                     break
                 f_th = float(f_now[0])
                 f_opp = float(np.max(f_now[1:3]))
-                peak_f = max(peak_f, float(np.max(f_now)))
+                f_peak_now = float(np.max(f_now))
+                peak_f = max(peak_f, f_peak_now)
                 if handover_giver_side is not None:
                     if f_th >= 3.5 and f_opp >= 3.5:
                         break
-                elif max(f_th, f_opp) >= 5.5 or (f_th >= 2.2 and f_opp >= 2.2):
+                elif (f_th >= 2.8 and f_opp >= 2.8) or (f_peak_now >= 28.0 and f_th >= 1.2 and f_opp >= 1.2):
                     break
-                cur_frac = min(0.78, cur_frac + 0.22)
-                cur_curl += 0.025
+                cur_frac = min(0.95, cur_frac + 0.22)
+                cur_curl = min(0.18, cur_curl + 0.040)
                 q_boost = _blend_toward_closed(bridge.target_qpos, cur_frac, cur_curl)
                 for h_t in pbs.interp_hand(sess.h[arm.grip_key], q_boost, 10):
                     yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: True})
@@ -2500,11 +3748,15 @@ def _grasp_and_lift_sharpa_affordance(
         #    if column hit real 0.418 m upper limit before achieving full lift_raise.
         try:
             yield from sess.hold_steps(8, loaded={arm.arm_key: True})
-            col_dz = float(posture.lift_up[0] - posture.lift_grasp[0])
+            cur_l_pinch = float(sess.cur_lift[0])
+            lift_up_pinch = np.array(
+                [float(np.clip(cur_l_pinch + lift_raise, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))], dtype=np.float64
+            )
+            col_dz = float(lift_up_pinch[0] - cur_l_pinch)
             yield from sess.hold_steps(
                 max(36, int(math.ceil(max(col_dz, 0.01) / 0.0024))),
-                waist=posture.waist_lift,
-                lift=posture.lift_up,
+                waist=sess.cur_waist.copy(),
+                lift=lift_up_pinch,
                 loaded={arm.arm_key: True},
             )
             rem_lift = float(lift_raise) - col_dz
@@ -2529,6 +3781,11 @@ def _grasp_and_lift_sharpa_affordance(
         cur_obj_pos, _, obj_half_h = _live_object_half_height(env, ext)
         wrist_pos_now, wrist_rot_now = arm.pose()
         out_sign = -1.0 if chosen.hand_side == "left" else 1.0
+        palm_in_pinch = (
+            Rotation.from_euler("z", base_yaw_live).apply(np.array([-out_sign, 0.0, 0.0], dtype=np.float64))
+            if abs(base_yaw_live) > 1e-6
+            else np.array([-out_sign, 0.0, 0.0], dtype=np.float64)
+        )
         return GraspExecContext(
             sess=sess,
             idx=idx,
@@ -2541,13 +3798,15 @@ def _grasp_and_lift_sharpa_affordance(
             open_q=open_q,
             preshape_q=bridge.preshape_qpos.copy(),
             is_top_down=(float(chosen.approach_dir[2]) < -0.5),
-            palm_in=np.array([-out_sign, 0.0, 0.0], dtype=np.float64),
+            palm_in=palm_in_pinch,
             wrist_from_obj=wrist_pos_now - cur_obj_pos,
             obj_half_h=obj_half_h,
             table_z=table_z,
             ext=np.asarray(ext, dtype=np.float64),
             mass=mass,
             start_obj_rot=start_obj_rot,
+            desk_front_fwd_m=desk_front_fwd_m,
+            desk_yaw_rad=desk_yaw_rad,
         )
 
     # Mode B: power_cylindrical / power_spherical / handle_hook staged dexhand trajectory
@@ -2561,8 +3820,10 @@ def _grasp_and_lift_sharpa_affordance(
         up_delta_pow = float(
             coord.repair_params.get("approach_up_m", 0.0) or coord.repair_params.get("approach_up_delta_m", 0.0)
         )
+    need_hover_pow = (local_obs_top_z + 0.050) - float(chosen.wrist_position[2])
+    hover_dist_pow = float(np.clip(max(0.10, need_hover_pow), 0.10, 0.17))
     hover_w, pre_w, grip_w, _ = compute_dex_pre_grasp_waypoints(
-        chosen, table_z=table_z, slide_dist=standoff_pow, hover_dist=0.11, lift_dist=lift_raise
+        chosen, table_z=table_z, slide_dist=standoff_pow, hover_dist=hover_dist_pow, lift_dist=lift_raise
     )
     if abs(up_delta_pow) > 1e-6:
         hover_w = hover_w + np.array([0.0, 0.0, up_delta_pow], dtype=np.float64)
@@ -2592,12 +3853,27 @@ def _grasp_and_lift_sharpa_affordance(
         lift=posture.lift_grasp,
         steps=55,
     )
+    yield from _recover_hover_ik_branch(
+        sess, idx, arm, hover_w, chosen.wrist_rotation, q_pre, chosen.hand_side, table_z, obstacles
+    )
     yield from sess.move_arm(idx, pre_w, chosen.wrist_rotation, hand_q=q_pre, steps=24)
     yield from sess.move_arm(idx, grip_w, chosen.wrist_rotation, hand_q=q_pre, steps=26)
-    yield from _settle_arm_closed_loop(sess, arm, grip_w, chosen.wrist_rotation, q_pre, max_steps=30)
+    yield from _settle_arm_closed_loop(
+        sess,
+        arm,
+        grip_w,
+        chosen.wrist_rotation,
+        q_pre,
+        max_steps=30,
+        torso_trim=True,
+        table_z=table_z,
+        obstacles=obstacles,
+        desk_front_fwd_m=desk_front_fwd_m,
+        desk_yaw_rad=desk_yaw_rad,
+    )
     grip_err = float(np.linalg.norm(arm.grasp_point() - grip_w))
     info["grip_err_m"] = round(grip_err, 4)
-    print(f"[sharpa_aff] power grip_err={grip_err:.4f} m lift={posture.lift_grasp[0]:.3f}", flush=True)
+    print(f"[sharpa_aff] power grip_err={grip_err:.4f} m lift={sess.cur_lift[0]:.3f}", flush=True)
 
     if coord is not None:
         w_meas_p, w_meas_r = arm.pose()
@@ -2642,16 +3918,17 @@ def _grasp_and_lift_sharpa_affordance(
         for h_t in pbs.interp_hand(q_thumb_firm, q_firm, 28):
             yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: True})
             peak_f = _track_peak(peak_f)
-        for _boost_k in range(2):
+        for _boost_k in range(3):
             f_now = xas.read_fingertip_forces(env, robot)
             if f_now is None:
                 break
             f_th = float(f_now[0])
             f_opp = float(np.max(f_now[1:]))
-            peak_f = max(peak_f, float(np.max(f_now)))
-            if f_th >= 2.0 and f_opp >= 2.0:
+            f_peak_now = float(np.max(f_now))
+            peak_f = max(peak_f, f_peak_now)
+            if (f_th >= 2.5 and f_opp >= 2.5) or (f_peak_now >= 28.0 and f_th >= 1.2 and f_opp >= 1.2):
                 break
-            q_next = _tighten_power_qpos(q_pre, sess.h[arm.grip_key], q_tgt, 0.08, chosen.hand_side, kin)
+            q_next = _tighten_power_qpos(q_pre, sess.h[arm.grip_key], q_tgt, 0.10, chosen.hand_side, kin)
             for h_t in pbs.interp_hand(sess.h[arm.grip_key], q_next, 10):
                 yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: True})
                 peak_f = _track_peak(peak_f)
@@ -2684,11 +3961,15 @@ def _grasp_and_lift_sharpa_affordance(
 
     try:
         yield from sess.hold_steps(8, loaded={arm.arm_key: True})
-        col_dz = float(posture.lift_up[0] - posture.lift_grasp[0])
+        cur_l_pow = float(sess.cur_lift[0])
+        lift_up_pow = np.array(
+            [float(np.clip(cur_l_pow + lift_raise, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))], dtype=np.float64
+        )
+        col_dz = float(lift_up_pow[0] - cur_l_pow)
         yield from sess.hold_steps(
             max(36, int(math.ceil(max(col_dz, 0.01) / 0.0024))),
-            waist=posture.waist_lift,
-            lift=posture.lift_up,
+            waist=sess.cur_waist.copy(),
+            lift=lift_up_pow,
             loaded={arm.arm_key: True},
         )
         rem_lift = float(lift_raise) - col_dz
@@ -2715,7 +3996,12 @@ def _grasp_and_lift_sharpa_affordance(
     app_xy = np.array([float(chosen.approach_dir[0]), float(chosen.approach_dir[1]), 0.0], dtype=np.float64)
     app_n = float(np.linalg.norm(app_xy))
     out_sign = -1.0 if chosen.hand_side == "left" else 1.0
-    palm_in = (app_xy / app_n) if app_n > 1e-3 else np.array([-out_sign, 0.0, 0.0], dtype=np.float64)
+    fallback_palm = (
+        Rotation.from_euler("z", base_yaw_live).apply(np.array([-out_sign, 0.0, 0.0], dtype=np.float64))
+        if abs(base_yaw_live) > 1e-6
+        else np.array([-out_sign, 0.0, 0.0], dtype=np.float64)
+    )
+    palm_in = (app_xy / app_n) if app_n > 1e-3 else fallback_palm
     return GraspExecContext(
         sess=sess,
         idx=idx,
@@ -2735,6 +4021,8 @@ def _grasp_and_lift_sharpa_affordance(
         ext=np.asarray(ext, dtype=np.float64),
         mass=mass,
         start_obj_rot=start_obj_rot,
+        desk_front_fwd_m=desk_front_fwd_m,
+        desk_yaw_rad=desk_yaw_rad,
     )
 
 
@@ -2895,6 +4183,9 @@ def _choose_reachable_carry_pose(
     *,
     kind: str = "support",
     center_bias: bool = True,
+    hand_side: str | None = None,
+    table_z: float | None = None,
+    obstacles: Sequence[Mapping[str, Any]] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, Rotation, float]:
     """Search pure-Z carry yaw offsets (0 deg tilt!) for an IK-verified `(target_xy, wrist_hover, wrist_place, rot)`.
 
@@ -2926,12 +4217,13 @@ def _choose_reachable_carry_pose(
         arm.REACH = orig_reach
 
     q_now = arm.q()
+    side_c = hand_side or ("left" if str(getattr(arm, "arm_key", "")).startswith("left") else "right")
     base_hover = reach.base.copy()
     best: tuple[float, np.ndarray, np.ndarray, np.ndarray, Rotation, float] | None = None
     if not center_bias:
         pull_schedule: tuple[float, ...] = (0.55, 1.0)
     else:
-        pull_schedule = (0.15, 0.55, 1.0) if kind == "container" else (0.30, 0.65, 1.0)
+        pull_schedule = (0.10, 0.45, 0.85) if kind == "container" else (0.30, 0.65, 1.0)
 
     for edge_pull in pull_schedule:
         for dy_deg in (0.0, 15.0, -15.0, 30.0, -30.0, 45.0, -45.0, 60.0, -60.0, 90.0, -90.0):
@@ -2949,18 +4241,28 @@ def _choose_reachable_carry_pose(
 
             reach.base = base_hover
             q_h, pe_h, re_h = reach.solve(wh, cand_rot, q_now, iters=120)
+            ok_self_h, _, _ = check_arm_torso_self_collision(reach, q_h, side_c)
+            ok_env_h = (
+                check_arm_environment_clearance(reach, q_h, table_z, obstacles)[0] if table_z is not None else True
+            )
 
             col_drop = min(max(0.0, float(hover_wrist_z - wp[2])), max(0.0, float(cur_lift) - float(LIFT_LIMITS[0, 0])))
             base_place = base_hover.copy()
             base_place[2, 3] -= col_drop
             reach.base = base_place
-            _, pe_p, re_p = reach.solve(wp, cand_rot, q_h, iters=120)
+            q_p, pe_p, re_p = reach.solve(wp, cand_rot, q_h, iters=120)
+            ok_self_p, _, _ = check_arm_torso_self_collision(reach, q_p, side_c)
+            ok_env_p = (
+                check_arm_environment_clearance(reach, q_p, table_z, obstacles)[0] if table_z is not None else True
+            )
 
-            ok = pe_h <= 0.014 and re_h <= 14.0 and pe_p <= 0.014 and re_p <= 14.0
+            safe_carry = ok_self_h and ok_self_p and ok_env_h and ok_env_p
+            ok = pe_h <= 0.014 and re_h <= 14.0 and pe_p <= 0.014 and re_p <= 14.0 and safe_carry
             if ok and fits_rec:
                 return xy, wh, wp, cand_rot, dy_deg
             cost = (
                 (0.0 if fits_rec else 0.5)
+                + (0.0 if safe_carry else 0.8)
                 + 0.02 * edge_pull
                 + pe_h
                 + pe_p
@@ -2995,13 +4297,16 @@ def _level_held_long_axis(
         lvl_reach = sd.Reach(arm)
     except Exception:
         lvl_reach = None
-    shifts = (
+    _, byaw_lvl = sess.base_world_pose() if hasattr(sess, "base_world_pose") else (None, 0.0)
+    r_byaw = Rotation.from_euler("z", float(byaw_lvl)) if abs(float(byaw_lvl)) > 1e-6 else None
+    raw_shifts = (
         np.array([0.0, 0.0, 0.0]),
         np.array([0.0, 0.0, 0.03]),
         np.array([0.0, 0.0, -0.02]),
         np.array([-0.03 * side_sign, 0.03, 0.02]),
         np.array([0.0, 0.04, 0.03]),
     )
+    shifts = tuple(r_byaw.apply(s) for s in raw_shifts) if r_byaw is not None else raw_shifts
     max_sag_deg = 60.0 if float(np.min(ext)) < 0.025 else 82.0
     for _lvl_pass in range(max_passes):
         _, now_obj_rot, _ = _live_object_half_height(env, ext)
@@ -3065,7 +4370,9 @@ def _level_held_to_start_up(
         lvl_reach = sd.Reach(arm)
     except Exception:
         lvl_reach = None
-    shifts = (
+    _, byaw_lvl = sess.base_world_pose() if hasattr(sess, "base_world_pose") else (None, 0.0)
+    r_byaw = Rotation.from_euler("z", float(byaw_lvl)) if abs(float(byaw_lvl)) > 1e-6 else None
+    raw_shifts = (
         np.array([0.0, 0.0, 0.0]),
         np.array([0.0, 0.0, 0.030]),
         np.array([0.0, 0.0, -0.020]),
@@ -3073,6 +4380,7 @@ def _level_held_to_start_up(
         np.array([0.030 * side_sign, 0.020, 0.020]),
         np.array([0.0, 0.040, 0.030]),
     )
+    shifts = tuple(r_byaw.apply(s) for s in raw_shifts) if r_byaw is not None else raw_shifts
     for _lvl_pass in range(max_passes):
         _, now_obj_rot, _ = _live_object_half_height(env, ext)
         cur_up = now_obj_rot.apply(np.array([0.0, 0.0, 1.0], dtype=np.float64))
@@ -3132,6 +4440,8 @@ def _carry_place_and_release(
     check_lifted: bool = True,
     level_long_axis: bool = False,
     start_obj_rot: Rotation | None = None,
+    desk_front_fwd_m: float = 0.15,
+    desk_yaw_rad: float = 0.0,
 ):
     """Carry held object via ergonomic waist-yaw + IK-verified wrist pose, column-descend, release, and retreat."""
     from scripts.dexhands import pour_beans_sharpa as pbs
@@ -3150,15 +4460,38 @@ def _carry_place_and_release(
     if check_lifted and table_z is not None and float(cur_obj_pos[2]) < float(table_z) + min_half_h + 0.015:
         print("[sharpa_aff] object not lifted before carry; aborting carry cleanly", flush=True)
         return
+    # Anti-drop carry grip check: if column lift loosened opposing fingertip contact (< 2.2 N),
+    # apply one gentle compliant cinch step along the closing direction BEFORE horizontal carry!
+    from scripts.dexhands import x_anything_sharpa as xas
+
+    carry_robot = sess.robots[idx] if hasattr(sess, "robots") and idx < len(sess.robots) else None
+    if carry_robot is not None and len(sess.h[arm.grip_key]) == SHARPA_DOF:
+        f_carry = xas.read_fingertip_forces(env, carry_robot)
+        if f_carry is not None:
+            f_th_c = float(f_carry[0])
+            f_opp_c = float(np.max(f_carry[1:]))
+            if (f_th_c < 2.2 or f_opp_c < 2.2) and float(np.max(f_carry)) < 24.0:
+                q_cur_c = sess.h[arm.grip_key].copy()
+                delta_c = q_cur_c - np.asarray(preshape_q, dtype=np.float64)
+                dn_c = float(np.max(np.abs(delta_c)))
+                if dn_c > 0.05:
+                    q_cinch = pbs.clip_hand(q_cur_c + (0.045 / dn_c) * delta_c, arm.hand_limits)
+                    for h_t in pbs.interp_hand(q_cur_c, q_cinch, 8):
+                        yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: True})
     target_obj_pos, hover_obj_z, _, rec_geom, rec_pos, rec_rot = _receptacle_placement_target(
         env, kind, live_half_h, obj_size=ext, from_pos=cur_obj_pos, obj_rot=cur_obj_rot
     )
 
     # 1. Turn waist_yaw TOWARD the receptacle with FROZEN arm joints (brings shoulder over cross-midline receptacles!)
     rel_yaw_now = _yaw_of_rot(cur_obj_rot) - _yaw_of_rot(rec_rot)
+    rec_x_local = (
+        float(sess.world_to_robot_desk_xy(target_obj_pos[:2])[0])
+        if hasattr(sess, "world_to_robot_desk_xy")
+        else float(target_obj_pos[0])
+    )
     carry_yaw = compute_carry_waist_yaw(
         side,
-        float(target_obj_pos[0]),
+        rec_x_local,
         float(sess.cur_waist[0]),
         rec_geom=rec_geom,
         obj_size=ext,
@@ -3178,8 +4511,24 @@ def _carry_place_and_release(
         env, kind, live_half_h, obj_size=ext, from_pos=cur_obj_pos, obj_rot=cur_obj_rot
     )
 
-    # 3. Raise lift column if needed so object clears hover_obj_z before horizontal motion
-    carry_z = max(float(cur_wrist[2]), float(target_obj_pos[2] + live_wfo[2]) + 0.09, hover_obj_z + float(live_wfo[2]))
+    # 3. Raise lift column if needed so carried object + hand clear hover_obj_z AND intermediate corridor obstacles
+    corridor_obs_z = hover_obj_z
+    for obs in _collect_scene_obstacles(env, exclude_label="target"):
+        if "min" in obs and "max" in obs:
+            omin = np.asarray(obs["min"], dtype=np.float64)
+            omax = np.asarray(obs["max"], dtype=np.float64)
+            oc = 0.5 * (omin[:2] + omax[:2])
+            seg = target_obj_pos[:2] - cur_obj_pos[:2]
+            seg_len2 = float(np.dot(seg, seg))
+            t_seg = float(np.clip(np.dot(oc - cur_obj_pos[:2], seg) / max(seg_len2, 1e-9), 0.0, 1.0))
+            d_seg = float(np.linalg.norm(oc - (cur_obj_pos[:2] + t_seg * seg)))
+            if d_seg <= 0.16:
+                corridor_obs_z = max(corridor_obs_z, float(omax[2]) + live_half_h + 0.055)
+    carry_z = max(
+        float(cur_wrist[2]),
+        float(target_obj_pos[2] + live_wfo[2]) + 0.09,
+        corridor_obs_z + float(live_wfo[2]),
+    )
     dz_up = carry_z - float(cur_wrist[2])
     if dz_up > 0.01:
         lift_high = np.array(
@@ -3190,7 +4539,12 @@ def _carry_place_and_release(
         cur_obj_pos, cur_obj_rot, live_half_h = _live_object_half_height(env, ext)
         live_wfo = cur_wrist - cur_obj_pos
 
-    # 4. Choose IK-verified carry yaw around world +Z (0 deg tilt change!) & center-biased target
+    # 4. Choose IK-verified, arm-torso & distractor-safe carry yaw around world +Z (0 deg tilt change!)
+    from scripts.objects import place_anything as pa_mod
+
+    carry_distractors = [
+        o for o in _collect_scene_obstacles(env, exclude_label="target") if o.get("label") != pa_mod.LABEL
+    ]
     hover_now_z = max(float(cur_wrist[2]), float(target_obj_pos[2] + live_wfo[2]) + 0.08)
     target_xy, wrist_hover, wrist_place, carry_rot, chosen_dy = _choose_reachable_carry_pose(
         arm,
@@ -3207,6 +4561,9 @@ def _carry_place_and_release(
         hover_now_z,
         kind=kind,
         center_bias=(not level_long_axis),
+        hand_side=side,
+        table_z=table_z,
+        obstacles=carry_distractors,
     )
     print(
         f"[sharpa_aff] carry side={side} waist_yaw={carry_yaw:.2f} dy_rot={chosen_dy:.0f}deg "
@@ -3250,8 +4607,11 @@ def _carry_place_and_release(
             break
         if _xy_pass == 1 and xy_norm > 0.045:
             # Arm hit reach limit on pass 1: trim waist_yaw toward receptacle to bring shoulder closer
-            # (Robot faces +Y: +yaw rotates left/-X, -yaw rotates right/+X, matching compute_carry_waist_yaw)
-            d_wy = float(np.clip(-float(xy_err[0]) / 0.45, -0.22, 0.22))
+            # (Robot faces +Y in its base frame: +yaw rotates left/-X, -yaw rotates right/+X)
+            err_right = (
+                sess.world_vec_to_robot_right(xy_err) if hasattr(sess, "world_vec_to_robot_right") else float(xy_err[0])
+            )
+            d_wy = float(np.clip(-err_right / 0.45, -0.22, 0.22))
             new_wy = float(np.clip(float(sess.cur_waist[0]) + d_wy, WAIST_LIMITS[0, 0], WAIST_LIMITS[0, 1]))
             if abs(new_wy - float(sess.cur_waist[0])) > 0.015:
                 trim_waist = np.array([new_wy, float(sess.cur_waist[1])], dtype=np.float64)
@@ -3324,9 +4684,32 @@ def _carry_place_and_release(
         wp_room = float(WAIST_LIMITS[1, 1]) - cur_wp
         if wp_room > 0.02:
             d_pitch = min(still_high / 0.30, 0.28, wp_room)
-            new_waist = np.array([float(sess.cur_waist[0]), cur_wp + d_pitch], dtype=np.float64)
+            # Keep torso safely clear of desk front edge & distractors during touchdown lean
+            safe_pitch = d_pitch
+            if table_z is not None and hasattr(sess, "base_world_pose"):
+                bxy_td, byaw_td = sess.base_world_pose()
+                safe_pitch = 0.0
+                for p_fac in (1.0, 0.7, 0.4, 0.2):
+                    try_p = d_pitch * p_fac
+                    cand_waist = np.array([float(sess.cur_waist[0]), cur_wp + try_p], dtype=np.float64)
+                    td_ok, _, _ = check_wholebody_desk_clearance(
+                        bxy_td,
+                        byaw_td,
+                        float(sess.cur_lift[0]),
+                        cand_waist,
+                        float(table_z),
+                        carry_distractors,
+                        desk_front_fwd_m=desk_front_fwd_m,
+                        desk_yaw_rad=desk_yaw_rad,
+                    )
+                    if td_ok:
+                        safe_pitch = try_p
+                        break
+            if safe_pitch < 0.015:
+                break
+            new_waist = np.array([float(sess.cur_waist[0]), cur_wp + safe_pitch], dtype=np.float64)
             yield from sess.hold_steps(
-                max(18, int(math.ceil(d_pitch / 0.012))), waist=new_waist, loaded={arm.arm_key: True}
+                max(18, int(math.ceil(safe_pitch / 0.012))), waist=new_waist, loaded={arm.arm_key: True}
             )
             # Re-center XY over target_xy after torso lean
             td_obj2, _, td_half_h2 = _live_object_half_height(env, ext)
@@ -3365,11 +4748,16 @@ def _carry_place_and_release(
                     )
     yield from sess.hold_steps(8, loaded={arm.arm_key: True})
 
-    # 8. Slow symmetric finger release: for top-down grasps (pinch / overhead wrap), open ONLY to preshape_q
-    #    while down at the object, retreat vertically clear FIRST (prevents straightening fingers from sweeping
-    #    round bottles/corn off the support!), THEN open fully to open_q (openness == 1.0 >= 0.6) once clear.
+    # 8. Slow symmetric finger release: for support top-down grasps, open to preshape_q first so straightening
+    #    fingers don't tip/sweep objects off the support; for container drops above the rim, gently relax ONLY the
+    #    3 active pinch fingers (keeping ring/pinky tucked clear of container walls) so small parts detach cleanly.
     cur_h = sess.h[arm.grip_key].copy()
-    for h_t in pbs.interp_hand(cur_h, preshape_q, 20):
+    release_q = np.asarray(preshape_q, dtype=np.float64).copy()
+    if kind == "container" and is_top_down and len(release_q) == SHARPA_DOF:
+        open_arr = np.asarray(open_q, dtype=np.float64)
+        release_q[:13] = 0.65 * release_q[:13] + 0.35 * open_arr[:13]
+        release_q = pbs.clip_hand(release_q, arm.hand_limits)
+    for h_t in pbs.interp_hand(cur_h, release_q, 20):
         yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: False})
 
     # 9. Clean retreat: retreat clear while fingers stay compact at preshape_q BEFORE straightening to open_q
@@ -3395,11 +4783,11 @@ def _carry_place_and_release(
                 idx,
                 w_p_ret + np.array([0.0, 0.0, arm_clear], dtype=np.float64),
                 w_r_ret,
-                hand_q=preshape_q,
+                hand_q=release_q,
                 steps=max(16, int(math.ceil(arm_clear / 0.003))),
                 loaded=False,
             )
-        for h_t in pbs.interp_hand(preshape_q, open_q, 14):
+        for h_t in pbs.interp_hand(release_q, open_q, 14):
             yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: False})
     else:
         _, cur_ret_rot = arm.pose()
@@ -3417,22 +4805,22 @@ def _carry_place_and_release(
             [float(np.clip(sess.cur_lift[0] + 0.12, LIFT_LIMITS[0, 0], LIFT_LIMITS[0, 1]))], dtype=np.float64
         )
         yield from sess.hold_steps(24, lift=lift_clear, loaded={arm.arm_key: False})
-    # 10. Hold clear for the full HOLD=30 frame acceptance window; if target is still gently rolling/settling,
-    #     extend smoothly up to +60 frames until settled so `moving` never rejects an otherwise placed object.
-    yield from sess.hold_steps(36, loaded={arm.arm_key: False})
-    prev_settle_p, _, _ = _live_object_half_height(env, ext)
-    stable_chunks = 0
-    for _settle_chunk in range(10):
+    # 10. Hold clear until object is strictly settled (< 8 mm/s and < 4 deg/s) for >= 38 consecutive frames
+    #     (clears HOLD=30 with replay margin; caps at 108 post-retreat frames so wobbling container drops settle).
+    prev_settle_p, prev_settle_r, _ = _live_object_half_height(env, ext)
+    still_frames = 0
+    for _settle_chunk in range(18):
         yield from sess.hold_steps(6, loaded={arm.arm_key: False})
-        cur_settle_p, _, _ = _live_object_half_height(env, ext)
+        cur_settle_p, cur_settle_r, _ = _live_object_half_height(env, ext)
         chunk_speed = float(np.linalg.norm(cur_settle_p - prev_settle_p)) * (30.0 / 6.0)
-        prev_settle_p = cur_settle_p
-        if chunk_speed < 0.015:
-            stable_chunks += 1
-            if stable_chunks >= 2:
+        chunk_ang_deg = math.degrees(float((cur_settle_r * prev_settle_r.inv()).magnitude())) * (30.0 / 6.0)
+        prev_settle_p, prev_settle_r = cur_settle_p, cur_settle_r
+        if chunk_speed < 0.008 and chunk_ang_deg < 4.0:
+            still_frames += 6
+            if still_frames >= 38:
                 break
         else:
-            stable_chunks = 0
+            still_frames = 0
 
 
 def place_anything_sharpa_affordance_actions(
@@ -3484,6 +4872,8 @@ def place_anything_sharpa_affordance_actions(
         obj_ext=ctx.ext,
         table_z=ctx.table_z,
         start_obj_rot=ctx.start_obj_rot,
+        desk_front_fwd_m=ctx.desk_front_fwd_m,
+        desk_yaw_rad=ctx.desk_yaw_rad,
     )
 
 
@@ -4351,6 +5741,8 @@ def handover_anything_sharpa_affordance_actions(
         table_z=bottom,
         check_lifted=False,
         level_long_axis=True,
+        desk_front_fwd_m=ctx.desk_front_fwd_m,
+        desk_yaw_rad=ctx.desk_yaw_rad,
     )
 
 

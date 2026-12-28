@@ -1,10 +1,13 @@
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import gymnasium as gym
 from omegaconf import DictConfig
 
 from env.backends.mujoco.sim_env import MjSimEnv
 from env.environment.seed_config import SeedConfigMixin
+
+if TYPE_CHECKING:
+    from env.backends.contracts import SimBackend
 
 
 class MujocoBaseEnv(SeedConfigMixin, gym.Env):
@@ -69,3 +72,7 @@ class MujocoBaseEnv(SeedConfigMixin, gym.Env):
 
     def _post_setup_scene(self, sim):
         pass
+
+
+if TYPE_CHECKING:
+    _mujoco_base_env_contract_check: type[SimBackend] = MujocoBaseEnv

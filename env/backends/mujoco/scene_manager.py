@@ -3,7 +3,7 @@ env/scene_manager/scene_manager.py, building each env's MuJoCo model (world.py) 
 
 from collections.abc import Sequence
 import logging
-from typing import Any, Dict, List
+from typing import TYPE_CHECKING, Any, Dict, List
 
 import mujoco
 from omegaconf import DictConfig, OmegaConf
@@ -21,6 +21,9 @@ from env.backends.mujoco.objects import (
 from env.scene_manager.layout_manager import LayoutManager
 from env.seeding import seed_everywhere
 from utils.path import deep_resolve_paths
+
+if TYPE_CHECKING:
+    from env.backends.contracts import BaseSceneManager
 
 logger = logging.getLogger(__name__)
 
@@ -390,3 +393,7 @@ def _assets_path():
     from utils.path import ASSETS_PATH
 
     return ASSETS_PATH
+
+
+if TYPE_CHECKING:
+    _mujoco_scene_manager_contract_check: type[BaseSceneManager] = MujocoSceneManager

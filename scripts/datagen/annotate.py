@@ -231,16 +231,54 @@ def as_np(value):
     return np.asarray(value.detach().cpu().numpy() if hasattr(value, "detach") else value, dtype=float)
 
 
+def _backend_triangles(env, rec):
+    """Extract (m, 3, 3) env-frame triangles from a non-Kit backend object without importing omni.usd."""
+    scene_mgr = getattr(env, "scene_manager", None)
+    obj = None
+    if scene_mgr is not None and hasattr(scene_mgr, "get_objects"):
+        for col_attr in ("_rigid_and_dynamic_objects", "_articulation_objects", "_geometry_objects"):
+            cols = getattr(scene_mgr, col_attr, None)
+            if not cols or not isinstance(cols, list) or not isinstance(cols[0], dict):
+                continue
+            for candidate in cols[0].values():
+                if getattr(candidate, "prim_path", None) == rec.get("prim_path"):
+                    obj = candidate
+                    break
+            if obj is not None:
+                break
+    if obj is None:
+        return np.zeros((0, 3, 3))
+    origin = as_np(env.scene_manager.env_origins[0])[:3]
+    if hasattr(obj, "sample_mesh_triangles"):
+        tris = np.asarray(obj.sample_mesh_triangles(), dtype=float)
+        return tris - origin if tris.size else np.zeros((0, 3, 3))
+    if hasattr(obj, "sample_mesh_vertices"):
+        pts_world, _pts_local, _pos, _ori = obj.sample_mesh_vertices()
+        pts = np.asarray(pts_world, dtype=float)
+        if pts.ndim == 2 and len(pts) >= 3:
+            pts = pts - origin
+            n_tri = len(pts) // 3
+            return pts[: n_tri * 3].reshape(n_tri, 3, 3)
+    return np.zeros((0, 3, 3))
+
+
 def stage_triangles(env, label):
     """(m, 3, 3) triangles (env frame) of the rendered meshes under `label`'s prim on the live stage."""
-    import omni.usd
-    from pxr import Usd, UsdGeom
+    from env import sim_backend
 
     lm = env.scene_manager.layout_manager
     records = [r for recs in lm.object_records_by_type.values() for r in recs.layout_records_by_env[0]]
     rec = next((r for r in records if r.get("label") == label), None)
     if rec is None:
         raise KeyError(f"--annotate: no object labelled {label!r} in the layout")
+    if not sim_backend.uses_kit():
+        return _backend_triangles(env, rec)
+    try:
+        import omni.usd
+        from pxr import Usd, UsdGeom
+    except ImportError:
+        return _backend_triangles(env, rec)
+
     stage = omni.usd.get_context().get_stage()
     cache, out = UsdGeom.XformCache(), []
     for prim in Usd.PrimRange(stage.GetPrimAtPath(rec["prim_path"]), Usd.TraverseInstanceProxies()):

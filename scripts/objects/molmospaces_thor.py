@@ -31,7 +31,7 @@ Pipeline subcommands:
   convert  Flatten, reparent, rewrite rels/connections, canonicalize joints, assign masses/drives -> `object.usd`.
   ready    Stamp `check_articulation.py` / `check_object.py` results into `metadata.json` (pure stdlib).
 
-Needs `pxr` (`usd-core` or `isaac-sim python` with `SimulationApp` fallback) only for `survey` and `convert`.
+Needs `pxr` (`usd-core` or `ofw-sim python` with `SimulationApp` fallback) only for `survey` and `convert`.
 CPU unit tests: `scripts/objects/test_molmospaces_thor.py`.
 """
 
@@ -41,18 +41,14 @@ import argparse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import gzip
-import hashlib
 import io
 import json
 import math
 import os
 from pathlib import Path
 import re
-import shutil
-import subprocess
 import sys
 import tarfile
-import threading
 import time
 import urllib.error
 import urllib.parse
@@ -61,6 +57,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import articulated  # noqa: E402
+import usd_import_common as common  # noqa: E402
 
 SCRIPT = "scripts/objects/molmospaces_thor.py"
 VERSION = 1
@@ -155,8 +152,7 @@ RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
 
 
 def hf_endpoint(endpoint: str | None = None) -> str:
-    raw = endpoint or os.environ.get("HF_ENDPOINT") or DEFAULT_HF_ENDPOINT
-    return raw.rstrip("/")
+    return common.hf_endpoint(endpoint, default=DEFAULT_HF_ENDPOINT)
 
 
 def dataset_url(endpoint: str | None = None) -> str:
@@ -174,15 +170,7 @@ def resolve_url(rel_path: str, *, revision: str = DEFAULT_REVISION, endpoint: st
 
 def pxr_modules():
     """Import pxr modules, falling back to headless Isaac SimulationApp when standalone usd-core is absent."""
-    try:
-        from pxr import Usd  # noqa: F401
-    except ImportError:
-        from isaacsim import SimulationApp
-
-        globals()["APP"] = SimulationApp({"headless": True})
-    from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdUtils
-
-    return Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdUtils
+    return common.pxr_modules(app_sink=globals())
 
 
 def http_get(
@@ -196,47 +184,21 @@ def http_get(
     sleep_fn=time.sleep,
 ) -> tuple[bytes, dict[str, str]]:
     """GET `url` with `User-Agent: curl/8.0` and exponential backoff on HTTP 429/5xx and transient network errors."""
-    req_headers = {"User-Agent": user_agent}
-    if headers:
-        req_headers.update(headers)
-    last_exc: Exception | None = None
-    for attempt in range(attempts):
-        req = urllib.request.Request(url, headers=req_headers)
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                resp_headers = {k.lower(): v for k, v in resp.headers.items()}
-                return resp.read(), resp_headers
-        except urllib.error.HTTPError as exc:
-            last_exc = exc
-            if exc.code not in RETRYABLE_HTTP_CODES or attempt == attempts - 1:
-                raise
-            retry_after = exc.headers.get("Retry-After") if exc.headers else None
-            delay = backoff * (2**attempt)
-            if retry_after:
-                try:
-                    delay = max(delay, min(float(retry_after), 60.0))
-                except ValueError:
-                    pass
-            sleep_fn(delay)
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            last_exc = exc
-            if attempt == attempts - 1:
-                raise
-            sleep_fn(backoff * (2**attempt))
-    assert last_exc is not None
-    raise last_exc
+    return common.http_get(
+        url,
+        headers=headers,
+        attempts=attempts,
+        timeout=timeout,
+        backoff=backoff,
+        user_agent=user_agent,
+        retryable_codes=RETRYABLE_HTTP_CODES,
+        sleep_fn=sleep_fn,
+    )
 
 
 def decompress_zst(data: bytes) -> bytes:
     """Decompress a `.zst` payload using `zstandard` if available, else the `zstd` CLI."""
-    try:
-        import zstandard
-
-        return zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data)).read()
-    except ImportError:
-        pass
-    proc = subprocess.run(["zstd", "-dc"], input=data, capture_output=True, check=True)
-    return proc.stdout
+    return common.decompress_zst(data)
 
 
 def category_from_asset_id(asset_id: str) -> str:
@@ -246,27 +208,12 @@ def category_from_asset_id(asset_id: str) -> str:
 
 
 def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with Path(path).open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return common.sha256_file(Path(path))
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
     """Write `data` to `path` atomically via a unique sibling temp file + `os.replace`."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
-    except Exception:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+    common.atomic_write_bytes(Path(path), data)
 
 
 def _has_textures_in_tree(node: object) -> bool:
@@ -373,27 +320,12 @@ def _read_archive_bytes(
     endpoint: str | None = None,
 ) -> bytes:
     """Read a `.tar.zst` archive slice from local `shards/00000.tar` if present, else via HTTP Range GET."""
-    shard_id = int(arrow_entry.get("shard_id", 0))
-    offset = int(arrow_entry["offset"])
-    size = int(arrow_entry["size"])
-    if offset < 0 or size <= 0:
-        raise ValueError(f"invalid byte range for {arrow_entry.get('path')}: offset={offset}, size={size}")
-
-    local_shard = Path(sources_dir) / "shards" / f"{shard_id:05d}.tar"
-    if local_shard.is_file() and local_shard.stat().st_size >= offset + size:
-        with local_shard.open("rb") as fh:
-            fh.seek(offset)
-            return fh.read(size)
-
-    shard_rel = f"shards/{shard_id:05d}.tar"
-    url = resolve_url(shard_rel, revision=revision, endpoint=endpoint)
-    data, _ = http_get(url, headers={"Range": f"bytes={offset}-{offset + size - 1}"})
-    if len(data) != size:
-        # Some mirrors ignore Range and return the entire shard; slice defensively if so.
-        if len(data) >= offset + size:
-            return data[offset : offset + size]
-        raise ValueError(f"short Range response for {arrow_entry.get('path')}: got {len(data)} bytes, expected {size}")
-    return data
+    return common.read_shard_slice(
+        sources_dir,
+        arrow_entry,
+        lambda rel: resolve_url(rel, revision=revision, endpoint=endpoint),
+        get_fn=http_get,
+    )
 
 
 def _matches_any(text: str, patterns: list[str] | None) -> bool:
@@ -779,14 +711,7 @@ def find_thor_base_and_tree(facts: dict) -> tuple[str, dict[str, tuple[str, str,
 
 def resolve_collision_free_name(desired: str, used: set[str]) -> str:
     """Pick a collision-free prim name under `/root` when reparenting links."""
-    if desired not in used:
-        return desired
-    candidate = f"link_{desired}"
-    idx = 1
-    while candidate in used:
-        candidate = f"link_{desired}_{idx}"
-        idx += 1
-    return candidate
+    return common.resolve_collision_free_name(desired, used, prefix="link_")
 
 
 def decide_articulated(
@@ -966,51 +891,8 @@ def survey(
 
 
 def rewrite_layer_paths(layer, remap_pairs: list[tuple], *, Sdf_mod=None) -> tuple[int, int]:
-    """Explicitly rewrite BOTH `RelationshipSpec.targetPathList` AND `AttributeSpec.connectionPathList` across `layer`.
-
-    Required for USD 24.x (Isaac Sim 5.1) where `Sdf.Layer.Apply(BatchNamespaceEdit)` does not reliably retarget
-    relationship target lists or shader attribute connection lists after reparenting/renaming prims.
-    Returns `(rels_rewritten, conns_rewritten)`.
-    """
-    if Sdf_mod is None:
-        _, Sdf_mod, _, _, _, _, _ = pxr_modules()
-
-    ordered = sorted(remap_pairs, key=lambda pair: len(str(pair[0])), reverse=True)
-
-    def _remap(p):
-        for src_p, dst_p in ordered:
-            if p == src_p or p.HasPrefix(src_p):
-                return p.ReplacePrefix(src_p, dst_p)
-        return p
-
-    rels_n = 0
-    conns_n = 0
-
-    def _visit(prim_spec):
-        nonlocal rels_n, conns_n
-        for prop in prim_spec.properties:
-            if isinstance(prop, Sdf_mod.RelationshipSpec):
-                targets = list(prop.targetPathList.GetAddedOrExplicitItems())
-                if targets:
-                    updated = [_remap(t) for t in targets]
-                    if updated != targets:
-                        prop.targetPathList.ClearEdits()
-                        prop.targetPathList.explicitItems = updated
-                        rels_n += 1
-            elif isinstance(prop, Sdf_mod.AttributeSpec):
-                conns = list(prop.connectionPathList.GetAddedOrExplicitItems())
-                if conns:
-                    updated = [_remap(c) for c in conns]
-                    if updated != conns:
-                        prop.connectionPathList.ClearEdits()
-                        prop.connectionPathList.explicitItems = updated
-                        conns_n += 1
-        for child in prim_spec.nameChildren:
-            _visit(child)
-
-    for top in layer.rootPrims:
-        _visit(top)
-    return rels_n, conns_n
+    """Explicitly rewrite `RelationshipSpec.targetPathList` and `AttributeSpec.connectionPathList` across `layer`."""
+    return common.rewrite_layer_paths(layer, remap_pairs, Sdf_mod=Sdf_mod, pxr_fn=pxr_modules)
 
 
 def _strip_non_root_top_prims(flat, keep_root_path) -> list[str]:
@@ -1138,73 +1020,7 @@ def _reparent_geometry_to_root(flat, src_root: str) -> tuple[list[tuple[str, str
 
 def _copy_and_rewrite_textures(flat, source_usda: Path, target_dir: Path) -> list[str]:
     """Copy referenced external textures (`./Textures/*.png`) into `target_dir/textures/` and rewrite AssetPaths."""
-    _, Sdf, _, _, _, _, _ = pxr_modules()
-
-    src_dir = source_usda.parent.resolve()
-    copied: list[str] = []
-    seen_map: dict[Path, str] = {}
-    used_rels: set[str] = set()
-
-    def _rewrite_asset_path(ap):
-        raw = ap.path
-        resolved_str = ap.resolvedPath or ""
-        if not raw and not resolved_str:
-            return ap
-        cand = Path(resolved_str) if resolved_str else (src_dir / raw)
-        if not cand.is_file():
-            alt = src_dir / raw
-            if alt.is_file():
-                cand = alt
-            else:
-                return ap
-        cand = cand.resolve()
-        if cand in seen_map:
-            return Sdf.AssetPath(seen_map[cand])
-        rel = Path("textures") / cand.name
-        stem, suffix = rel.stem, rel.suffix
-        idx = 1
-        while rel.as_posix() in used_rels:
-            rel = rel.with_name(f"{stem}_{idx}{suffix}")
-            idx += 1
-        used_rels.add(rel.as_posix())
-        dest = target_dir / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.exists():
-            try:
-                same = dest.samefile(cand)
-            except OSError:
-                same = False
-            if not same:
-                dest.unlink()
-        if not dest.exists():
-            try:
-                os.link(cand, dest)
-            except OSError:
-                shutil.copy2(cand, dest)
-        rel_str = "./" + rel.as_posix()
-        seen_map[cand] = rel_str
-        copied.append(rel.as_posix())
-        return Sdf.AssetPath(rel_str)
-
-    def _visit(prim_spec):
-        for prop in prim_spec.properties:
-            if not isinstance(prop, Sdf.AttributeSpec):
-                continue
-            val = prop.default
-            if isinstance(val, Sdf.AssetPath):
-                new_val = _rewrite_asset_path(val)
-                if new_val != val:
-                    prop.default = new_val
-            elif isinstance(val, Sdf.AssetPathArray):
-                new_arr = Sdf.AssetPathArray([_rewrite_asset_path(x) for x in val])
-                if list(new_arr) != list(val):
-                    prop.default = new_arr
-        for child in prim_spec.nameChildren:
-            _visit(child)
-
-    for top in flat.rootPrims:
-        _visit(top)
-    return sorted(set(copied))
+    return common.copy_and_rewrite_textures(flat, source_usda, target_dir, flatten_to_textures=True, pxr_fn=pxr_modules)
 
 
 def _canonicalize_thor_joints(
@@ -1937,62 +1753,7 @@ def stamp_ready(
     note: str | None = None,
 ) -> tuple[bool, list[str]]:
     """Record `check_articulation.py` or `check_object.py` result in `metadata.json` and set `runtime_ready`."""
-    target = Path(out_root) / "Assets/Object/RoboDojo" / object_id
-    if not (target / "metadata.json").is_file():
-        target = Path(out_root) / object_id
-    meta_path = target / "metadata.json"
-    if not meta_path.is_file():
-        return False, ["missing_metadata"]
-
-    meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    parts = object_id.strip("/").split("/")
-    kind, category, index = parts[-3], parts[-2], parts[-1]
-    check_file = Path(check_dir) / kind / category / index / "preview" / "check.json"
-    if not check_file.is_file():
-        meta.setdefault("adapter", {})["validation"] = {"passed": False, "why": ["not_checked"], "note": note}
-        meta["runtime_ready"] = False
-        meta.setdefault("source", {})["runtime_validated"] = False
-        articulated.write_json(meta_path, meta)
-        return False, ["not_checked"]
-
-    check = json.loads(check_file.read_text(encoding="utf-8"))
-    if kind == "Articulation":
-        passed = bool(check.get("pass"))
-        if passed:
-            why = []
-        else:
-            why = list(articulated.failure_reasons(check))
-            if check.get("checks", {}).get("rest") == "fail" and "rest" not in why:
-                why = sorted(set(why + ["rest"]))
-            if not why:
-                why = ["unknown"]
-        validation = {
-            "check_articulation": {
-                "pass": passed,
-                "checks": check.get("checks", {}),
-                "checked_at": check.get("checked_at"),
-            },
-            "passed": passed,
-            "why": why,
-            "note": note,
-        }
-    else:
-        passed = check.get("settle") == "pass"
-        why = [] if passed else ["settle"]
-        validation = {
-            "check_object": {
-                k: check.get(k) for k in ("settle", "tilt_deg", "z_m", "expect_z_m", "checked_at") if k in check
-            },
-            "passed": passed,
-            "why": why,
-            "note": note,
-        }
-
-    meta.setdefault("adapter", {})["validation"] = validation
-    meta["runtime_ready"] = passed
-    meta.setdefault("source", {})["runtime_validated"] = passed
-    articulated.write_json(meta_path, meta)
-    return passed, why
+    return common.stamp_ready(out_root, object_id, check_dir, note=note)
 
 
 def main(argv: list[str] | None = None) -> int:

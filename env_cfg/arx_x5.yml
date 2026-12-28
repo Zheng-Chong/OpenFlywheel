@@ -13,7 +13,7 @@ observation:
     world_ee_state: true
   vision:
     approximate_depth: false
-    depth: false
+    depth: true
     intrinsic_matrix: false
     extrinsic_matrix: false
     shape: true

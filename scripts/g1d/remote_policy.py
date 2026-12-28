@@ -9,7 +9,8 @@ once the plugin's strict acceptance has held for its HOLD frames. A per-layout J
 (also the success counted in _result.json) and the strict acceptance.
 
 Gripper: the sim training labels are the next frame's measured opening, which stalls at ~0.75 on a held cup while
-the expert commanded 0. A predicted opening below --close-below is therefore sent as 0 (close), else as predicted.
+the expert commanded 0. A predicted opening below --close-below is therefore sent as 0 (close); with --open-above set,
+a closed gripper only reopens once the predicted opening exceeds --open-above (hysteresis band).
 
 Usage (Isaac env, repo root; policy server already listening):
     PYTHONPATH=.:XPolicyLab python scripts/g1d/remote_policy.py --task g1d_pour_beans_measuring_cups \
@@ -207,13 +208,22 @@ def smooth_chunk(chunk, last, sigma, blend):
     return chunk
 
 
-def to_action(row, keys, close_below):
+def to_action(row, keys, close_below, latch=None, open_above=None):
+    """Map one 16D action row to env actions.
+
+    When ``latch`` ({side: bool}) and ``open_above`` are provided, a closed gripper stays closed until the predicted
+    opening reaches or exceeds ``open_above`` (hysteresis band ``[close_below, open_above)``).
+    """
     action = {}
     for side, (arm, grip) in keys.items():
         sl, g = (slice(0, 7), 14) if side == "left" else (slice(7, 14), 15)
         opening = float(np.clip(row[g] / RAW_OPEN, 0, 1))
         action[arm] = np.asarray(row[sl], np.float64)
-        action[grip] = [0.0 if opening < close_below else opening]
+        closed = opening < close_below
+        if latch is not None and open_above is not None:
+            closed = closed or (latch.get(side, False) and opening < open_above)
+            latch[side] = closed
+        action[grip] = [0.0 if closed else opening]
     return action
 
 
@@ -257,9 +267,12 @@ def run_episode(env, plugin, output, cfg):
     output.mkdir(parents=True, exist_ok=True)
     layout_id = env.current_env_seed_map[0]
     sidecar = output / f"episode_{layout_id:06d}.json"
+    task_end = bool(cfg.get("task_end", False)) and plugin is not None
+    hold = 10**9 if task_end else (plugin.HOLD if plugin is not None else 0)
     if plugin is not None:
-        env.end_on_success = False  # strict acceptance needs the beans settled after the task check fires
-        env.step_lim = plugin.STEP_LIM
+        env.end_on_success = task_end  # strict acceptance needs the beans settled after the task check fires
+        if not task_end:
+            env.step_lim = plugin.STEP_LIM
     render_mode, record_this_episode, full_rate_render, video_on_fail, refund_video = _resolve_video_plan(
         env, output, cfg
     )
@@ -274,11 +287,17 @@ def run_episode(env, plugin, output, cfg):
         mode = "datagen_plugin" if plugin is not None else "task_reward"
         result = dict(task=task_name, acceptance_mode=mode, layout_seed=int(env.eval_seed))
         if plugin is not None:
-            result["acceptance_version"] = plugin.ACCEPTANCE
+            result["acceptance_version"] = "task" if task_end else plugin.ACCEPTANCE
+            if task_end:
+                result.update(counted_by=plugin.TASK, step_lim=env.step_lim)
         result.update(layout_id=layout_id, server=cfg["server"], close_below=cfg["close_below"])
+        if cfg.get("open_above") is not None:
+            result["open_above"] = cfg["open_above"]
         result.update(smooth_sigma=cfg["smooth_sigma"], blend_steps=cfg["blend_steps"], start_joints=start)
         result.update(render_mode=render_mode)
-        if episode is not None and episode.reject:
+        if episode is not None and episode.reject and task_end:
+            result["start_note"] = episode.reject
+        elif episode is not None and episode.reject:
             prompt, source = episode_prompt(env, {}, plugin, cfg.get("prompts"), layout_id)
             result.update(prompt=prompt, prompt_source=source)
             if hasattr(env, "discard_episode_video"):
@@ -297,6 +316,8 @@ def run_episode(env, plugin, output, cfg):
         # joint16 (raw gripper units): state, server row, sent row; fingers: both finger joints of each gripper (m)
         trace = dict(state=[], raw=[], command=[], chunk=[], fingers=[])
         last = None
+        latch: dict[str, bool] = {}
+        open_above = cfg.get("open_above")
         with connect(cfg["server"], max_size=None, compression=None, open_timeout=60) as ws:
             meta = unpackb(ws.recv())
             if record_this_episode and not full_rate_render and hasattr(env, "video_fps_override"):
@@ -313,7 +334,7 @@ def run_episode(env, plugin, output, cfg):
             rendered_frames += 1
             prompt, source = episode_prompt(env, obs, plugin, cfg.get("prompts"), layout_id)
             result.update(prompt=prompt, prompt_source=source)
-            while frames < env.step_lim and (plugin is None or stable < plugin.HOLD) and not env.end_flag[0]:
+            while frames < env.step_lim and (plugin is None or stable < hold) and not env.end_flag[0]:
                 t0 = time.monotonic()
                 ws.send(packb(request(env, obs, keys, prompt)))
                 reply = ws.recv()
@@ -333,11 +354,14 @@ def run_episode(env, plugin, output, cfg):
                     trace["fingers"].append(finger_joints(env))
                     last = row
                     t_sim = time.monotonic()
-                    env.take_action(to_action(row, keys, cfg["close_below"]))
+                    action = to_action(row, keys, cfg["close_below"], latch, open_above)
+                    if episode is not None and hasattr(episode, "record_action"):
+                        episode.record_action(action)
+                    env.take_action(action)
                     frames += 1
                     stable = (stable + 1 if episode.step() else 0) if episode is not None else 0
                     sim_step_s += time.monotonic() - t_sim
-                    done = frames >= env.step_lim or (plugin is not None and stable >= plugin.HOLD) or env.end_flag[0]
+                    done = frames >= env.step_lim or (plugin is not None and stable >= hold) or env.end_flag[0]
                     is_chunk_end = step_idx + 1 == chunk_len
                     already_rendered_end = bool(
                         done and getattr(env, "_last_frame_rendered", None) and env._last_frame_rendered[0]
@@ -373,7 +397,7 @@ def run_episode(env, plugin, output, cfg):
             sidecar.write_text(json.dumps(result, indent=2) + "\n")
             return
         task_ok = bool(env.task_success[0])
-        accepted = (stable >= plugin.HOLD) if plugin is not None else task_ok
+        accepted = task_ok if (plugin is None or task_end) else (stable >= plugin.HOLD)
         keep_video = bool(record_this_episode and (not video_on_fail or not accepted))
         if record_this_episode and not keep_video:
             if hasattr(env, "discard_episode_video"):
@@ -404,6 +428,12 @@ def run_episode(env, plugin, output, cfg):
             **(episode.summary() if episode is not None else {}),
         )
         sidecar.write_text(json.dumps(result, indent=2) + "\n")
+        if task_end and episode is not None:
+            hist = getattr(episode, "history", {})
+            if "cup_poses" in hist:
+                trace["cup_poses"] = hist["cup_poses"]
+            if "counts" in hist:
+                trace["counts"] = hist["counts"]
         np.savez_compressed(sidecar.with_suffix(".npz"), **{k: np.asarray(v) for k, v in trace.items()})
         env.success[0], env.end_flag[0] = task_ok, True
         print(
@@ -447,6 +477,9 @@ def main():
     parser.add_argument("--policy-name", default="remote_policy", help="eval_result/<task>/<policy-name>/...")
     parser.add_argument("--layout-ids", default="", help="comma-separated; default: every layout in the folder")
     parser.add_argument("--close-below", type=float, default=0.87, help="predicted opening below this closes")
+    parser.add_argument(
+        "--open-above", type=float, default=None, help="a closed gripper reopens only above this opening"
+    )
     parser.add_argument("--smooth-sigma", type=float, default=0.0, help="Gaussian sigma (actions) over each chunk")
     parser.add_argument("--blend-steps", type=int, default=0, help="rows blended from the previous command")
     parser.add_argument(
@@ -482,6 +515,11 @@ def main():
     parser.add_argument(
         "--plugin", help="plugin under scripts/datagen/plugins for the acceptance (default: the task's)"
     )
+    parser.add_argument(
+        "--plugin-task",
+        help="datagen plugin that counts the beans when --task has none; the episode then ends on the task's own"
+        " success check within the task's step limit (benchmark protocol)",
+    )
     args, remaining = parser.parse_known_args()
     eval_queue_path = os.environ.get("OFW_EVAL_QUEUE", "").strip()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -494,16 +532,23 @@ def main():
             print(f"[remote_policy] nothing left to evaluate in {args.output}")
             return
     has_plugin = (ROOT / "scripts" / "datagen" / "plugins" / f"{args.task}.py").is_file()
+    eff_plugin = args.plugin_task or args.plugin
     cfg = dict(
-        plugin=plugin_name(args.plugin) if args.plugin else plugin_name(args.task) if has_plugin else None,
+        plugin=plugin_name(eff_plugin) if eff_plugin else plugin_name(args.task) if has_plugin else None,
         task=args.task,
+        task_end=bool(args.plugin_task),
         output=str(args.output.resolve()),
         server=args.server,
         render_mode=args.render_mode,
         video_limit=args.video_limit,
         video_on_fail=_parse_bool(args.video_on_fail),
     )
-    cfg.update(close_below=args.close_below, smooth_sigma=args.smooth_sigma, blend_steps=args.blend_steps)
+    cfg.update(
+        close_below=args.close_below,
+        open_above=args.open_above,
+        smooth_sigma=args.smooth_sigma,
+        blend_steps=args.blend_steps,
+    )
     cfg.update(init_joints=json.loads(args.init_joints.read_text()) if args.init_joints else None)
     cfg.update(settle_steps=args.settle_steps)
     cfg.update(prompts=json.loads(args.prompts.read_text()) if args.prompts else None)

@@ -1,5 +1,5 @@
 """Layouts of g1d_pick_anything round 3 (按名称拿起任意物体): every axis of the platform's five (spatial, scene,
-object, camera, language; OpenFlywheelWeb index.html AXES) at L2, the top of the training range (L3 is for held-out
+object, camera, language; the five generalization axes) at L2, the top of the training range (L3 is for held-out
 benchmarks), on round 2's pool (scripts/objects/pick_anything_pool.json, 551 objects; no benchmark holds any out):
 
     spatial   target |x| 0.02-0.25 m, y -0.53 - -0.30 m (round 2's distractor area; round 2: |x| 0.04-0.19,
@@ -21,7 +21,7 @@ rigidly about the robot root the other way (pour_beans_plus_layouts.transform). 
 
 Unit <folder>-<k> of a config: layouts 50k .. 50k+49 of candidate folder <folder> (layout i targets the pool's fixed
 shuffle at i mod 551, as round 2), written to <assets>/Eval_Layout/RoboDojo/<config>/<folder*100+50+k>/
-g1d_pick_anything_<j>.json, the candidates batch-runner collects into seed folder*100+k.
+g1d_pick_anything_<j>.json, the candidates ofw-filler-job collects into seed folder*100+k.
 
     python scripts/datagen/pick_anything_layouts.py --assets <run>/Assets --config g1d --folders 760 768 --units 11
 
@@ -62,6 +62,106 @@ WHOLEBODY_DEFAULT = {
     "min_lift_delta": 0.04,
     "target_y": (-0.50, -0.22),
 }
+# Collision-free per-scene far initial spawn & randomized valid tabletop stopping zone (desk-canonical frame,
+# relative to ROBOT_ROOT = [0, -0.73] facing +Y). Never stops at a fixed point: each episode samples a random
+# reachable (stop_x, stop_y, stop_yaw) inside the valid manipulation band.
+MOBILE_BASE_SCENES = {
+    # real_scene1_office: side_table front_y=-1.57 (x in [-0.30, 0.28]), desk_east x0=0.575 (y>=-0.55)
+    "g1d": {
+        "start_x": (-0.38, 0.18),
+        "start_y": (-0.45, -0.20),
+        "start_yaw_deg": (-18.0, 18.0),
+        "stop_x": (-0.14, 0.12),
+        "stop_y": (-0.09, -0.02),
+        "stop_yaw_deg": (-8.0, 8.0),
+    },
+    # real_scene5_shenzhen_lab: open floor y in [-8.0, -0.30], x in [-5.0, 1.5]
+    "g1d_shenzhen_lab": {
+        "start_x": (-0.42, 0.42),
+        "start_y": (-0.85, -0.25),
+        "start_yaw_deg": (-22.0, 22.0),
+        "stop_x": (-0.14, 0.14),
+        "stop_y": (-0.09, -0.02),
+        "stop_yaw_deg": (-8.0, 8.0),
+    },
+    "g1d_lab": {
+        "start_x": (-0.35, 0.35),
+        "start_y": (-0.65, -0.22),
+        "start_yaw_deg": (-20.0, 20.0),
+        "stop_x": (-0.14, 0.14),
+        "stop_y": (-0.09, -0.02),
+        "stop_yaw_deg": (-8.0, 8.0),
+    },
+}
+
+
+def draw_mobile_base(rng, config, focus_xy, obj_points_xy=None, cfg_override=None):
+    """Draw a collision-free far initial robot pose and a randomized valid tabletop stopping pose.
+
+    Returns `(base, mobile_info)` where `base` is fed to `plus.transform(layout, base)` so that at t=0
+    `base_pose == [0, 0, 0]` (zero privilege leak) while the robot sits at `ROBOT_ROOT + start_desk` in the
+    desk frame, and `mobile_info["stop_base"] = [bx, by, byaw]` is the exact target in the robot's initial
+    `base_pose` frame (`+bx` forward / world `+Y`, `+by` left / world `-X`, `+byaw` CCW rad).
+    """
+    spec = dict(MOBILE_BASE_SCENES.get(config, MOBILE_BASE_SCENES["g1d_shenzhen_lab"]))
+    if isinstance(cfg_override, dict):
+        spec.update(cfg_override)
+
+    sx = rng.uniform(*spec["start_x"])
+    sy = rng.uniform(*spec["start_y"])
+    syaw_deg = rng.uniform(*spec["start_yaw_deg"])
+
+    # Randomized stopping zone (never a fixed point): gently biased toward task focus + uniform jitter,
+    # clamped so every key task object stays inside the dual-arm + waist reach envelope.
+    fx = float(focus_xy[0])
+    tx_lo, tx_hi = float(spec["stop_x"][0]), float(spec["stop_x"][1])
+    ty_lo, ty_hi = float(spec["stop_y"][0]), float(spec["stop_y"][1])
+    pts = list(obj_points_xy or ())
+    if pts:
+        max_lat = 0.27
+        for ox, oy in pts:
+            tx_lo = max(tx_lo, float(ox) - max_lat)
+            tx_hi = min(tx_hi, float(ox) + max_lat)
+            # Object depth relative to robot at y = -0.73 + ty must stay in [0.20, 0.54] m
+            ty_lo = max(ty_lo, float(oy) + 0.73 - 0.54)
+            ty_hi = min(ty_hi, float(oy) + 0.73 - 0.20)
+    if tx_lo > tx_hi:
+        tx_mid = 0.5 * (tx_lo + tx_hi)
+        tx_lo = tx_hi = float(min(max(tx_mid, spec["stop_x"][0]), spec["stop_x"][1]))
+    if ty_lo > ty_hi:
+        ty_mid = 0.5 * (ty_lo + ty_hi)
+        ty_lo = ty_hi = float(min(max(ty_mid, spec["stop_y"][0]), spec["stop_y"][1]))
+
+    tx_raw = 0.30 * fx + rng.uniform(-0.10, 0.10)
+    tx = float(min(max(tx_raw, tx_lo), tx_hi))
+    ty = float(rng.uniform(ty_lo, ty_hi))
+    tyaw_deg = float(rng.uniform(*spec["stop_yaw_deg"]))
+
+    # Map desk-frame start pose to plus.transform's base dict:
+    # p_world = pivot + R_z(-syaw) @ (p_desk - pivot) - [lx, dy]  =>  [lx, dy] = R_z(-syaw) @ [sx, sy]
+    syaw = math.radians(syaw_deg)
+    tyaw = math.radians(tyaw_deg)
+    c, s = math.cos(-syaw), math.sin(-syaw)
+    lx = c * sx - s * sy
+    dy = s * sx + c * sy
+    base = {"lateral": lx, "distance": dy, "yaw": syaw_deg, "lift": 0.0, "table": 0.0}
+
+    # Exact target stop pose in robot's initial base_pose frame (+base_x = world +Y, +base_y = world -X)
+    dx_d, dy_d = tx - sx, ty - sy
+    d_wx = c * dx_d - s * dy_d
+    d_wy = s * dx_d + c * dy_d
+    stop_bx = d_wy
+    stop_by = -d_wx
+    stop_byaw = tyaw - syaw
+
+    mobile_info = {
+        "start_desk": [round(sx, 4), round(sy, 4), round(syaw_deg, 2)],
+        "stop_desk": [round(tx, 4), round(ty, 4), round(tyaw_deg, 2)],
+        "stop_base": [round(stop_bx, 5), round(stop_by, 5), round(stop_byaw, 5)],
+    }
+    return base, mobile_info
+
+
 SCALE = (0.85, 1.15)
 # a name that gives a size (large, short, 4 cm, 大号, 长款 ...) would be wrong once the object is scaled
 SIZE_WORDS = re.compile(
@@ -153,9 +253,22 @@ class Generator:
 
     task = TASK
 
-    def __init__(self, assets, pool=None, names=None, levels=None, round_=ROUND, wholebody=None, scale_rules=None):
+    def __init__(
+        self,
+        assets,
+        pool=None,
+        names=None,
+        levels=None,
+        round_=ROUND,
+        wholebody=None,
+        scale_rules=None,
+        mobile_base=None,
+    ):
         self.assets, self.pool, self.round = Path(assets), pool or pick_anything.load_pool(), round_
         self.levels = dict(dict.fromkeys(DIMS, LEVEL), **(levels or {}))
+        self.mobile_base = mobile_base if mobile_base else None
+        if self.mobile_base and not wholebody:
+            wholebody = True
         self.wholebody = (
             dict(WHOLEBODY_DEFAULT, **(wholebody if isinstance(wholebody, dict) else {})) if wholebody else None
         )
@@ -223,6 +336,22 @@ class Generator:
             if value:
                 out[key] = value
         entries = {e["label"]: e for es in rigid.values() for e in es}
+        mobile_info = None
+        if self.mobile_base:
+            key_pts = [entries["target"]["default_pos"][:2]]
+            if "receptacle" in entries:
+                key_pts.append(entries["receptacle"]["default_pos"][:2])
+            focus_xy = [
+                sum(p[0] for p in key_pts) / len(key_pts),
+                sum(p[1] for p in key_pts) / len(key_pts),
+            ]
+            base, mobile_info = draw_mobile_base(
+                rng,
+                config,
+                focus_xy,
+                obj_points_xy=key_pts,
+                cfg_override=self.mobile_base if isinstance(self.mobile_base, dict) else None,
+            )
         plus.transform(out, base)
         out["Generalization"] = {
             "round": self.round,
@@ -236,6 +365,8 @@ class Generator:
         }
         if wb_info is not None:
             out["Generalization"]["wholebody"] = wb_info
+        if mobile_info is not None:
+            out["Generalization"]["mobile_base"] = mobile_info
         return out
 
     def record(self, entries):
@@ -293,6 +424,11 @@ def main(argv=None):
         action="store_true",
         help="enable 19D fixed-base wholebody recipe (expanded reach depth y, table height & initial lift/waist)",
     )
+    parser.add_argument(
+        "--mobile-base",
+        action="store_true",
+        help="enable far-start mobile-base wholebody recipe (implies --wholebody; random far spawn + random stop zone)",
+    )
     args = parser.parse_args(argv)
     levels = {k: int(v) for k, v in (item.split("=") for item in args.levels.split(",") if item)}
     if set(levels) - set(DIMS) or not all(0 <= v <= LEVEL for v in levels.values()):
@@ -302,8 +438,9 @@ def main(argv=None):
         round_pool(args.round, args.commercial, pool=pick_anything.load_pool(args.pool)),
         levels=levels,
         round_=args.round,
-        wholebody=args.wholebody,
+        wholebody=args.wholebody or args.mobile_base,
         scale_rules=load_scale_rules(args.pool),
+        mobile_base=args.mobile_base,
     )
     for folder in range(args.folders[0], args.folders[1] + 1):
         for k in range(args.units):

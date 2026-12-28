@@ -16,7 +16,7 @@ observation:
   vision:
     cameras: [cam_head, cam_left_wrist, cam_right_wrist]  # rendered cameras; the rest are skipped
     approximate_depth: false
-    depth: false
+    depth: true
     intrinsic_matrix: false
     extrinsic_matrix: false
     shape: true

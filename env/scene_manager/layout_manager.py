@@ -106,6 +106,8 @@ class LayoutManager:
         self.ground_info = [{} for _ in range(self.num_envs)]
         self.background = None
         self.instance_type_by_env = [{} for _ in range(self.num_envs)]
+        self._label_to_inst_by_env: list[dict[str, str] | None] = [None] * self.num_envs
+        self._bbox_vertices_cache: list[dict[str, np.ndarray]] = [{} for _ in range(self.num_envs)]
         self.saved_layouts = [None for _ in range(self.num_envs)]
         self.replay = True
 
@@ -133,6 +135,8 @@ class LayoutManager:
         for env_idx in env_idx_list:
             for records in self.object_records_by_type.values():
                 records.clear_env(env_idx)
+            self._label_to_inst_by_env[env_idx] = None
+            self._bbox_vertices_cache[env_idx] = {}
 
     def clear_fixture_records(self, env_idx_list=None):
         if env_idx_list is None:
@@ -216,10 +220,16 @@ class LayoutManager:
                         prim_path, inst_name = self._generate_object_paths(env_idx, cat, cat_idx, type=key.lower())
                         section = "Clutter" if inst.get("type") == "cluttered" else key
                         obj_dir = object_dir(f"{section}/{cat}/{cat_idx:05d}")
-                        if key in ["Rigid", "Dynamic", "Garment", "Articulation", "Geometry", "Fluid"]:
-                            usd_path = f"{obj_dir}/object.usdz"
-                            if not os.path.exists(usd_path):
-                                usd_path = f"{obj_dir}/object.usd"
+                        asset_id = f"{section}/{cat}/{cat_idx:05d}"
+                        from env import sim_backend
+                        from env.assets.resolver import AssetResolver
+
+                        resolved = AssetResolver(sim_backend.current()).resolve_object(obj_dir, allow_missing=True)
+                        usd_path = f"{obj_dir}/object.usdz"
+                        if not os.path.exists(usd_path):
+                            usd_path = f"{obj_dir}/object.usd"
+                        if not os.path.exists(usd_path) and resolved.path:
+                            usd_path = resolved.path
                         if "visual" in inst:
                             visual_cfg = inst.get("visual")
                             if isinstance(visual_cfg, DictConfig):
@@ -233,6 +243,10 @@ class LayoutManager:
                                     visual_cfg["visual_mdl_path"] = resolve_path(visual_mdl_path)
                                 inst["visual"] = visual_cfg
                         inst["prim_path"] = prim_path
+                        inst["asset_id"] = asset_id
+                        inst["asset_dir"] = obj_dir
+                        inst["asset_path"] = resolved.path or usd_path
+                        inst["asset_format"] = resolved.fmt or "usd"
                         inst["usd_path"] = usd_path
                         inst["inst_name"] = inst_name
                         modeldir = os.path.dirname(obj_dir)
@@ -317,12 +331,17 @@ class LayoutManager:
         else:
             cat_name = room_cfg.get("default", "base0")
         room_dir = os.path.join(ASSETS_PATH, "Room", cat_name)
+        from env import sim_backend
+        from env.assets.resolver import AssetResolver
+
+        resolved_room = AssetResolver(sim_backend.current()).resolve_room(room_dir, allow_missing=True)
         usd_files = [f for f in os.listdir(room_dir) if f.endswith(".usd")]
-        if len(usd_files) == 0:
-            raise ValueError(f"No USD files found in {room_dir} for room category {cat_name}.")
-        usd_path = os.path.join(room_dir, usd_files[0])
-        if not usd_path:
-            raise ValueError(f"env_id {env_idx} room category {cat_name} missing 'usd_path' field.")
+        if usd_files:
+            usd_path = os.path.join(room_dir, usd_files[0])
+        elif resolved_room.path:
+            usd_path = resolved_room.path
+        else:
+            raise ValueError(f"No model files found in {room_dir} for room category {cat_name}.")
         prim_path, inst_name = self._generate_object_paths(env_idx, cat_name, len(self.rooms[env_idx]), type="Rooms")
         self.rooms[env_idx].append(inst_name)
         self.instance_type_by_env[env_idx][inst_name] = "room"
@@ -331,6 +350,9 @@ class LayoutManager:
         table_height = room_cfg.pop("table_height", None)  # a room that brings its own table (no Table entry)
         if table_height is not None:
             self.table_info[env_idx] = {"height": table_height}
+        room_cfg["asset_id"] = f"Room/{cat_name}"
+        room_cfg["asset_path"] = resolved_room.path or usd_path
+        room_cfg["asset_format"] = resolved_room.fmt or "usd"
         room_cfg["usd_path"] = usd_path
         room_cfg["prim_path"] = prim_path
         room_cfg["inst_name"] = inst_name
@@ -441,13 +463,21 @@ class LayoutManager:
             visual_cfg.pop("material_mdl_folder")
         return visual_cfg
 
-    def get_instance_name(self, env_idx, label):
-        types = ["Rigid", "Dynamic", "Geometry", "Articulation", "Garment", "Fluid"]
-        for t in types:
+    def _get_label_map(self, env_idx: int) -> dict[str, str]:
+        label_map = self._label_to_inst_by_env[env_idx]
+        if label_map is not None:
+            return label_map
+        label_map = {}
+        for t in OBJECT_CONFIG_TYPES:
             for obj_cfg in self.object_records_by_type[t].layout_records_by_env[env_idx]:
-                if obj_cfg.get("label", None) == label:
-                    return obj_cfg["inst_name"]
-        return None
+                lbl = obj_cfg.get("label", None)
+                if lbl is not None and lbl not in label_map:
+                    label_map[lbl] = obj_cfg["inst_name"]
+        self._label_to_inst_by_env[env_idx] = label_map
+        return label_map
+
+    def get_instance_name(self, env_idx, label):
+        return self._get_label_map(env_idx).get(label)
 
     def get_scene_object(self, env_idx, inst_name):
         instance_type = self.instance_type_by_env[env_idx].get(inst_name, None)
@@ -482,7 +512,7 @@ class LayoutManager:
         if instance_type in ["rigid", "articulation"]:
             pos, rot, device = obj._get_object_transform()
             if not relative:
-                env_pos = deepcopy(self.scene_manager.env_origins[env_idx]).to(device)
+                env_pos = self.scene_manager.env_origins[env_idx].to(device)
                 pos = pos + env_pos
             return (pos, rot)
         elif instance_type in ["garment", "geometry"]:
@@ -511,15 +541,18 @@ class LayoutManager:
         return desc_data
 
     def get_instance_bbox_vertices(self, inst_name, env_idx):
+        cache = self._bbox_vertices_cache[env_idx]
+        cached = cache.get(inst_name)
+        if cached is not None:
+            # Return a writable copy because scipy >=1.17 Rotation.apply() rejects read-only buffers.
+            return cached.copy()
         obj = self.get_scene_object(env_idx, inst_name)
         if obj is None:
             print(f"Instance {inst_name} not found in env {env_idx} for getting bbox.")
             return None
         physics_type = self.instance_type_by_env[env_idx].get(inst_name, None)
         if physics_type:
-            _data = deepcopy(
-                self.object_records_by_type[physics_type.capitalize()].metadata_by_env[env_idx].get(inst_name, None)
-            )
+            _data = self.object_records_by_type[physics_type.capitalize()].metadata_by_env[env_idx].get(inst_name, None)
             if (
                 _data is not None
                 and "geometry" in _data
@@ -529,7 +562,9 @@ class LayoutManager:
                 vertices = np.asarray(_data["geometry"]["oriented_bbox"]["vertices"], dtype=float).reshape(-1, 3)
                 if physics_type == "rigid":  # metadata is at scale 1; a layout may scale the object (build_asset.py)
                     vertices = vertices * np.asarray(getattr(obj, "scale", (1.0, 1.0, 1.0)), dtype=float)
-                return vertices
+                vertices.setflags(write=False)
+                cache[inst_name] = vertices
+                return vertices.copy()
         if getattr(obj, "get_bbox", None) is not None:
             return obj.get_bbox()
         return None
@@ -576,9 +611,9 @@ class LayoutManager:
                 pose_list = item.get("frame", None)
                 if base_link is not None:
                     inst = self.get_scene_object(env_idx=env_idx, inst_name=obj_name)
-                    env_origin = deepcopy(self.scene_manager.env_origins[env_idx])
+                    env_origin = self.scene_manager.env_origins[env_idx]
                     if isinstance(env_origin, torch.Tensor):
-                        env_origin = env_origin.cpu().numpy()
+                        env_origin = env_origin.detach().cpu().numpy()
                     link_pose = np.asarray(inst.get_link_pose(base_link), dtype=float).reshape(-1)
                     link_pose[:3] -= env_origin
                     actor_matrix = pose_to_matrix(link_pose)
@@ -622,10 +657,24 @@ class LayoutManager:
                     return None
                 if default_pos is None or default_ori is None:
                     default_pos, default_ori = self.get_instance_pose(inst_name=obj_name, env_idx=env_idx)
-                if base_link is not None and Path(usd_path).exists():
+                if base_link is not None:
                     root_matrix = self.to_transformation_matrix(default_pos, default_ori)
-                    link_local_matrix = _get_link_matrix_from_usd(usd_path, base_link)
-                    ref_matrix = root_matrix @ link_local_matrix
+                    link_local_matrix = None
+                    if usd_path:
+                        meta_path = Path(usd_path).parent / "metadata.json"
+                        if meta_path.is_file():
+                            try:
+                                meta_doc = json.loads(meta_path.read_text(encoding="utf-8"))
+                                lt = (meta_doc.get("link_transforms") or {}).get(base_link)
+                                if isinstance(lt, list) and len(lt) == 16:
+                                    link_local_matrix = np.asarray(lt, dtype=float).reshape(4, 4)
+                                elif isinstance(lt, list) and len(lt) == 4:
+                                    link_local_matrix = np.asarray(lt, dtype=float)
+                            except (OSError, ValueError):
+                                pass
+                    if link_local_matrix is None and Path(usd_path).exists():
+                        link_local_matrix = _get_link_matrix_from_usd(usd_path, base_link)
+                    ref_matrix = root_matrix @ link_local_matrix if link_local_matrix is not None else root_matrix
                 else:
                     ref_matrix = self.to_transformation_matrix(default_pos, default_ori)
                 for c in center:
@@ -691,9 +740,17 @@ class LayoutManager:
 
         maxstep = 300
         window = 100
+        check_stride = 10
+        early_stop_min_step = 60
+        early_stop_lookback = 3  # 3 * check_stride = 30 steps
         unstable_envs = []
         for step in range(maxstep):
             env.sim_step(render=render)
+            should_sample = step == 0 or (step + 1) % check_stride == 0 or step == maxstep - 1
+            if not should_sample:
+                continue
+            any_active = False
+            all_settled = step >= early_stop_min_step
             for env_idx in range(self.num_envs):
                 if not env.success[env_idx]:
                     continue
@@ -702,28 +759,47 @@ class LayoutManager:
                     env.end_flag[env_idx] = True
                     unstable_envs.append(env_idx)
                     continue
+                any_active = True
                 for actor in list(stable[env_idx]):
                     pos, rot = get_pose(actor, env_idx)
                     if step == 0:
                         first_pose[env_idx][actor] = (pos, rot)
+                        history_pose[env_idx][actor].append((step, pos, rot))
                         continue
                     if not is_stable(first_pose[env_idx][actor][0], first_pose[env_idx][actor][1], pos, rot, angle=30):
                         stable[env_idx].remove(actor)
                         unstable[env_idx].append(actor)
-                    history_pose[env_idx][actor].append((pos, rot))
+                        all_settled = False
+                        continue
+                    hist = history_pose[env_idx][actor]
+                    hist.append((step, pos, rot))
+                    if all_settled:
+                        if len(hist) <= early_stop_lookback:
+                            all_settled = False
+                        else:
+                            _, ref_pos, ref_rot = hist[-1 - early_stop_lookback]
+                            if np.max(np.abs(pos - ref_pos)) > 1e-3 or rot_diff(ref_rot, rot) > 0.5:
+                                all_settled = False
+            if not any_active:
+                break
             if step >= maxstep - window:
                 for env_idx in range(self.num_envs):
                     if env.success[env_idx] is False:
                         continue
                     for actor in list(stable[env_idx]):
-                        prev_pos, prev_rot = history_pose[env_idx][actor][maxstep - window - 1]
-                        cur_pos, cur_rot = history_pose[env_idx][actor][-1]
+                        hist = history_pose[env_idx][actor]
+                        # Compare against the sample closest to (maxstep - window)
+                        ref_entry = next((e for e in hist if e[0] >= maxstep - window), hist[0])
+                        _, prev_pos, prev_rot = ref_entry
+                        _, cur_pos, cur_rot = hist[-1]
                         if not is_stable(prev_pos, prev_rot, cur_pos, cur_rot, angle=10):
                             stable[env_idx].remove(actor)
                             unstable[env_idx].append(actor)
                             unstable_envs.append(env_idx)
                             env.success[env_idx] = False
                             env.end_flag[env_idx] = True
+            if all_settled and all(len(unstable[i]) == 0 for i in range(self.num_envs) if env.success[i]):
+                break
         num_fail = 0
         for env_idx in range(self.num_envs):
             if env.success[env_idx] is False:

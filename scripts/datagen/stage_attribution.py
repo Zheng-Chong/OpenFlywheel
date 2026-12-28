@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Offline per-stage funnel analyzer & A/B promotion gate for closed-loop dexterous experts.
 
 Clean-room implementation of PyRUA-Dex (arXiv:2611.33144, §3.1 Eq. 2–3 & §3.4)

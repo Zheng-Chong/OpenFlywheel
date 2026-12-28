@@ -1,0 +1,11 @@
+# g1d_sim_config on the GPU pipeline, for particle-cloth tasks (g1d_fold_towel, g1d_wipe_table_towel): on the CPU
+# pipeline PhysX hands out a CpuSimulationView, which has no particle-cloth view, so the cloth grasp
+# (env/scene_manager/objects/garment_grasp.py) cannot read or set the cloth's particles; it is left with the USD points,
+# whose changes during the simulation PhysX does not support.
+device: cuda:0
+decimation: 1
+dt: 0.0033333333333333335  # 1/300 (exact float repr): 10 physics steps per action at the real G1-D's 30 Hz
+render_interval: 10
+scene:
+  num_envs: 10
+  env_spacing: 7

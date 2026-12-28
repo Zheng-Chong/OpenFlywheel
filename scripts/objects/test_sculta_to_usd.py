@@ -795,5 +795,436 @@ class ScultaEndToEndTests(unittest.TestCase):
                     self.assertTrue(summary["validation"]["ok"], summary["validation"])
 
 
+class GlbDirectAndTextureTests(unittest.TestCase):
+    def _write_textured_glb(self, out_glb: Path) -> None:
+        import io
+        import struct
+
+        from PIL import Image
+
+        # Unit cube in Y-up glTF space with UVs and an embedded PNG baseColorTexture.
+        pts = np.array(
+            [
+                [-0.5, 0.0, -0.5],
+                [0.5, 0.0, -0.5],
+                [0.5, 0.0, 0.5],
+                [-0.5, 0.0, 0.5],
+                [-0.5, 1.0, -0.5],
+                [0.5, 1.0, -0.5],
+                [0.5, 1.0, 0.5],
+                [-0.5, 1.0, 0.5],
+            ],
+            dtype=np.float32,
+        )
+        uvs = np.array(
+            [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0], [1, 0], [1, 1], [0, 1]],
+            dtype=np.float32,
+        )
+        idx = np.array(
+            [
+                0,
+                2,
+                1,
+                0,
+                3,
+                2,
+                4,
+                5,
+                6,
+                4,
+                6,
+                7,
+                0,
+                1,
+                5,
+                0,
+                5,
+                4,
+                2,
+                3,
+                7,
+                2,
+                7,
+                6,
+                1,
+                2,
+                6,
+                1,
+                6,
+                5,
+                3,
+                0,
+                4,
+                3,
+                4,
+                7,
+            ],
+            dtype=np.uint16,
+        )
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), (220, 40, 30)).save(buf, format="PNG")
+        png_bytes = buf.getvalue()
+
+        def pad4(b: bytes) -> bytes:
+            rem = len(b) % 4
+            return b + (b"\x00" * (4 - rem) if rem else b"")
+
+        b_pts = pad4(pts.tobytes())
+        b_uv = pad4(uvs.tobytes())
+        b_idx = pad4(idx.tobytes())
+        b_png = pad4(png_bytes)
+        off_uv = len(b_pts)
+        off_idx = off_uv + len(b_uv)
+        off_png = off_idx + len(b_idx)
+        bin_blob = b_pts + b_uv + b_idx + b_png
+
+        doc = {
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": "model", "mesh": 0}],
+            "meshes": [
+                {
+                    "name": "model",
+                    "primitives": [
+                        {
+                            "attributes": {"POSITION": 0, "TEXCOORD_0": 1},
+                            "indices": 2,
+                            "material": 0,
+                        }
+                    ],
+                }
+            ],
+            "materials": [
+                {
+                    "name": "PaintedLogo",
+                    "pbrMetallicRoughness": {
+                        "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                        "baseColorTexture": {"index": 0},
+                        "roughnessFactor": 0.35,
+                        "metallicFactor": 0.1,
+                    },
+                }
+            ],
+            "textures": [{"source": 0}],
+            "images": [{"bufferView": 3, "mimeType": "image/png"}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": len(pts.tobytes())},
+                {"buffer": 0, "byteOffset": off_uv, "byteLength": len(uvs.tobytes())},
+                {"buffer": 0, "byteOffset": off_idx, "byteLength": len(idx.tobytes())},
+                {"buffer": 0, "byteOffset": off_png, "byteLength": len(png_bytes)},
+            ],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": len(pts), "type": "VEC3"},
+                {"bufferView": 1, "componentType": 5126, "count": len(uvs), "type": "VEC2"},
+                {"bufferView": 2, "componentType": 5123, "count": len(idx), "type": "SCALAR"},
+            ],
+            "buffers": [{"byteLength": len(bin_blob)}],
+        }
+        jbytes = json.dumps(doc).encode("utf-8")
+        if len(jbytes) % 4:
+            jbytes += b" " * (4 - len(jbytes) % 4)
+        total = 12 + 8 + len(jbytes) + 8 + len(bin_blob)
+        out_glb.write_bytes(
+            struct.pack("<III", s2u.GLB_MAGIC, 2, total)
+            + struct.pack("<II", len(jbytes), s2u.GLB_CHUNK_JSON)
+            + jbytes
+            + struct.pack("<II", len(bin_blob), s2u.GLB_CHUNK_BIN)
+            + bin_blob
+        )
+
+    def test_from_glb_embeds_base_color_texture_and_target_size(self):
+        import zipfile
+
+        from pxr import Usd, UsdShade
+
+        with tempfile.TemporaryDirectory() as td:
+            glb = Path(td) / "sample.glb"
+            self._write_textured_glb(glb)
+            out_root = Path(td) / "ovl" / "Rigid"
+            rc = s2u.main(
+                [
+                    str(glb),
+                    "--from-glb",
+                    "--out-root",
+                    str(out_root),
+                    "--category",
+                    "textured_box",
+                    "--index",
+                    "3",
+                    "--target-size-mm",
+                    "120,80,200",
+                    "--yaw-deg",
+                    "90",
+                    "--mass-kg",
+                    "0.35",
+                    "--json",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            asset_dir = out_root / "textured_box" / "00003"
+            usdz = asset_dir / "object.usdz"
+            self.assertTrue(usdz.is_file())
+
+            with zipfile.ZipFile(usdz) as zf:
+                names = set(zf.namelist())
+                self.assertIn("object.usdc", names)
+                self.assertIn("textures/PaintedLogo.png", names)
+
+            st = Usd.Stage.Open(str(usdz))
+            mdl_sh = UsdShade.Shader(st.GetPrimAtPath("/root/_materials/PaintedLogo/Shader"))
+            self.assertEqual(str(mdl_sh.GetInput("diffuse_texture").Get().path), "./textures/PaintedLogo.png")
+            uv_tex = UsdShade.Shader(st.GetPrimAtPath("/root/_materials/PaintedLogo/DiffuseTexture"))
+            self.assertEqual(str(uv_tex.GetInput("file").Get().path), "./textures/PaintedLogo.png")
+
+            meta = json.loads((asset_dir / "metadata.json").read_text(encoding="utf-8"))
+            size_m = meta["physics"]["size"]
+            self.assertAlmostEqual(size_m[0], 0.12, delta=0.001)
+            self.assertAlmostEqual(size_m[1], 0.08, delta=0.001)
+            self.assertAlmostEqual(size_m[2], 0.20, delta=0.001)
+
+    def test_from_glb_uniform_scalar_target_size_and_invalid_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            glb = Path(td) / "sample.glb"
+            self._write_textured_glb(glb)
+            out_root = Path(td) / "ovl" / "Rigid"
+            asset_dir, summary = s2u.build_asset_from_glb(
+                glb,
+                out_root,
+                category="scaled_cube",
+                index=0,
+                target_size_mm=150.0,
+                mass_kg=0.25,
+            )
+            self.assertTrue(summary["validation"]["ok"])
+            self.assertAlmostEqual(max(summary["validation"]["size_m"]), 0.15, delta=0.001)
+            with self.assertRaises(ValueError):
+                s2u.build_asset_from_glb(glb, out_root, category="bad", index=0, target_size_mm=(-10.0, 20.0, 30.0))
+
+    def test_from_glb_allow_open_mesh_passes_post_write_validation(self):
+        import struct
+
+        box_pts = np.array(
+            [
+                [-0.05, 0.0, -0.05],
+                [0.05, 0.0, -0.05],
+                [0.05, 0.0, 0.05],
+                [-0.05, 0.0, 0.05],
+                [-0.05, 0.1, -0.05],
+                [0.05, 0.1, -0.05],
+                [0.05, 0.1, 0.05],
+                [-0.05, 0.1, 0.05],
+            ],
+            dtype=np.float32,
+        )
+        box_idx = np.array(
+            [
+                0,
+                2,
+                1,
+                0,
+                3,
+                2,
+                4,
+                5,
+                6,
+                4,
+                6,
+                7,
+                0,
+                1,
+                5,
+                0,
+                5,
+                4,
+                1,
+                2,
+                6,
+                1,
+                6,
+                5,
+                2,
+                3,
+                7,
+                2,
+                7,
+                6,
+                3,
+                0,
+                4,
+                3,
+                4,
+                7,
+            ],
+            dtype=np.uint16,
+        )
+        # Zero-volume planar decal quad on X=0
+        quad_pts = np.array(
+            [[0.0, 0.02, -0.04], [0.0, 0.02, 0.04], [0.0, 0.08, 0.04], [0.0, 0.08, -0.04]],
+            dtype=np.float32,
+        )
+        quad_idx = np.array([0, 1, 2, 0, 2, 3], dtype=np.uint16)
+
+        def pad4(b: bytes) -> bytes:
+            return b + b"\x00" * ((-len(b)) % 4)
+
+        b0, b1, b2, b3 = map(pad4, (box_pts.tobytes(), box_idx.tobytes(), quad_pts.tobytes(), quad_idx.tobytes()))
+        blob = b0 + b1 + b2 + b3
+        doc = {
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0, 1]}],
+            "nodes": [{"name": "body", "mesh": 0}, {"name": "label_quad", "mesh": 1}],
+            "meshes": [
+                {"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]},
+                {"primitives": [{"attributes": {"POSITION": 2}, "indices": 3}]},
+            ],
+            "buffers": [{"byteLength": len(blob)}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": box_pts.nbytes},
+                {"buffer": 0, "byteOffset": len(b0), "byteLength": box_idx.nbytes},
+                {"buffer": 0, "byteOffset": len(b0) + len(b1), "byteLength": quad_pts.nbytes},
+                {"buffer": 0, "byteOffset": len(b0) + len(b1) + len(b2), "byteLength": quad_idx.nbytes},
+            ],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": len(box_pts), "type": "VEC3"},
+                {"bufferView": 1, "componentType": 5123, "count": len(box_idx), "type": "SCALAR"},
+                {"bufferView": 2, "componentType": 5126, "count": len(quad_pts), "type": "VEC3"},
+                {"bufferView": 3, "componentType": 5123, "count": len(quad_idx), "type": "SCALAR"},
+            ],
+        }
+        jbytes = json.dumps(doc).encode("utf-8")
+        jbytes += b" " * ((-len(jbytes)) % 4)
+        glb_bytes = (
+            struct.pack("<III", s2u.GLB_MAGIC, 2, 12 + 8 + len(jbytes) + 8 + len(blob))
+            + struct.pack("<II", len(jbytes), s2u.GLB_CHUNK_JSON)
+            + jbytes
+            + struct.pack("<II", len(blob), s2u.GLB_CHUNK_BIN)
+            + blob
+        )
+        with tempfile.TemporaryDirectory() as td:
+            gp = Path(td) / "with_quad.glb"
+            gp.write_bytes(glb_bytes)
+            adir, summary = s2u.build_asset_from_glb(
+                gp, Path(td) / "out", category="open_decal", collision_mode="solid", allow_open_mesh=True
+            )
+            self.assertTrue(summary["validation"]["ok"], summary["validation"])
+            self.assertEqual(s2u.main([str(adir), "--validate-only", "--allow-open-mesh"]), 0)
+            self.assertEqual(s2u.main([str(adir), "--validate-only"]), 1)
+
+    def test_from_glb_duplicate_material_names_preserved_distinctly(self):
+        import struct
+
+        from pxr import Usd, UsdShade
+
+        pts = np.array(
+            [
+                [-0.05, 0.0, -0.05],
+                [0.05, 0.0, -0.05],
+                [0.05, 0.0, 0.05],
+                [-0.05, 0.0, 0.05],
+                [-0.05, 0.1, -0.05],
+                [0.05, 0.1, -0.05],
+                [0.05, 0.1, 0.05],
+                [-0.05, 0.1, 0.05],
+            ],
+            dtype=np.float32,
+        )
+        idx = np.array(
+            [
+                0,
+                2,
+                1,
+                0,
+                3,
+                2,
+                4,
+                5,
+                6,
+                4,
+                6,
+                7,
+                0,
+                1,
+                5,
+                0,
+                5,
+                4,
+                1,
+                2,
+                6,
+                1,
+                6,
+                5,
+                2,
+                3,
+                7,
+                2,
+                7,
+                6,
+                3,
+                0,
+                4,
+                3,
+                4,
+                7,
+            ],
+            dtype=np.uint16,
+        )
+        b0 = pts.tobytes() + b"\x00" * ((-pts.nbytes) % 4)
+        b1 = idx.tobytes() + b"\x00" * ((-idx.nbytes) % 4)
+        blob = b0 + b1
+        doc = {
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0, 1]}],
+            "nodes": [
+                {"name": "part_red", "mesh": 0, "translation": [0.0, 0.0, 0.0]},
+                {"name": "part_blue", "mesh": 1, "translation": [0.0, 0.1, 0.0]},
+            ],
+            "meshes": [
+                {"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]},
+                {"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 1}]},
+            ],
+            "materials": [
+                {"name": "Material", "pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.1, 0.1, 1.0]}},
+                {"name": "Material", "pbrMetallicRoughness": {"baseColorFactor": [0.1, 0.1, 0.9, 1.0]}},
+            ],
+            "buffers": [{"byteLength": len(blob)}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": pts.nbytes},
+                {"buffer": 0, "byteOffset": len(b0), "byteLength": idx.nbytes},
+            ],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": len(pts), "type": "VEC3"},
+                {"bufferView": 1, "componentType": 5123, "count": len(idx), "type": "SCALAR"},
+            ],
+        }
+        jbytes = json.dumps(doc).encode("utf-8")
+        jbytes += b" " * ((-len(jbytes)) % 4)
+        glb_bytes = (
+            struct.pack("<III", s2u.GLB_MAGIC, 2, 12 + 8 + len(jbytes) + 8 + len(blob))
+            + struct.pack("<II", len(jbytes), s2u.GLB_CHUNK_JSON)
+            + jbytes
+            + struct.pack("<II", len(blob), s2u.GLB_CHUNK_BIN)
+            + blob
+        )
+        with tempfile.TemporaryDirectory() as td:
+            gp = Path(td) / "dup_mats.glb"
+            gp.write_bytes(glb_bytes)
+            adir, summary = s2u.build_asset_from_glb(gp, Path(td) / "out", category="dup_mats", collision_mode="solid")
+            self.assertTrue(summary["validation"]["ok"])
+            st = Usd.Stage.Open(str(adir / "object.usdz"))
+            mat_names = sorted(c.GetName() for c in st.GetPrimAtPath("/root/_materials").GetChildren())
+            self.assertEqual(len(mat_names), 2, mat_names)
+            m0 = UsdShade.MaterialBindingAPI(st.GetPrimAtPath("/root/visual/model")).ComputeBoundMaterial()[0]
+            m1 = UsdShade.MaterialBindingAPI(st.GetPrimAtPath("/root/visual/part_blue")).ComputeBoundMaterial()[0]
+            self.assertNotEqual(str(m0.GetPath()), str(m1.GetPath()))
+            c0 = UsdShade.Shader(st.GetPrimAtPath(f"{m0.GetPath()}/Shader")).GetInput("diffuse_color_constant").Get()
+            c1 = UsdShade.Shader(st.GetPrimAtPath(f"{m1.GetPath()}/Shader")).GetInput("diffuse_color_constant").Get()
+            self.assertGreater(c0[0], 0.8)
+            self.assertGreater(c1[2], 0.8)
+
+
 if __name__ == "__main__":
     unittest.main()

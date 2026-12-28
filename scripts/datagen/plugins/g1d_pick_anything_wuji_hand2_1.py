@@ -20,6 +20,7 @@ import numpy as np
 
 from scripts.datagen import early_abort
 from scripts.datagen.plugins import g1d_pick_anything as base
+from scripts.dexhands import humanlike_motion as hm
 from scripts.g1d import affordance_dexhand as dex_plan, affordance_wuji as wuji_plan
 
 TASK = base.TASK
@@ -96,6 +97,7 @@ class Episode(base.Episode):
                 "failure_attribution": attribution,
                 "hand_name": self.grasp_info.get("hand_name", wuji_plan.WUJI_GRIPPER_KEY),
                 "expert_mode": self.expert_mode,
+                "motion_profile": self.grasp_info.get("motion_profile") or hm.motion_profile(),
                 "stage_attribution": early_abort.build_episode_stage_attribution(self),
             }
         )

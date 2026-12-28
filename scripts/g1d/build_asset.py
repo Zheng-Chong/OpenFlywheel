@@ -8,7 +8,7 @@ Writes:
     Assets/Robots/g1d/                     g1d_dex1.urdf (tabletop, robot g1d), g1d_mobile_dex1.urdf (mobile chassis,
                                            robot g1d_mobile), meshes/, physics_contract.json (self-collision filters),
                                            {left,right}_robot_config.yml
-    Assets/Room/real_scene4/              the calibrated tabletop lab scene:
+    Assets/Room/real_scene4/              public scene rooms in SCENES (school):
                                            <room>.usd + usd/
     Assets/Eval_Layout/RoboDojo/<config>/  per scene config in SCENES, layouts for the G1-D tasks in G1D_TASKS (bottle
                                            swapped for our pitcher of red beans or two cups, set in the real scene);
@@ -49,14 +49,22 @@ G1_DEX1_URDF = "robots/g1_description/g1_29dof_mode_15_with_dex1_1.urdf"
 # (env_cfg/robot/<config>.yml) and the objects move with the robot by `shift`, so its reach is the same everywhere.
 SCENES_DIR = ROOT / "real2sim" / "scenes"
 SCENES = {  # env config: (scene dir, Room category, Room position, object (x, y) shift)
+    "g1d": ("real_scene1_office", "real_scene1", [0.0, -0.305, 0.0], (0.0, 0.0)),
+    "g1d_aurora_lite_ws": ("real_scene1_office", "real_scene1", [0.0, -0.305, 0.0], (0.0, 0.0)),
+    "g1d_mobile": ("real_scene1_office", "real_scene1", [0.0, -0.305, 0.0], (0.0, 0.0)),  # same start pose as g1d
+    # floor cabinet: the chassis cannot go under it, so the robot stands 7 cm further back (root y=-0.80)
+    "g1d_counter": ("real_scene2_counter", "real_scene2", [-0.35, -0.32, 0.0], (0.0, -0.07)),
+    "g1d_counter_mobile": ("real_scene2_counter", "real_scene2", [-0.35, -0.32, 0.0], (0.0, -0.07)),  # + its lounge
+    "g1d_lab": ("real_scene3_lab", "real_scene3", [0.0, -0.257, 0.0], (0.0, 0.0)),
     # school green-screen table: robot 0.19 m behind the edge (root y=-0.79), 0.083 m left of the table centre, lift at
     # zero (the torso keeps its fitted height over this table, see env_cfg/robot/g1d_school.yml)
-    "g1d": ("real_scene4_school", "real_scene4", [0.0828, -0.302, 0.0], (0.0, -0.06)),
-    "g1d_aurora_lite_ws": ("real_scene4_school", "real_scene4", [0.0828, -0.302, 0.0], (0.0, -0.06)),
-    "g1d_mobile": ("real_scene4_school", "real_scene4", [0.0828, -0.302, 0.0], (0.0, -0.06)),
     "g1d_school": ("real_scene4_school", "real_scene4", [0.0828, -0.302, 0.0], (0.0, -0.06)),
     "g1d_pick_bucket": ("real_scene4_school", "real_scene4", [0.0835832937, -0.3648223366, 0.0], (0.0, 0.0)),
+    # ShenZhen lab desk (tape-measured 1.2 x 0.6 x 0.75 m): front edge at y=-0.60 like the office, stand not measured
+    "g1d_shenzhen_lab": ("real_scene5_shenzhen_lab", "real_scene5", [0.0, -0.30, 0.0], (0.0, 0.0)),
 }
+# Show rooms with no robot env (no table kept for a robot): installed as their Room category only. (scene dir, Room)
+SHOW_ROOMS = []
 # ponytail: lights live in the per-env Room, so N parallel envs get N suns; move them to /World if num_envs > 1 matters.
 # Red (adzuki) beans: Water_Opaque.mdl (glossy) with a dark maroon base colour (linear RGB).
 RED_BEAN_COLOR = "color(0.15, 0.008, 0.01)"
@@ -167,6 +175,9 @@ def build_urdf(v4, src, out):
         shutil.copy(v4 / mesh, out / mesh)
     seat_wrist_camera(g1d, v4, out)
     recess_carrier_hulls(g1d, out)
+    from env.robot_manager.robot_config._g1d_bake import bake_g1d_body_appearance
+
+    bake_g1d_body_appearance(g1d, out, fallback_mesh_dir=v4 / "meshes")
     shutil.copy(v4 / "physics_contract.json", out)
     for usd in ("usd", "usd_mobile"):  # UrdfFileCfg hashes only the URDF path, not mesh files
         shutil.rmtree(out / usd, ignore_errors=True)
@@ -401,10 +412,18 @@ def build_red_bean_material(assets):
 
 def install_rooms(assets):
     """Install every real scene as its Room category (select_room loads the one .usd at the top of the folder)."""
-    for scene, room, _, _ in SCENES.values():
+    for scene, room in [v[:2] for v in SCENES.values()] + SHOW_ROOMS:
         src, dst = SCENES_DIR / scene, assets / "Room" / room
         shutil.copytree(src / "usd", dst / "usd", dirs_exist_ok=True)
-        shutil.copy(src / f"{room}.usd", dst)
+        entry = src / f"{room}.usd"
+        if not entry.is_file():
+            candidates = sorted(src.glob("*.usd"))
+            if len(candidates) != 1:
+                raise FileNotFoundError(
+                    f"Expected {entry} or a single *.usd entry in {src}, found {[p.name for p in candidates]}"
+                )
+            entry = candidates[0]
+        shutil.copy(entry, dst / f"{room}.usd")
         print(f"wrote {dst}")
 
 
@@ -837,6 +856,61 @@ def block_atomic_layout(task):
     return make
 
 
+def towel_fold_layout(assets, room, room_pos, params, rng, index):
+    """The towel for g1d_fold_towel (scripts/objects/towel_fold.py), lying flat: towel_fold.LAYOUT_TOWELS in turn."""
+    from scripts.objects import towel_fold  # numpy: not at import (the platform imports this)
+
+    top = params["table"]["top_z"]
+    towel = towel_fold.LAYOUT_TOWELS[index % len(towel_fold.LAYOUT_TOWELS)]
+    xy, yaw = towel_fold.layout_pose(towel, rng)
+    entry = {
+        "category": "microfiber_towel",
+        "category_idx": towel,
+        "label": "towel",
+        "default_pos": [*map(float, xy), top + 0.001],
+        "default_ori": towel_fold.yaw_quat(yaw),
+        "scale": [1.0, 1.0, 1.0],
+        "physics": {"type": "garment"},  # the rest from the asset's runtime_config.json
+        "visual": {},
+        "relative_plane": "Table",
+        "need_check_stable": False,
+    }
+    return {"Garment": {"microfiber_towel": [entry]}, "Room": room_entry(room, room_pos, top)}
+
+
+def towel_wipe_layout(assets, room, room_pos, params, rng, index):
+    """g1d_wipe_table_towel (scripts/objects/towel_wipe.py): the towel folded twice beside spilt sauce on the table."""
+    from scripts.objects import towel_fold, towel_wipe  # numpy: not at import (the platform imports this)
+
+    top = params["table"]["top_z"]
+    xy, yaw, stain, seed = towel_wipe.layout(rng)
+    entry = {
+        "category": "microfiber_towel",
+        "category_idx": towel_wipe.TOWEL,
+        "label": "towel",
+        "default_pos": [*map(float, xy), top + 0.001],
+        "default_ori": towel_fold.yaw_quat(yaw),
+        "scale": [1.0, 1.0, 1.0],
+        "physics": {"type": "garment"},
+        "initial_fold": [dict(f) for f in towel_wipe.FOLDS],
+        "visual": {},
+        "relative_plane": "Table",
+        "need_check_stable": False,
+    }
+    return {
+        "Garment": {"microfiber_towel": [entry]},
+        "Task": {
+            "stain": {
+                "centre": [float(v) for v in stain],
+                "size": list(towel_wipe.STAIN_SIZE),
+                "cell": towel_wipe.CELL,
+                "seed": seed,
+            }
+        },
+        "Room": room_entry(room, room_pos, top),
+    }
+
+
 def pick_anything_layout(assets, room, room_pos, params, rng, index):
     """g1d_pick_anything: a pool object (target) among 3-5 others (scripts/objects/pick_anything.py)."""
     top = params["table"]["top_z"]
@@ -892,6 +966,8 @@ PATTERN_TASKS = {
         "g1d_pick_anything": pick_anything_layout,
         "g1d_open_anything": open_anything_layout,
     },
+    # particle-cloth tasks, run with env config g1d_shenzhen_lab_cloth (GPU pipeline) on these layouts
+    "g1d_shenzhen_lab": {"g1d_fold_towel": towel_fold_layout, "g1d_wipe_table_towel": towel_wipe_layout},
 }
 
 

@@ -780,8 +780,16 @@ def test_convert_one_and_convert_emit_valid_metadata_for_articulated_and_rigid(t
     assert len(res2["skipped"]) == 2
 
 
-def test_adapt_rigid_strips_multibody_articulation_and_spaces(tmp_path):
+def _require_pxr():
     pxr = pytest.importorskip("pxr")
+    missing = [m for m in ("Gf", "Sdf", "Usd", "UsdGeom", "UsdPhysics", "UsdShade") if not hasattr(pxr, m)]
+    if missing:
+        pytest.skip(f"full pxr USD bindings unavailable (missing: {', '.join(missing)})")
+    return pxr
+
+
+def test_adapt_rigid_strips_multibody_articulation_and_spaces(tmp_path):
+    pxr = _require_pxr()
     Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade = (
         pxr.Gf,
         pxr.Sdf,
@@ -849,7 +857,7 @@ def test_adapt_rigid_strips_multibody_articulation_and_spaces(tmp_path):
 
 
 def test_adapt_articulated_base_reorder_mass_clamp_connections_and_friction(tmp_path):
-    pxr = pytest.importorskip("pxr")
+    pxr = _require_pxr()
     Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade = (
         pxr.Gf,
         pxr.Sdf,

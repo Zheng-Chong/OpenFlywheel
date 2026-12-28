@@ -1,5 +1,5 @@
 """The asset paths a simulation job needs, one a line, for `asset_client.py pull --paths-from` (pull only those from the
-long-term library on asset-server instead of copying the whole shared library):
+long-term asset library instead of copying the whole shared library):
 
     the layouts' objects, rooms, materials (rsi_assets.layout_assets, plus the Dynamic and Fluid sections), every
     $RoboDojo_ASSETS/... a layout or config names (bean packs), the scene config's defaults, and what every job loads
@@ -12,7 +12,7 @@ An object is "<lib path>|<lib path>|..." in OBJECT_LIBRARIES order, the order th
 
     python scripts/datagen/needed_assets.py --env-cfg g1d_lab --task g1d_pour_beans_plus --layouts <seed folder> \
         > needs.txt
-    python3 OpenFlywheelWeb/asset_client.py pull --ssh asset-server --cache /scratch/tmp/$USER/asset-cache \
+    # Pull only listed asset paths from your asset store into a local cache
         --root <run>/robodojo-assets --paths-from needs.txt
     ln -s robodojo-assets/Assets <run>/Assets
 
@@ -100,6 +100,10 @@ def from_layout(layout):
                 if e.get("category_idx") is not None:
                     sec = "Clutter" if section == "Clutter" or e.get("type") == "cluttered" else section
                     out.add(object_paths(sec, category, e["category_idx"]))
+                elif isinstance(e.get("asset_id"), str) and e["asset_id"].count("/") == 2:
+                    a_sec, a_cat, a_idx = e["asset_id"].split("/")
+                    if a_idx.isdigit():
+                        out.add(object_paths(a_sec, a_cat, int(a_idx)))
                 # an articulated object's source folders (g1d_open_anything): pull does not follow a reference with
                 # a space in it
                 out |= set((e.get("open") or {}).get("sources") or []) if isinstance(e.get("open"), dict) else set()

@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from copy import deepcopy
-from typing import Any, Dict, List
+from typing import TYPE_CHECKING, Any, Dict, List
 
 from isaacsim.core.utils.prims import delete_prim, is_prim_path_valid
 from isaacsim.core.utils.stage import get_current_stage
@@ -28,9 +28,12 @@ from env.scene_manager.objects.table import Table
 from env.seeding import seed_everywhere
 from utils.path import *
 
+if TYPE_CHECKING:
+    from env.backends.contracts import BaseSceneManager
+
 LAYOUT_METADATA = (
     *("Light", "Room", "Ground", "Background", "Table"),
-    *("Robot", "Instruction", "Camera", "Imaging", "Generalization"),
+    *("Robot", "Instruction", "Task", "Camera", "Imaging", "Generalization"),
 )
 
 
@@ -60,7 +63,7 @@ class SceneManager:
         self.device = torch.device(device)
         # GPU PhysX cannot add bodies to a running simulation, so rigid objects are spawned once and relocated; Newton
         # re-imports the stage on every reload, so they are respawned (as on CPU) and retired ones deleted, not hidden.
-        self._newton = sim_backend.current() == sim_backend.ISAACLAB_NEWTON
+        self._newton = sim_backend.uses_newton()
         self._persistent_bodies = self.device.type == "cuda" and not self._newton
         self._delete_retired = self.device.type == "cuda" or self._newton
         self.env_spacing = env_spacing
@@ -177,7 +180,8 @@ class SceneManager:
     def reload_scene(self):
         """Reload all environments from saved eval layouts."""
         print("[INFO] Resetting all environments")
-        self.post_init()
+        if self.setup_scene:
+            self.post_init()
         env_ids = torch.arange(self.num_envs, device=self.device)
         self.reload_envs(env_ids)
         self.setup_scene = False
@@ -205,11 +209,19 @@ class SceneManager:
 
         if self._newton:
             physics.rebuild()
+        if any(getattr(obj, "fem", None) is not None for obj in self.pending_initialization):
+            if hasattr(self.sim, "sim") and hasattr(self.sim.sim, "reset"):
+                self.sim.sim.reset()
+        # On the GPU pipeline a particle cloth's tensor view finds it only once PhysX has stepped with it
+        later = [o for o in self.pending_initialization if isinstance(o, GarmentObject) and o._device != "cpu"]
         for obj in self.pending_initialization:
-            obj.initialize()
+            if obj not in later:
+                obj.initialize()
         self.pending_initialization.clear()
 
-        self.sim.sim_step()
+        self.sim.sim_step(render=False)
+        for obj in later:
+            obj.initialize()
         for env_idx in range(self.num_envs):
             self.relocate_stale_objects(env_idx)
             if self._tables[env_idx] is not None:
@@ -260,15 +272,198 @@ class SceneManager:
         self.reload_table(env_id)
 
         if self._persistent_bodies:
+            self._sync_persistent_object_poses(env_id, ("Rigid", "Dynamic", "Articulation"))
             self.relocate_stale_objects(env_id, ["rigid", "articulation"])
             # Clear existing objects (based on exclude_types)
             self.clear_scene_objects(env_id, exclude_types=["rigid", "articulation"])
             self.spawn_scene_objects(env_id, exclude_types=["rigid", "articulation"])
         else:
+            self._sync_persistent_object_poses(env_id, ("Articulation",))
             self.relocate_stale_objects(env_id, ["articulation"])
             # Clear existing objects (based on exclude_types)
             self.clear_scene_objects(env_id, exclude_types=["articulation"])
             self.spawn_scene_objects(env_id, exclude_types=["articulation"])
+
+    @staticmethod
+    def _to_plain(val):
+        from omegaconf import OmegaConf
+
+        if OmegaConf.is_config(val):
+            return OmegaConf.to_container(val, resolve=True)
+        return val
+
+    @classmethod
+    def _canonical_fixture_source(cls, cfg) -> str:
+        import json
+
+        raw = cls._to_plain(cfg)
+        if isinstance(raw, dict):
+            raw = {k: v for k, v in raw.items() if k not in ("prim_path", "inst_name")}
+        return json.dumps(raw, sort_keys=True, default=str)
+
+    @classmethod
+    def _persistent_asset_key(cls, cat: str, inst) -> str:
+        import json
+
+        raw = cls._to_plain(inst)
+        if not isinstance(raw, dict):
+            raw = {}
+        payload = (
+            str(cat),
+            raw.get("type"),
+            raw.get("category_idx"),
+            raw.get("usd_path"),
+            raw.get("scale"),
+            raw.get("physics"),
+            raw.get("visual"),
+            raw.get("cavity"),
+        )
+        return json.dumps(payload, sort_keys=True, default=str)
+
+    def _sync_persistent_object_poses(self, env_id: int, sections: tuple[str, ...]):
+        """Match persistent objects to the newly loaded layout, re-keying them to new inst_names and refreshing poses.
+
+        LayoutManager.load_saved_layout() generates a fresh monotonic inst_name on every reload, so persistent
+        RigidObject/ArticulationObject instances must be matched by asset identity and re-keyed in SceneManager's
+        stores; otherwise LayoutManager lookups (e.g. check_layout_stability, RewardManager) miss every object.
+        """
+        env_cfg = self.config.get(f"env{env_id}")
+        if not env_cfg:
+            return
+        store_groups = []
+        rigid_secs = tuple(s for s in ("Rigid", "Dynamic") if s in sections)
+        if rigid_secs:
+            store_groups.append((self._rigid_and_dynamic_objects[env_id], rigid_secs))
+        if "Articulation" in sections:
+            store_groups.append((self._articulation_objects[env_id], ("Articulation",)))
+
+        for store, sec_names in store_groups:
+            if not store:
+                continue
+            by_name = dict(store)
+            by_asset: dict[str, list[tuple[str, Any]]] = {}
+            for old_key, obj in store.items():
+                asset_key = getattr(obj, "_soft_reset_asset_key", None)
+                if asset_key is None:
+                    cat = getattr(obj, "category_name", "")
+                    asset_key = self._persistent_asset_key(cat, getattr(obj, "instance_config", None))
+                    obj._soft_reset_asset_key = asset_key
+                by_asset.setdefault(asset_key, []).append((old_key, obj))
+
+            consumed: set[str] = set()
+            rekeyed: dict[str, Any] = {}
+            for section in sec_names:
+                sec_data = env_cfg.get(section) or {}
+                for cat, inst_list in sec_data.items():
+                    for inst in inst_list or ():
+                        inst_name = inst.get("inst_name")
+                        if not inst_name:
+                            continue
+                        obj = None
+                        if inst_name in by_name and inst_name not in consumed:
+                            obj = by_name[inst_name]
+                            consumed.add(inst_name)
+                        else:
+                            asset_key = self._persistent_asset_key(cat, inst)
+                            candidates = by_asset.get(asset_key) or []
+                            while candidates:
+                                old_key, cand = candidates.pop(0)
+                                if old_key not in consumed:
+                                    obj = cand
+                                    consumed.add(old_key)
+                                    break
+                        if obj is None:
+                            continue
+                        if "default_pos" in inst:
+                            obj.default_pos = inst["default_pos"]
+                        if "default_ori" in inst:
+                            obj.default_ori = inst["default_ori"]
+                        if "scale" in inst:
+                            if hasattr(obj, "scale"):
+                                obj.scale = inst["scale"]
+                            if hasattr(obj, "init_scale"):
+                                obj.init_scale = inst["scale"]
+                        if hasattr(obj, "instance_config"):
+                            obj.instance_config = inst
+                        if hasattr(obj, "instance_name"):
+                            obj.instance_name = inst_name
+                        obj._soft_reset_asset_key = self._persistent_asset_key(cat, inst)
+                        rekeyed[inst_name] = obj
+
+            # Preserve any unmatched objects so relocate_stale_objects() can move them offscreen safely.
+            for old_key, obj in store.items():
+                if old_key not in consumed and old_key not in rekeyed:
+                    rekeyed[old_key] = obj
+            store.clear()
+            store.update(rekeyed)
+
+    @classmethod
+    def _layout_soft_reset_signature(cls, layout, persistent_sections: tuple[str, ...]):
+        """Deterministic asset signature for checking whether a soft reset can reuse existing PhysX/USD prims."""
+        if layout is None:
+            return None
+        raw = cls._to_plain(layout)
+        if not isinstance(raw, dict):
+            return None
+        # Conservatively require hard reset for Garment / non-granular PBD Fluid scenes.
+        if raw.get("Garment"):
+            return None
+        for inst_list in (raw.get("Fluid") or {}).values():
+            for inst in inst_list or ():
+                phys = inst.get("physics") or {}
+                if phys.get("type") != "granular" and phys.get("mode") != "granular":
+                    return None
+        room = raw.get("Room")
+        if isinstance(room, dict):
+            room_id = f"{room.get('default', '')} {room.get('usd_path', '')}".lower()
+            # Rooms with interactive doors/free props inside the Room USD cannot be restored without hard reset.
+            if "real_scene6" in room_id or "real_scene7" in room_id:
+                return None
+            room = {k: v for k, v in room.items() if k not in ("prim_path", "inst_name")}
+        table = raw.get("Table")
+        if isinstance(table, dict):
+            table = {k: v for k, v in table.items() if k not in ("prim_path", "inst_name")}
+        ground = raw.get("Ground")
+        if isinstance(ground, dict):
+            ground = {k: v for k, v in ground.items() if k not in ("prim_path", "inst_name")}
+        persistent = []
+        for section in persistent_sections:
+            sec_data = raw.get(section) or {}
+            for cat in sorted(sec_data):
+                for inst in sec_data[cat] or ():
+                    persistent.append(
+                        (
+                            section,
+                            cat,
+                            inst.get("type"),
+                            inst.get("category_idx"),
+                            inst.get("usd_path"),
+                            inst.get("scale"),
+                            inst.get("physics"),
+                            inst.get("visual"),
+                            inst.get("cavity"),
+                        )
+                    )
+        import json
+
+        return json.dumps(
+            {"room": room, "table": table, "ground": ground, "persistent": persistent},
+            sort_keys=True,
+            default=str,
+        )
+
+    def can_soft_reset_layouts(self, next_layouts: Sequence[Any]) -> bool:
+        """Return True iff every env's next layout has the same Room and persistent asset set as the current one."""
+        cur_layouts = getattr(self.layout_manager, "saved_layouts", None)
+        if not cur_layouts or len(cur_layouts) != self.num_envs or len(next_layouts) != self.num_envs:
+            return False
+        sections = ("Rigid", "Dynamic", "Articulation") if self._persistent_bodies else ("Articulation",)
+        for env_id in range(self.num_envs):
+            cur_sig = self._layout_soft_reset_signature(cur_layouts[env_id], sections)
+            nxt_sig = self._layout_soft_reset_signature(next_layouts[env_id], sections)
+            if cur_sig is None or nxt_sig is None or cur_sig != nxt_sig:
+                return False
+        return True
 
     def spawn_category_objects(
         self,
@@ -312,6 +507,7 @@ class SceneManager:
                 scale,
             )
             if obj is not None:
+                obj._soft_reset_asset_key = self._persistent_asset_key(cat_name, inst_cfg)
                 self.register_scene_object(inst_name, env_id, obj)
                 self.pending_initialization.append(obj)
 
@@ -450,17 +646,24 @@ class SceneManager:
         ground_cfg = self.config[f"env{env_id}"].get("Ground")
         if ground_cfg is None:
             return
+        source = self._canonical_fixture_source(ground_cfg)
+        if (
+            self._persistent_bodies
+            and self._grounds[env_id]
+            and getattr(self._grounds[env_id][0], "source", None) == source
+        ):
+            return
 
         self.delete_fixture_prims(env_id, "Ground")
 
         self._grounds[env_id].clear()
-        self._grounds[env_id].append(
-            Ground(
-                prim_path=ground_cfg["prim_path"],
-                config=ground_cfg,
-                env_spacing=self.env_spacing,
-            )
+        ground = Ground(
+            prim_path=ground_cfg["prim_path"],
+            config=ground_cfg,
+            env_spacing=self.env_spacing,
         )
+        ground.source = source
+        self._grounds[env_id].append(ground)
 
     def reload_room(self, env_id: int):
         """Reset room for the specified environment.
@@ -474,8 +677,8 @@ class SceneManager:
         room_cfg = self.config[f"env{env_id}"].get("Room")
         if room_cfg is None:
             return
-        source = str(room_cfg)
-        # A Room may carry bodies (free props, doors, articulated fixtures); referencing one into the running
+        source = self._canonical_fixture_source(room_cfg)
+        # A Room may carry bodies (real_scene6: free props, doors, car doors); referencing one into the running
         # simulation aborts PhysX with CUDA error 700 even on the CPU device. initialize() loads it before the start
         # and the same Room then stays (its doors and props are not put back between episodes).
         if getattr(self._rooms[env_id], "source", None) == source:
@@ -502,6 +705,13 @@ class SceneManager:
         table_cfg = self.config[f"env{env_id}"].get("Table")
         if table_cfg is None:
             return
+        source = self._canonical_fixture_source(table_cfg)
+        if (
+            self._persistent_bodies
+            and self._tables[env_id] is not None
+            and getattr(self._tables[env_id], "source", None) == source
+        ):
+            return
 
         self.delete_fixture_prims(env_id, "Table")
 
@@ -511,6 +721,7 @@ class SceneManager:
             instance_config=table_cfg,
             mdl_name=table_cfg["mdl_name"],
         )
+        self._tables[env_id].source = source
 
     def delete_fixture_prims(self, env_id: int, types: str):
         env_root = self.env_roots[env_id]
@@ -742,6 +953,8 @@ class SceneManager:
                     delete_prim(obj.container_prim_path)
             elif isinstance(obj, ArticulationObject):
                 obj.relocate_offscreen()
+            elif isinstance(obj, GranularObject):
+                obj.destroy()
             else:
                 if hasattr(obj, "prim_path") and is_prim_path_valid(obj.prim_path):
                     delete_prim(obj.prim_path)
@@ -763,6 +976,8 @@ class SceneManager:
                     delete_prim(obj.container_prim_path)
             elif isinstance(obj, ArticulationObject):
                 obj.relocate_offscreen()
+            elif isinstance(obj, GranularObject):
+                obj.destroy()
             else:
                 if hasattr(obj, "prim_path") and is_prim_path_valid(obj.prim_path):
                     delete_prim(obj.prim_path)
@@ -846,3 +1061,7 @@ class SceneManager:
             return {object_type: all_collections[object_type]}
         else:
             return {}
+
+
+if TYPE_CHECKING:
+    _scene_manager_contract_check: type[BaseSceneManager] = SceneManager

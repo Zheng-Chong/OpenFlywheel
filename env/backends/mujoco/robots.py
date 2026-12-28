@@ -6,7 +6,6 @@ physics step). PhysX caps the joint speed at velocity_limit_sim; here q_ref appr
 which moves an unloaded joint the same way and still squeezes with full force once blocked.
 """
 
-from functools import partial
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -14,12 +13,11 @@ import xml.etree.ElementTree as ET
 import mujoco
 
 from env.robot_manager.robot_config import g1d_spec
+from env.robot_manager.robot_config._g1d_bake import is_baked_g1d_appearance
+from env.robot_manager.robot_config.specs import ROBOT_SPEC_REGISTRY
 
-# robot_name in env_cfg/robot/*.yml -> RobotSpec factory. Robots missing here only run on the Isaac Sim backends.
-ROBOT_SPECS = {
-    "g1d": partial(g1d_spec.get_robot_spec, mobile=True),
-    "g1d_mobile": partial(g1d_spec.get_robot_spec, mobile=True),
-}
+# Re-export unified registry so MuJoCo consumes every registered G1-D variant (including dexterous hands).
+ROBOT_SPECS = dict(ROBOT_SPEC_REGISTRY)
 
 VISUAL_GROUP = 1  # rendered
 COLLISION_GROUP = 3  # not rendered (mujoco.Renderer draws groups 0-2)
@@ -37,6 +35,7 @@ def _urdf_xml(robot_spec):
     """The URDF with absolute mesh paths, without the hidden visuals and geom names (duplicated across links), and
     MuJoCo compiler options that keep fixed links (camera and EE frames) and visual meshes."""
     root = ET.parse(robot_spec.urdf_path).getroot()
+    baked = is_baked_g1d_appearance(root)
     base = os.path.dirname(os.path.abspath(robot_spec.urdf_path))
     for mesh in root.iter("mesh"):
         filename = mesh.get("filename")
@@ -54,11 +53,17 @@ def _urdf_xml(robot_spec):
         extension = ET.SubElement(root, "mujoco")
     compiler = {"fusestatic": "false", "discardvisual": "false", "strippath": "false", "balanceinertia": "true"}
     ET.SubElement(extension, "compiler", compiler)
-    return ET.tostring(root, encoding="unicode")
+    return ET.tostring(root, encoding="unicode"), baked
 
 
 def _matches(patterns, name):
     return any(re.fullmatch(p, name) for p in patterns)
+
+
+def _per_joint_limit(limit, joint_name):
+    if isinstance(limit, dict):
+        return limit.get(joint_name)
+    return limit
 
 
 def drives(robot_spec, joint_names):
@@ -68,14 +73,19 @@ def drives(robot_spec, joint_names):
     for group in robot_spec.actuators.values():
         for joint in joint_names:
             if _matches(group.joint_names_expr, joint):
-                result[joint] = (group.stiffness, group.damping, group.effort_limit_sim, group.velocity_limit_sim)
+                kp = group.stiffness if group.stiffness is not None else 0.0
+                kd = group.damping if group.damping is not None else 0.0
+                eff = _per_joint_limit(group.effort_limit_sim, joint)
+                vel = _per_joint_limit(group.velocity_limit_sim, joint)
+                result[joint] = (kp, kd, eff, vel)
     return result
 
 
 def build_robot(robot_spec):
     """MjSpec of the robot: geoms split into visual and collision groups, one affine actuator per driven joint (named
     after its joint), armature, gravity compensation when the spec disables gravity, filtered pairs and finishes."""
-    spec = mujoco.MjSpec.from_string(_urdf_xml(robot_spec))
+    urdf_xml, baked_appearance = _urdf_xml(robot_spec)
+    spec = mujoco.MjSpec.from_string(urdf_xml)
     joint_names = [j.name for j in spec.joints]
     for group in robot_spec.actuators.values():
         if group.armature:
@@ -97,9 +107,14 @@ def build_robot(robot_spec):
     for geom in spec.geoms:
         if geom.contype == 0 and geom.conaffinity == 0:
             geom.group = VISUAL_GROUP
-            finish = next((f for p, f in robot_spec.link_finishes.items() if re.fullmatch(p, geom.parent.name)), None)
-            if finish is not None:
-                geom.rgba[:3] = finish["diffuse_color"]
+            # Baked G1-D URDFs already author exact per-visual `<material name="g1d_*">` colours (including black trim
+            # on multi-visual links); only apply whole-link diffuse fallback on legacy unbaked URDFs.
+            if not baked_appearance and geom.material not in g1d_spec.URDF_MATERIAL_FINISHES:
+                finish = next(
+                    (f for p, f in robot_spec.link_finishes.items() if re.fullmatch(p, geom.parent.name)), None
+                )
+                if finish is not None:
+                    geom.rgba[:3] = finish["diffuse_color"]
         else:
             geom.group = COLLISION_GROUP
             if not robot_spec.self_collisions:

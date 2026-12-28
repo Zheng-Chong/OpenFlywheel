@@ -55,6 +55,11 @@ from typing import Any
 
 import numpy as np
 
+try:
+    from scripts.datagen import _common
+except ImportError:
+    import _common  # type: ignore[no-redef]
+
 # BT.601 luma weights matching env/observation_manager/imaging.py
 LUMA_WEIGHTS = np.array([0.299, 0.587, 0.114], dtype=np.float32)
 _MAD_GAUSS_SCALE = 0.67448975  # Phi^{-1}(0.75)
@@ -340,17 +345,70 @@ def _sobel_mean(gray: np.ndarray) -> float:
     """Mean 3x3 unnormalized Sobel gradient magnitude of a 2D float32 array."""
     if gray.shape[0] < 3 or gray.shape[1] < 3:
         return 0.0
-    gx = -gray[:-2, :-2] + gray[:-2, 2:] - 2.0 * gray[1:-1, :-2] + 2.0 * gray[1:-1, 2:] - gray[2:, :-2] + gray[2:, 2:]
-    gy = -gray[:-2, :-2] - 2.0 * gray[:-2, 1:-1] - gray[:-2, 2:] + gray[2:, :-2] + 2.0 * gray[2:, 1:-1] + gray[2:, 2:]
-    return float(np.hypot(gx, gy).mean())
+    g00, g01, g02 = gray[:-2, :-2], gray[:-2, 1:-1], gray[:-2, 2:]
+    g10, g12 = gray[1:-1, :-2], gray[1:-1, 2:]
+    g20, g21, g22 = gray[2:, :-2], gray[2:, 1:-1], gray[2:, 2:]
+    gx = np.empty_like(g00)
+    np.subtract(g12, g10, out=gx)
+    gx += gx
+    gx += g02
+    gx -= g00
+    gx += g22
+    gx -= g20
+    gy = np.empty_like(g00)
+    np.subtract(g21, g01, out=gy)
+    gy += gy
+    gy += g20
+    gy -= g00
+    gy += g22
+    gy -= g02
+    np.hypot(gx, gy, out=gx)
+    return float(gx.mean())
 
 
 def _diag_noise_sigma(gray: np.ndarray) -> float:
-    """Estimate i.i.d. per-pixel noise std via MAD of the 2x2 diagonal wavelet difference."""
+    """Estimate i.i.d. per-pixel noise std via O(N) partition MAD of the 2x2 diagonal wavelet difference."""
     if gray.shape[0] < 2 or gray.shape[1] < 2:
         return 0.0
-    diag = (gray[:-1, :-1] - gray[:-1, 1:] - gray[1:, :-1] + gray[1:, 1:]) * 0.5
-    return float(np.median(np.abs(diag)) / _MAD_GAUSS_SCALE)
+    diag = np.empty_like(gray[:-1, :-1])
+    np.subtract(gray[:-1, :-1], gray[:-1, 1:], out=diag)
+    np.subtract(diag, gray[1:, :-1], out=diag)
+    np.add(diag, gray[1:, 1:], out=diag)
+    np.multiply(diag, diag.dtype.type(0.5), out=diag)
+    np.abs(diag, out=diag)
+    flat = diag.ravel()
+    n = flat.size
+    mid = n // 2
+    if n & 1:
+        flat.partition(mid)
+        med = flat[mid]
+    else:
+        flat.partition((mid - 1, mid))
+        med = (flat[mid - 1] + flat[mid]) / flat.dtype.type(2.0)
+    return float(med / _MAD_GAUSS_SCALE)
+
+
+def _fast_percentiles(arr: np.ndarray, pcts: tuple[float, ...]) -> tuple[float, ...]:
+    """Exact linear-interpolated percentiles via uint8 histogram or O(N) np.partition."""
+    if arr.dtype == np.uint8:
+        return _uint8_percentiles(arr, pcts)
+    flat = arr.ravel()
+    n = flat.size
+    if n == 0:
+        return tuple(0.0 for _ in pcts)
+    last = n - 1
+    idxs = [(float(q) / 100.0) * last for q in pcts]
+    kth = sorted({int(math.floor(i)) for i in idxs} | {int(math.ceil(i)) for i in idxs})
+    part = np.partition(flat, kth)
+    out: list[float] = []
+    for idx in idxs:
+        lo = int(math.floor(idx))
+        hi = int(math.ceil(idx))
+        if hi == lo:
+            out.append(float(part[lo]))
+        else:
+            out.append(float(part[lo] + (idx - lo) * (part[hi] - part[lo])))
+    return tuple(out)
 
 
 def frame_imaging_metrics(image: np.ndarray) -> dict[str, float]:
@@ -360,7 +418,15 @@ def frame_imaging_metrics(image: np.ndarray) -> dict[str, float]:
     h, w = luma.shape
     luma_mean = float(luma.mean())
     luma_std = float(luma.std())
-    p5, p50, p95, p99 = (float(x) for x in np.percentile(luma, (5.0, 50.0, 95.0, 99.0)))
+    if arr.dtype == np.uint8:
+        if arr.ndim == 2:
+            p5, p50, p95, p99 = _uint8_percentiles(arr, (5.0, 50.0, 95.0, 99.0))
+        elif arr.ndim == 3 and arr.shape[2] == 1:
+            p5, p50, p95, p99 = _uint8_percentiles(arr[:, :, 0], (5.0, 50.0, 95.0, 99.0))
+        else:
+            p5, p50, p95, p99 = _uint8_percentiles(np.rint(luma).astype(np.uint8), (5.0, 50.0, 95.0, 99.0))
+    else:
+        p5, p50, p95, p99 = _fast_percentiles(luma, (5.0, 50.0, 95.0, 99.0))
     dynamic_range = float(p95 - p5)
 
     r0 = int(h * ROI_Y_START)
@@ -1208,17 +1274,7 @@ def _parse_camera_filter(cameras: str | list[str] | tuple[str, ...] | set[str] |
 
 
 def _camera_aliases(name: str) -> set[str]:
-    short = name.removeprefix("observation.images.")
-    aliases = {name, short}
-    if short == "cam_high":
-        aliases.add("cam_head")
-    elif short == "cam_head":
-        aliases.add("cam_high")
-    elif short == "cam_high_right":
-        aliases.add("cam_head_right")
-    elif short == "cam_head_right":
-        aliases.add("cam_high_right")
-    return aliases
+    return _common.camera_aliases(name)
 
 
 def _camera_matches_filter(cam_name: str, cam_filter: set[str] | None) -> bool:
@@ -1503,45 +1559,19 @@ def parquet_episode_is_candidate(
     return False
 
 
+def _frame_metrics_callback(rgb: np.ndarray, _ep: int, rel_idx: int) -> dict[str, Any]:
+    rec = frame_imaging_metrics(rgb)
+    rec["frame_index"] = rel_idx
+    return rec
+
+
 def _iter_video_sampled_av_sequential(
     video_path: Path,
     spans: list[tuple[int, float, float, int]],
     targets: dict[int, set[int]],
     fps: float,
 ) -> dict[int, list[dict[str, Any]]]:
-    import av
-
-    out: dict[int, list[dict[str, Any]]] = {ep: [] for ep, *_ in spans}
-    ep_rel_count: dict[int, int] = {ep: 0 for ep, *_ in spans}
-    span_i = 0
-    with av.open(str(video_path)) as container:
-        stream = container.streams.video[0]
-        stream.thread_type = "AUTO"
-        frame_num = 0
-        for frame in container.decode(stream):
-            t = (
-                float(frame.pts * stream.time_base)
-                if (frame.pts is not None and stream.time_base is not None)
-                else (frame_num / fps)
-            )
-            frame_num += 1
-            while span_i < len(spans) and t >= spans[span_i][2] - 1e-6:
-                span_i += 1
-            if span_i >= len(spans):
-                break
-            ep, start, _, ep_len = spans[span_i]
-            if t < start - 1e-6:
-                continue
-            rel_idx = ep_rel_count[ep]
-            ep_rel_count[ep] = rel_idx + 1
-            if rel_idx >= ep_len:
-                continue
-            if rel_idx in targets[ep]:
-                rgb = frame.to_ndarray(format="rgb24")
-                rec = frame_imaging_metrics(rgb)
-                rec["frame_index"] = rel_idx
-                out[ep].append(rec)
-    return out
+    return _common._iter_video_sampled_av_sequential(video_path, spans, targets, fps, on_frame=_frame_metrics_callback)
 
 
 def _iter_video_sampled_av(
@@ -1551,93 +1581,7 @@ def _iter_video_sampled_av(
     fps: float,
 ) -> dict[int, list[dict[str, Any]]]:
     """Decode sampled frames with PyAV, using keyframe seeking for sparse targets (~12x faster on g=2 AV1)."""
-    import av
-
-    target_list: list[tuple[float, int, int]] = []
-    total_span_frames = 0
-    for ep, start, _, ep_len in spans:
-        total_span_frames += ep_len
-        for rel_idx in sorted(targets.get(ep) or ()):
-            if 0 <= rel_idx < ep_len:
-                target_list.append((start + rel_idx / fps, ep, rel_idx))
-    if not target_list:
-        return {ep: [] for ep, *_ in spans}
-    target_list.sort(key=lambda x: (x[0], x[1], x[2]))
-
-    # Dense sampling (e.g. frames_per_episode=0 / all frames): sequential decode is faster than seeking.
-    if total_span_frames > 0 and len(target_list) >= total_span_frames * 0.35:
-        return _iter_video_sampled_av_sequential(video_path, spans, targets, fps)
-
-    out: dict[int, list[dict[str, Any]]] = {ep: [] for ep, *_ in spans}
-    half_frame = 0.5 / fps
-    seek_gap_s = 0.5
-    try:
-        with av.open(str(video_path)) as container:
-            stream = container.streams.video[0]
-            stream.thread_type = "AUTO"
-            if stream.time_base is None:
-                return _iter_video_sampled_av_sequential(video_path, spans, targets, fps)
-            tb = float(stream.time_base)
-            frame_iter = None
-            cur_frame = None
-            cur_t = -1e9
-            seek_enabled = True
-            last_seek_first_t: float | None = None
-
-            def _next_frame():
-                nonlocal cur_frame, cur_t
-                assert frame_iter is not None
-                fr = next(frame_iter, None)
-                if fr is None:
-                    cur_frame = None
-                    return None
-                if fr.pts is None:
-                    raise RuntimeError("Frame missing PTS; fall back to sequential PyAV decode")
-                cur_frame = fr
-                cur_t = float(fr.pts * stream.time_base)
-                return cur_frame
-
-            for target_t, ep, rel_idx in target_list:
-                need_seek = seek_enabled and (
-                    (frame_iter is None and target_t > seek_gap_s)
-                    or (frame_iter is not None and target_t - cur_t > seek_gap_s)
-                )
-                if need_seek:
-                    seek_ts = int(max(0.0, target_t - 0.25 / fps) / tb)
-                    container.seek(seek_ts, stream=stream, backward=True)
-                    frame_iter = container.decode(stream)
-                    cur_frame = None
-                    if _next_frame() is None:
-                        # EOF after seek (e.g. truncated video): verify sequentially to be 100% certain.
-                        return _iter_video_sampled_av_sequential(video_path, spans, targets, fps)
-                    if cur_t > target_t + half_frame:
-                        # Seek overshot target timestamp (broken index / non-zero start): fall back sequentially.
-                        return _iter_video_sampled_av_sequential(video_path, spans, targets, fps)
-                    if last_seek_first_t is not None and cur_t <= last_seek_first_t + 1e-6:
-                        # Landed back on the same keyframe (long GOP or no-op seek): switch to sequential stepping.
-                        seek_enabled = False
-                    last_seek_first_t = cur_t
-                elif frame_iter is None:
-                    frame_iter = container.decode(stream)
-                    _next_frame()
-
-                while cur_frame is not None and cur_t < target_t - half_frame:
-                    _next_frame()
-
-                if cur_frame is None:
-                    # Truncated stream before target_t; remaining targets in this file are also unreachable.
-                    continue
-                if cur_t <= target_t + half_frame:
-                    rgb = cur_frame.to_ndarray(format="rgb24")
-                    rec = frame_imaging_metrics(rgb)
-                    rec["frame_index"] = rel_idx
-                    out[ep].append(rec)
-                else:
-                    # Unexpected timestamp gap; confirm via sequential decode.
-                    return _iter_video_sampled_av_sequential(video_path, spans, targets, fps)
-        return out
-    except Exception:
-        return _iter_video_sampled_av_sequential(video_path, spans, targets, fps)
+    return _common.iter_video_sampled_av(video_path, spans, targets, fps, on_frame=_frame_metrics_callback)
 
 
 def _iter_video_sampled_cv2(
@@ -2777,31 +2721,12 @@ def scan_raw(
 
 
 def _coerce_ep_index(value: Any, source: Any) -> int:
-    if isinstance(value, bool):
-        raise ValueError(f"Boolean value {value!r} is not a valid episode index in {source}")
-    if isinstance(value, float):
-        raise ValueError(f"Float value {value!r} is not a valid episode index in {source}")
-    idx = int(value)
-    if idx < 0:
-        raise ValueError(f"Negative episode index {idx} is not valid in {source}")
-    return idx
+    return _common.coerce_ep_index(value, source)
 
 
 def load_excluded_indices(path: Path | str) -> set[int]:
     """Load excluded episode indices from OpenWAM meta/excluded_episodes.json, scan reports, or plain int lists."""
-    raw = json.loads(Path(path).read_text())
-    if isinstance(raw, list):
-        return {_coerce_ep_index(x, path) for x in raw}
-    if isinstance(raw, dict):
-        for key in ("episode_indices", "excluded_episode_indices", "excluded"):
-            if isinstance(raw.get(key), list):
-                return {_coerce_ep_index(x, path) for x in raw[key]}
-        if isinstance(raw.get("records"), list) and "dropped" in raw:
-            raise ValueError(
-                f"Unrecognized exclusion list format in {path}: appears to be a pre-export raw-path audit log "
-                f"('dropped'/'records'), not an exported LeRobot episode-index list"
-            )
-    raise ValueError(f"Unrecognized exclusion list format in {path}")
+    return _common.parse_excluded_episodes(json.loads(Path(path).read_text()), source=path)
 
 
 def combine_excluded_indices(*sources: Path | str | set[int] | list[Any] | tuple[Any, ...] | None) -> set[int]:

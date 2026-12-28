@@ -42,7 +42,7 @@ VELOCITY_ITERATIONS = 2
 MAX_DEPENETRATION_VELOCITY = 0.5
 FRICTION_COMBINE = "min"
 
-# Verified default physics preset for new pour-beans tasks (validated on GPU Slurm GPU in pour_beans_real520_sz@v2):
+# Verified default physics preset for new pour-beans tasks (validated on 5090 Slurm GPU in pour_beans_real520_sz@v2):
 # analytic capsule beans stop within ~4 cm / 0.3 s on the tabletop while pouring cleanly without wall/floor leaks.
 POUR_BEANS_DEFAULT_PHYSICS: dict[str, object] = {
     "type": "granular",
@@ -391,7 +391,7 @@ class GranularObject:
                 bind(collider, "material:binding:physics", phys.path)
 
     def initialize(self):
-        if sim_backend.current() == sim_backend.ISAACLAB_NEWTON:  # the rebuilt Newton model already has the grains
+        if sim_backend.uses_newton():  # the rebuilt Newton model already has the grains
             self._view()
             return
         from isaaclab.sim import SimulationContext
@@ -428,7 +428,7 @@ class GranularObject:
 
     def _fabric_stage(self):
         """The Fabric stage the renderer reads, or None where the grains are not drawn from Fabric."""
-        if sim_backend.current() == sim_backend.ISAACLAB_NEWTON:
+        if sim_backend.uses_newton():
             return None
         from isaaclab.sim import SimulationContext
 

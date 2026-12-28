@@ -19,12 +19,16 @@ until that check has been run on the objects you keep.
 """
 
 import argparse
-import hashlib
 import json
 import math
 from pathlib import Path
 import re
 import uuid
+
+try:
+    from scripts.objects import usd_import_common as _uic
+except ImportError:  # direct script execution from scripts/objects/
+    import usd_import_common as _uic  # type: ignore[no-redef]
 
 CODE_URL = "https://github.com/Sandflow-ai/sand3d"
 DATASET_LICENSE = "CC-BY-4.0"
@@ -209,34 +213,15 @@ def read_rows(path):
 
 
 def file_sha256(path):
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return _uic.sha256_file(Path(path))
 
 
 def r4(values):
-    return [round(float(value), 4) + 0.0 for value in values]
+    return _uic.r4(values)
 
 
 def placement_metadata(size):
-    corners = [
-        [x, y, z]
-        for x in (-size[0] / 2, size[0] / 2)
-        for y in (-size[1] / 2, size[1] / 2)
-        for z in (-size[2] / 2, size[2] / 2)
-    ]
-    radius = math.hypot(size[0], size[1]) / 2
-    box = {"extents": r4(size), "vertices": [r4(corner) for corner in corners]}
-    return {"aligned_bbox": box, "oriented_bbox": box, "radius": round(radius, 4) + 0.0}, {
-        "place": {
-            "up": {
-                "orientation": [1, 0, 0, 0],
-                "projection_circle": {"center": [0, 0, round(-size[2] / 2, 4) + 0.0, 1, 0, 0, 0], "radius": radius},
-            }
-        }
-    }
+    return _uic.box_placement_metadata(size, round_4=True)
 
 
 def mesh_world_points(stage):
@@ -275,9 +260,10 @@ def _hull(points):
     remap = {int(old): new for new, old in enumerate(hull.vertices)}
     triangles = np.array([[remap[int(index)] for index in face] for face in hull.simplices], int)
     faces = vertices[triangles]
-    signed = float(np.einsum("ij,ij->i", faces[:, 0], np.cross(faces[:, 1], faces[:, 2])).sum()) / 6
-    if signed < 0:
-        triangles = triangles[:, ::-1]
+    normals = np.cross(faces[:, 1] - faces[:, 0], faces[:, 2] - faces[:, 0])
+    flip = np.einsum("ij,ij->i", normals, hull.equations[:, :3]) < 0
+    if np.any(flip):
+        triangles[flip] = triangles[flip][:, [0, 2, 1]]
     return vertices, triangles, abs(float(hull.volume))
 
 
@@ -436,10 +422,7 @@ def convert_one(source, entry, out):
     UsdPhysics.RigidBodyAPI.Apply(world.GetPrim())
     UsdPhysics.MassAPI.Apply(world.GetPrim()).CreateMassAttr(mass)
     stage.GetRootLayer().Save()
-    package = target / "object.usdz"
-    with Sdf.ZipFileWriter.CreateNew(str(package)) as archive:
-        if not archive.AddFile(str(wrapper), "object.usda"):
-            raise ValueError("USDZ packaging failed")
+    package = _uic.pack_usdz(target / "object.usdz", [(wrapper, "object.usda")], Sdf=Sdf, Usd=Usd)
     wrapper.unlink()
     packaged = Usd.Stage.Open(str(package))
     bodies = [prim.GetPath().pathString for prim in packaged.Traverse() if prim.HasAPI(UsdPhysics.RigidBodyAPI)]

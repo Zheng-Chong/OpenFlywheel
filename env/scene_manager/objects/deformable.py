@@ -23,14 +23,21 @@ class DeformableObject(DynamicObject):
         self._free_flags = None
         self._rest_scale = np.asarray(self.scale, dtype=float).copy()
 
-    def initialize(self):
-        super().initialize()
+    def _ensure_fem_initialized(self) -> bool:
+        if self.fem.is_initialized:
+            return True
+        try:
+            self.fem._initialize_impl()
+            self.fem._is_initialized = True
+            return True
+        except Exception:
+            return False
+
+    def _bind_visual_meshes(self):
         descriptors = self.physics_config.get("fem_visual_meshes", [])
-        if not descriptors or self._visual_bindings:
+        if not descriptors or self._visual_bindings or not self._ensure_fem_initialized():
             return
         import hashlib
-
-        from isaacsim.core.simulation_manager import IsaacEvents, SimulationManager
 
         from env.scene_manager.objects.tetra_visuals import bind_tetrahedra
 
@@ -52,16 +59,32 @@ class DeformableObject(DynamicObject):
             indices, weights, diagnostics = bind_tetrahedra(world, nodes, tets)
             UsdGeom.Xformable(mesh).SetResetXformStack(True)
             self._visual_bindings.append(dict(mesh=mesh, indices=indices, weights=weights, diagnostics=diagnostics))
-        self._visual_callback_id = SimulationManager.register_callback(
-            self._sync_visual_meshes, IsaacEvents.POST_PHYSICS_STEP, name=self._prim_path + "_tetra_visuals"
-        )
-        self._sync_visual_meshes()
+
+    def initialize(self):
+        super().initialize()
+        descriptors = self.physics_config.get("fem_visual_meshes", [])
+        if not descriptors:
+            return
+        from isaacsim.core.simulation_manager import IsaacEvents, SimulationManager
+
+        if self._ensure_fem_initialized():
+            self._bind_visual_meshes()
+        if self._visual_callback_id is None:
+            self._visual_callback_id = SimulationManager.register_callback(
+                self._sync_visual_meshes, IsaacEvents.POST_PHYSICS_STEP, name=self._prim_path + "_tetra_visuals"
+            )
+        if self._visual_bindings:
+            self._sync_visual_meshes()
 
     def _sync_visual_meshes(self, _dt=None):
-        if not self._visual_bindings:
-            return
         if not self.stage.GetPrimAtPath(self._prim_path).IsValid():
             self.close_visual_meshes()
+            return
+        if not self._visual_bindings:
+            if not self._ensure_fem_initialized():
+                return
+            self._bind_visual_meshes()
+        if not self._visual_bindings:
             return
         from pxr import Vt
 
@@ -189,18 +212,61 @@ class DeformableObject(DynamicObject):
     def apply_saved_pose(self):
         # PhysX skinning bakes the original USD frame. Move world-space nodes,
         # keeping the live USD root stable to avoid applying placement twice.
+        if not self._ensure_fem_initialized():
+            return super().set_local_pose(translation=self.default_pos, orientation=self.default_ori)
         self._capture_rest()
         self._validate_scale()
         self.set_local_pose(translation=self.default_pos, orientation=self.default_ori)
 
     def relocate_offscreen(self):
+        if not self._ensure_fem_initialized():
+            return super().set_local_pose(translation=np.array([100.0, 100.0, 100.0]), orientation=self.default_ori)
         self._capture_rest()
         # At 100km float32 cannot resolve this asset's millimetre FEM edges.
         self.set_local_pose(translation=np.array([100.0, 100.0, 100.0]), orientation=self.default_ori)
 
     def sample_mesh_vertices(self):
-        if not self.fem.is_initialized:
+        if not self._ensure_fem_initialized():
             return super().sample_mesh_vertices()
         points = self.fem.root_physx_view.get_sim_nodal_positions()[0].detach().cpu().numpy()
         pos, ori, rotation = self._frame()
         return points, (points - pos) @ rotation, pos, ori
+
+    def _get_object_transform(self, device=None):
+        """Return live FEM nodal centroid & Kabsch-fit orientation so reward & telemetry track live deformation."""
+        dev = device or "cpu"
+        if not hasattr(self, "fem") or not self._ensure_fem_initialized():
+            pos, ori = self.get_local_pose()
+            return (
+                torch.as_tensor(pos, dtype=torch.float32, device=dev).reshape(-1)[:3],
+                torch.as_tensor(ori, dtype=torch.float32, device=dev).reshape(-1)[:4],
+                dev,
+            )
+        self._capture_rest()
+        nodes = self.fem.root_physx_view.get_sim_nodal_positions()[0].detach().cpu().numpy().reshape(-1, 3)
+        env_origin = (
+            np.asarray(self.env_origin, dtype=np.float64).reshape(3) if hasattr(self, "env_origin") else np.zeros(3)
+        )
+        # Live centroid in env-local frame (matching RigidObject._get_object_transform convention!)
+        live_c_world = nodes.mean(axis=0)
+        rest_scaled = (self._rest_local.reshape(-1, 3)) * np.asarray(self.scale, dtype=np.float64).reshape(1, 3)
+        rest_c = rest_scaled.mean(axis=0)
+        # Kabsch SVD rigid rotation from rest_local -> live world nodes
+        a = rest_scaled - rest_c
+        b = nodes - live_c_world
+        h_mat = a.T @ b
+        u, _, vt = np.linalg.svd(h_mat)
+        r_mat = vt.T @ u.T
+        if np.linalg.det(r_mat) < 0:
+            vt[-1, :] *= -1.0
+            r_mat = vt.T @ u.T
+        # Reconstruct logical center (accounting for any non-zero rest_c offset relative to USD origin)
+        live_origin_local = (live_c_world - r_mat @ rest_c) - env_origin
+        q_xyzw = Rotation.from_matrix(r_mat).as_quat()
+        q_wxyz = np.array([q_xyzw[3], q_xyzw[0], q_xyzw[1], q_xyzw[2]], dtype=np.float32)
+        dev = device or "cpu"
+        return (
+            torch.tensor(live_origin_local, dtype=torch.float32, device=dev),
+            torch.tensor(q_wxyz, dtype=torch.float32, device=dev),
+            dev,
+        )

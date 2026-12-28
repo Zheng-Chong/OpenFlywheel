@@ -157,6 +157,10 @@ class DemoCameras:
             self.track[name] = None
         cam.set_world_pose(self.origin + eye, look_quat(eye, target), camera_axes="world")
 
+    def reset(self):
+        self.cameras = None
+        self.track = {}
+
     def frames(self, vision):
         """{video key: RGB frame} of the demo cameras now, plus their insets of the `pip` robot camera."""
         if self.cameras is None:

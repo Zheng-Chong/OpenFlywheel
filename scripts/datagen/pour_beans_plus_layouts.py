@@ -69,6 +69,12 @@ from scipy.spatial.transform import Rotation
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from env.scene_manager.objects.granular import (  # noqa: E402
+    POUR_BEANS_CUP_CONTACT,
+    POUR_BEANS_DEFAULT_PHYSICS,
+    POUR_BEANS_SOURCE_CUP_OFFSETS,
+    POUR_BEANS_TARGET_CUP_OFFSETS,
+)
 from scripts.g1d import scripted_demo as demo  # noqa: E402
 from scripts.g1d.prepare_bean_pour_layouts import TABLE, ZONES, clutter_library, place_pose  # noqa: E402
 from scripts.g1d.prepare_pour_half_layouts import BEAN_PACK, BEANS, GRAIN_PHYSICS  # noqa: E402
@@ -83,7 +89,12 @@ INSTRUCTIONS = ROOT / "real2sim" / "tasks" / TASK / "instructions.json"
 # (scripts/datagen/grasp_exam.py): copied into the layout entries ("grasp"), read by scripted_demo.plus_actions;
 # the cups under "drop" ({id: reason}) are never drawn
 GRASPS = ROOT / "real2sim" / "tasks" / TASK / "grasps.json"
-SCENES = {"g1d": "real_scene1_office", "g1d_shenzhen_lab": "real_scene5_shenzhen_lab", "g1d_lab": "real_scene3_lab"}
+SCENES = {
+    "g1d": "real_scene1_office",
+    "g1d_school": "real_scene4_school",
+    "g1d_shenzhen_lab": "real_scene5_shenzhen_lab",
+    "g1d_lab": "real_scene3_lab",
+}
 TRAIN_SCENES, HELD_SCENE, TWIN_SCENE = ("g1d", "g1d_shenzhen_lab"), "g1d_lab", "g1d"
 TEMPLATE = "Eval_Layout/RoboDojo/{scene}/0/g1d_pour_beans_cup_to_cup_0.json"  # the twin cups on each scene's desk
 TRAIN_MIX = (0.1, 0.3, 0.6)  # chance of L0 / L1 / L2 per dimension in a training layout
@@ -91,7 +102,52 @@ BENCH = {"G0": 25, "G1": 50, "G2": 50, "G3": 50}
 NARROW = {"spatial": 2, "visual": 2, "object": 0, "camera": 0, "language": 0}
 NARROW_FIXED = ("base", "lights", "materials")  # parts of spatial / visual L2 the narrow mode keeps at L0
 DIAG = 10  # per dimension and level
-RECIPE_KEYS = {"name", "why", "target", "candidates", "combos", "levels", "scenes", "cups", "same", "scale", "clutter"}
+RECIPE_KEYS = {
+    "name",
+    "why",
+    "target",
+    "candidates",
+    "combos",
+    "levels",
+    "scenes",
+    "cups",
+    "same",
+    "scale",
+    "clutter",
+    "target_decoy",
+    "physics_preset",
+    "allow_held_scene",
+    "pour",
+    "wholebody",
+}
+PHYSICS_PRESETS = ("legacy", "pour_beans_default")
+PAIR_RIM_TRIM = 0.015  # m below source spill level when filling by source_fill (avoids large black_bean start bounce)
+FILL_INSTRUCTIONS = {
+    "zh": [
+        "把<source_cup>里的<beans>倒进<target_cup>里",
+        "把<source_cup>中的<beans>倒入<target_cup>",
+        "拿起两个杯子，把<source_cup>里的<beans>倒进<target_cup>，再把杯子放回桌上",
+        "用<source_cup>把<beans>倒进<target_cup>里，倒完把两个杯子放好",
+        "把<beans>从<source_cup>倒入<target_cup>中",
+        "请把<source_cup>里装的<beans>倒进<target_cup>，然后放下两个杯子",
+        "拿起<source_cup>和<target_cup>，把<beans>倒入<target_cup>中",
+        "把<source_cup>里的<beans>倒到<target_cup>里，放好两个杯子",
+    ],
+    "en": [
+        "Pour <beans> from <source_cup> into <target_cup>.",
+        "Fill <target_cup> with <beans> from <source_cup>.",
+        "Pick up both cups, pour <beans> from <source_cup> into <target_cup>, then put the cups back.",
+        "Use <source_cup> to pour <beans> into <target_cup> and set both cups down.",
+        "Transfer <beans> from <source_cup> into <target_cup>.",
+        "Please pour <beans> from <source_cup> into <target_cup>, then put both cups down.",
+        "Pick up <source_cup> and <target_cup> and pour <beans> into <target_cup>.",
+        "Pour <beans> out of <source_cup> into <target_cup> and place both cups back.",
+    ],
+}
+DECOY_GAP = (0.070, 0.095)  # m edge-to-edge gap between target_cup and side-by-side decoy cup
+DECOY_PAD_HALF = 0.06  # m open Dex1-1 gripper outer half-width around target_cup axis
+DECOY_PAD_MARGIN = 0.045  # m extra clearance beyond open gripper outer edge
+DECOY_DY = 0.02  # m max y offset for side-by-side alignment
 
 # spatial (m, deg). Cups: |x| and y of the twin cups, the probed reach (prepare_office_beans_layouts), its edge
 ROBOT_ROOT = np.array([0.0, -0.73])  # env_cfg/robot/g1d*.yml default_root_pos
@@ -387,7 +443,7 @@ def draw_base(rng, level):
     return {k: signed(rng, low, high) for k, (low, high) in BASE.items()}
 
 
-def bean_count(pack, source, s_scale, target, t_scale, fill, yaw):
+def bean_count(pack, source, s_scale, target, t_scale, fill, yaw, *, spawn=None, floor=cup_profile.PACK_FLOOR):
     """Beans in the source cup: `fill` of the smaller capacity, the lowest of the pack (turned `yaw`) that fit in the
     source cavity with their heap RIM_FREE below its rim, fewer while they would settle within RIM_FREE of the
     target's rim."""
@@ -395,7 +451,9 @@ def bean_count(pack, source, s_scale, target, t_scale, fill, yaw):
     cap = min(cup_profile.capacity(c, s, g) for c, s in ((source, s_scale), (target, t_scale)))
     want = int(min(BEANS_MAX, fill * cap))
     half = cup_profile.grain_half(pack)
-    idx, cen = cup_profile.pack_fill(source, s_scale, pack["pose"][:, :3], half, yaw=yaw, count=want)
+    idx, cen = cup_profile.pack_fill(
+        source if spawn is None else spawn, s_scale, pack["pose"][:, :3], half, floor=floor, yaw=yaw, count=want
+    )
     below = cen[:, 2] + half[idx] <= source["z"][-1] * s_scale - RIM_FREE
     beans = int(np.argmin(below)) if not below.all() else len(idx)
     rim_b = target["z"][-1] * t_scale - RIM_FREE
@@ -489,6 +547,38 @@ def free_spot(rng, r, taken, cups_xy):
         if inside and clear and apart:
             return x, y
     return None
+
+
+def side_by_side_spot(rng, xa, xb, ra, rb, rd, side, taken):
+    """Place a decoy target cup side-by-side with `target_cup` at `xb` (left or right along x, within ±DECOY_DY in y),
+    keeping clear of the table edges, `source_cup` at `xa`, any `taken` objects, and the target arm's approach path."""
+    out = -side
+    yaw = math.radians(out * demo.CUP_YAW)
+    approach_dir = (math.sin(yaw), -math.cos(yaw))
+    approach_pts = [(xb[0] + approach_dir[0] * t, xb[1] + approach_dir[1] * t) for t in (0.04, demo.CUP_SLIDE)]
+    sides = [-1, 1]
+    rng.shuffle(sides)
+    for dx_sign in sides:
+        for _ in range(30):
+            min_dx = max(rb + rd + DECOY_GAP[0], DECOY_PAD_HALF + rd + DECOY_PAD_MARGIN)
+            dx = min_dx + rng.uniform(0.0, DECOY_GAP[1] - DECOY_GAP[0])
+            dy = rng.uniform(-DECOY_DY, DECOY_DY)
+            x, y = float(xb[0] + dx_sign * dx), float(xb[1] + dy)
+            inside = TABLE[0][0] + rd <= x <= TABLE[0][1] - rd and TABLE[1][0] + rd <= y <= TABLE[1][1] - rd
+            clear_src = math.dist((x, y), xa) >= max(ra + rd + 0.06, DECOY_PAD_HALF + rd + 0.04)
+            clear_approach = all(math.dist((x, y), pt) >= DECOY_PAD_HALF + rd + 0.02 for pt in approach_pts)
+            apart = all(math.dist((x, y), p) >= rd + q + DISTRACTOR_GAP for p, q in taken)
+            if inside and clear_src and clear_approach and apart:
+                return (x, y), dx_sign
+    return None, 0
+
+
+def decoy_yaw(rng, cup, dx_sign):
+    """Keep a decoy mug's handle pointed away from the adjacent target_cup so it never intrudes into the gap."""
+    handle = cup["cavity"].get("handle")
+    if handle is None:
+        return rng.uniform(0, 360)
+    return ((0.0 if dx_sign > 0 else 180.0) - handle) % 360
 
 
 def name_levels(cup, lang):
@@ -691,10 +781,29 @@ class Generator:
     def camera(self, rng, level):
         return draw_camera(rng, level)
 
-    def layout(self, key, levels, split, pair=None, scene=None, fixed=(), clutter=None):
+    def layout(
+        self,
+        key,
+        levels,
+        split,
+        pair=None,
+        scene=None,
+        fixed=(),
+        clutter=None,
+        target_decoy=None,
+        decoy_pool=None,
+        physics_preset="legacy",
+        source_fill=None,
+        target_fill=None,
+        wholebody=None,
+    ):
         """One layout of `levels`; `pair` (source id, target id, their scales) fixes the cups, `scene` the scene;
         `fixed` (NARROW_FIXED names) keeps those parts at L0 whatever their dimension's level; `clutter` (low, high)
-        the number of training distractors whatever the visual level."""
+        the number of training distractors whatever the visual level; `target_decoy` ('side_by_side') places a decoy
+        target cup right next to `target_cup`; `physics_preset` ('pour_beans_default') applies the verified capsule
+        bean and cup contact presets from env/scene_manager/objects/granular.py."""
+        if physics_preset not in PHYSICS_PRESETS:
+            raise ValueError(f"Unknown physics_preset {physics_preset!r}; expected one of {PHYSICS_PRESETS}")
         rng = random.Random(key)
         lv = levels
         scene = scene or (
@@ -714,10 +823,20 @@ class Generator:
         ups = [cups.grip_up(c, s, role) for c, s, role in ((a, sa, False), (b, sb, True))]
         outs = [cups.grip_out(c, s, role) for c, s, role in ((a, sa, False), (b, sb, True))]
         handles = [cups.grip(c, role).get("mode") == "handle" for c, role in ((a, False), (b, True))]
+        wb_info = None
         for _ in range(50):  # a base whose cup places are in reach
             base = draw_base(rng, 0 if "base" in fixed else lv["spatial"])
-            # the desk: its own height plus the change, less the lift column's (a taller robot sees a lower desk)
-            top = parts["top_z"] + base["table"] - base["lift"]
+            if wholebody:
+                z_lo, z_hi = wholebody.get("table_top_z", (0.64, 0.98))
+                if parts.get("lift"):
+                    r_lo, r_hi = parts["lift"]["range"]
+                    z_lo, z_hi = max(z_lo, r_lo), min(z_hi, r_hi)
+                top = round(rng.uniform(z_lo, z_hi), 4)
+                eff_lift = float(np.clip(top - 0.68, 0.0, 0.42))
+            else:
+                # the desk: its own height plus the change, less the lift column's (a taller robot sees a lower desk)
+                top = parts["top_z"] + base["table"] - base["lift"]
+                eff_lift = self.lifts[scene]
             choice = {**mats, "table_top_z": round(top, 4) if abs(top - parts["top_z"]) > 1e-6 else None}
             room, top = appearance.overrides(loose, choice, library)
             places = draw_places(
@@ -728,7 +847,7 @@ class Generator:
                 ups,
                 top,
                 base,
-                self.lifts[scene],
+                eff_lift,
                 outs,
                 handles,
                 hand,
@@ -741,6 +860,31 @@ class Generator:
 
         layout = {k: deepcopy(v) for k, v in template.items() if k not in ("Rigid", "Fluid")}
         layout["Room"].update(room, table_height=top, appearance_choice=choice)
+        if wholebody:
+            work_lift = float(np.clip(top - 0.68, 0.0, 0.42))
+            l_lo, l_hi = wholebody.get("init_lift", (0.0, 0.34))
+            min_dl = float(wholebody.get("min_lift_delta", 0.04))
+            init_lift = rng.uniform(l_lo, l_hi)
+            for _ in range(20):
+                if abs(init_lift - work_lift) >= min_dl:
+                    break
+                init_lift = rng.uniform(l_lo, l_hi)
+            p_lo, p_hi = wholebody.get("init_waist_pitch_deg", (0.0, 12.0))
+            init_pitch = math.radians(rng.uniform(p_lo, p_hi))
+            layout["Robot"] = {
+                "init_joint_pos": {
+                    "LZ_mt_Joint": round(init_lift / 2.0, 5),
+                    "LZ_it_Joint": round(init_lift / 2.0, 5),
+                    "Yaw_Joint": round(init_pitch, 5),
+                    "torso_Joint": 0.0,
+                }
+            }
+            wb_info = {
+                "table_top_z": round(top, 4),
+                "init_lift": round(init_lift, 4),
+                "work_lift": round(work_lift, 4),
+                "init_waist_pitch": round(init_pitch, 4),
+            }
         cup_template = template["Rigid"]["plastic_cup"][0]
         rigid = layout["Rigid"] = {}
         entries = {}
@@ -748,15 +892,58 @@ class Generator:
         for label, cid, cup, xy, s, out, by_handle in pairs:
             yaw = handle_yaw(rng, cup, out, lv["spatial"], by_handle, base["yaw"])
             e = cup_entry(cup_template, cid, cup, label, xy, yaw, s, top)
+            if physics_preset == "pour_beans_default":
+                offsets = POUR_BEANS_SOURCE_CUP_OFFSETS if label == "source_cup" else POUR_BEANS_TARGET_CUP_OFFSETS
+                e["physics"].update(POUR_BEANS_CUP_CONTACT, **offsets)
             if cid in cups.grasps:
                 e["grasp"] = deepcopy(cups.grasps[cid])
             rigid.setdefault(e["category"], []).append(e)
             entries[label] = e
 
-        # distractors: a same-kind cup for the language, clutter for the visual dimension
+        # distractors: side-by-side target decoy or same-kind language cup, plus clutter for the visual dimension
         taken, k, record_cups, record_clutter = [], 0, [], []
         others = []
-        if lv["language"] >= 2:
+        target_decoy_info = None
+        if target_decoy == "side_by_side":
+            pool = (
+                list(decoy_pool) if decoy_pool else (cups.eval if split == "eval" and lv["object"] == 3 else cups.train)
+            )
+            candidates = [c for c in pool if c not in (a, b)]
+            if not candidates:
+                raise RuntimeError("no decoy cup candidates available outside (source_cup, target_cup)")
+            for _ in range(100):
+                d = rng.choice(candidates)
+                sd = scale_of(rng, min(lv["object"], 2))
+                if not cups.fits(d, sd, True):
+                    continue
+                rd = radius(cups.all[d], sd)
+                spot, dx_sign = side_by_side_spot(rng, xa, xb, radius(ca, sa), radius(cb, sb), rd, side, taken)
+                if spot and all(
+                    pick_name(rng, c, [o for o in (a, b, d) if o != c], cups, lang, 0)
+                    for c in (a, b)
+                    for lang in ("zh", "en")
+                ):
+                    break
+            else:
+                raise RuntimeError("no side-by-side target decoy cup that fits and is uniquely distinguishable")
+            e = cup_entry(
+                cup_template, d, cups.all[d], f"distractor_{k}", spot, decoy_yaw(rng, cups.all[d], dx_sign), sd, top
+            )
+            if physics_preset == "pour_beans_default":
+                e["physics"].update(POUR_BEANS_CUP_CONTACT, **POUR_BEANS_TARGET_CUP_OFFSETS)
+            rigid.setdefault(e["category"], []).append(e)
+            taken.append((spot, rd))
+            others.append(d)
+            record_cups.append(d)
+            target_decoy_info = {
+                "mode": "side_by_side",
+                "cup": d,
+                "scale": round(sd, 3),
+                "side": "right" if dx_sign > 0 else "left",
+                "center_dist_m": round(math.dist(spot, xb), 4),
+            }
+            k += 1
+        elif lv["language"] >= 2:
             pool = cups.eval if split == "eval" and lv["object"] == 3 else cups.train
             for _ in range(50):
                 d = distractor_cup(rng, cups, pool, a, b, lv["language"])
@@ -768,6 +955,8 @@ class Generator:
             else:
                 raise RuntimeError("no distractor cup the names can tell apart")
             e = cup_entry(cup_template, d, cups.all[d], f"distractor_{k}", spot, rng.uniform(0, 360), sd, top)
+            if physics_preset == "pour_beans_default":
+                e["physics"].update(POUR_BEANS_CUP_CONTACT, **POUR_BEANS_TARGET_CUP_OFFSETS)
             rigid.setdefault(e["category"], []).append(e)
             taken.append((spot, radius(cups.all[d], sd)))
             others.append(d)
@@ -800,12 +989,35 @@ class Generator:
                 record_clutter.append(f"{category}/{index}")
                 k += 1
 
-        # beans: a share of the smaller capacity, the lowest of the kind's settled pack that fit in the source cup
-        # (turned a random yaw), their heap RIM_FREE below its rim and settled RIM_FREE below the target's
+        # beans: when source_fill is set (real520_1to1 mode), fill source_cup to source_fill of its OWN capacity
+        # (trimmed PAIR_RIM_TRIM below its rim); otherwise fill a share of the smaller capacity capped at BEANS_MAX.
         kind = kind or ("red" if lv["object"] == 0 else rng.choice(sorted(BEANS)))
         pack, yaw = self.pack(kind), rng.uniform(0.0, 2 * math.pi)
-        fill = rng.uniform(*(fill_range or FILL[lv["object"]]))
-        beans = bean_count(pack, ca["cavity"], sa, cb["cavity"], sb, fill, yaw)
+        g = cup_profile.pack_grain(pack)
+        half = cup_profile.grain_half(pack)
+        pack_cavity = ca["cavity"]
+        pack_floor = cup_profile.PACK_FLOOR
+        if physics_preset == "pour_beans_default":
+            # Shrink the spawn cavity by source_cup's rest_offset so edge/floor grains do not start inside the
+            # 0.7 mm PhysX rest-offset shell and get ejected during initial settle.
+            rest = float(POUR_BEANS_SOURCE_CUP_OFFSETS.get("rest_offset", 0.0))
+            pack_cavity = deepcopy(ca["cavity"])
+            if "r_in" in pack_cavity:
+                pack_cavity["r_in"] = [round(max(0.0, ri - rest / sa), 5) for ri in pack_cavity["r_in"]]
+            pack_cavity["r"] = [round(max(0.0, ri - rest / sa), 5) for ri in pack_cavity["r"]]
+            pack_floor = round(cup_profile.PACK_FLOOR - rest, 5)
+        if source_fill is None:
+            fill = rng.uniform(*(fill_range or FILL[lv["object"]]))
+            beans = bean_count(pack, ca["cavity"], sa, cb["cavity"], sb, fill, yaw, spawn=pack_cavity, floor=pack_floor)
+        else:
+            cap = cup_profile.capacity(ca["cavity"], sa, g)
+            want = int(float(source_fill) * cap)
+            idx, cen = cup_profile.pack_fill(
+                pack_cavity, sa, pack["pose"][:, :3], half, floor=pack_floor, yaw=yaw, count=want
+            )
+            below = cen[:, 2] + half[idx] <= ca["cavity"]["z"][-1] * sa - PAIR_RIM_TRIM
+            beans = int(np.argmin(below)) if not below.all() else len(idx)
+            fill = beans / cap if cap > 0 else 0.0
 
         lights, light_record = self.lights(rng, 0 if "lights" in fixed else lv["visual"], scene=scene)
         if lights:
@@ -820,12 +1032,18 @@ class Generator:
         src = entries["source_cup"]
         fluid = deepcopy(template["Fluid"]["wuliangye"][0])
         bean = BEANS[kind]
-        fluid.update(
-            default_pos=list(src["default_pos"]),
-            default_ori=list(src["default_ori"]),  # GranularObject places the grains in the cup's frame
-            scale=[1.0, 1.0, 1.0],
-            bean=dict(kind=kind, **bean["name"]),
-            physics=dict(
+        fluid_physics = (
+            dict(
+                POUR_BEANS_DEFAULT_PHYSICS,
+                pack=f"$Robodojo_ASSETS/{BEAN_PACK.format(kind=kind)}",
+                cavity=pack_cavity,
+                cavity_scale=sa,
+                floor=pack_floor,
+                yaw=round(yaw, 4),
+                count=beans,
+            )
+            if physics_preset == "pour_beans_default"
+            else dict(
                 GRAIN_PHYSICS,
                 friction_combine=GRAIN_COMBINE,
                 pack=f"$Robodojo_ASSETS/{BEAN_PACK.format(kind=kind)}",
@@ -833,7 +1051,14 @@ class Generator:
                 cavity_scale=sa,
                 yaw=round(yaw, 4),
                 count=beans,
-            ),
+            )
+        )
+        fluid.update(
+            default_pos=list(src["default_pos"]),
+            default_ori=list(src["default_ori"]),  # GranularObject places the grains in the cup's frame
+            scale=[1.0, 1.0, 1.0],
+            bean=dict(kind=kind, **bean["name"]),
+            physics=fluid_physics,
             visual=dict(visible=True, color=list(bean["color"]), roughness=bean["roughness"]),
         )
         layout["Fluid"] = {"wuliangye": [fluid]}
@@ -858,7 +1083,8 @@ class Generator:
                 if lang == "en":
                     pair = tuple(f"the {n}" for n in pair)
             names[lang] = {"<source_cup>": pair[0], "<target_cup>": pair[1]}
-        text, template_id = instruction(rng, lang_level, self.templates, names, kind)
+        tmpl = FILL_INSTRUCTIONS if target_fill is not None else self.templates
+        text, template_id = instruction(rng, lang_level, tmpl, names, kind)
 
         layout["Generalization"] = {
             "split": split,
@@ -878,6 +1104,19 @@ class Generator:
             "template": list(template_id),
             "instruction": text,
         }
+        if target_decoy_info is not None:
+            layout["Generalization"]["target_decoy"] = target_decoy_info
+        if physics_preset != "legacy":
+            layout["Generalization"]["physics_preset"] = physics_preset
+        if source_fill is not None or target_fill is not None:
+            pour_rec = {}
+            if source_fill is not None:
+                pour_rec["source_fill"] = float(source_fill)
+            if target_fill is not None:
+                pour_rec["target_fill"] = float(target_fill)
+            layout["Generalization"]["pour"] = pour_rec
+        if wb_info is not None:
+            layout["Generalization"]["wholebody"] = wb_info
         return scene, layout, text
 
 
@@ -962,8 +1201,9 @@ def check_stratum(st, cups):
     weights = st.get("levels", {})
     if set(weights) - set(DIMS) or any(len(w) != 3 for w in weights.values()):
         problems.append(f"levels: weights of L0-L2 per dimension of {DIMS}")
-    if set(st.get("scenes", ())) - set(TRAIN_SCENES):
-        problems.append(f"scenes: {TRAIN_SCENES} only")
+    allowed_scenes = set(SCENES) if st.get("allow_held_scene") else set(TRAIN_SCENES)
+    if set(st.get("scenes", ())) - allowed_scenes:
+        problems.append(f"scenes: {tuple(sorted(allowed_scenes))} only")
     pools = st.get("cups", {})
     if set(pools) - {"source", "target"} or any(set(ids) - set(cups.train) for ids in pools.values()):
         problems.append("cups: source / target pools of training cups")
@@ -977,20 +1217,48 @@ def check_stratum(st, cups):
     low, high = st.get("clutter", (0, 0))
     if not 0 <= low <= high < CLUTTER[3][0]:
         problems.append(f"clutter: 0 <= low <= high < {CLUTTER[3][0]}")
+    if st.get("target_decoy") not in (None, "side_by_side"):
+        problems.append("target_decoy: 'side_by_side' or omitted")
+    if st.get("physics_preset") not in (None, *PHYSICS_PRESETS):
+        problems.append(f"physics_preset: one of {PHYSICS_PRESETS}")
+    pour = st.get("pour")
+    if pour is not None:
+        if not isinstance(pour, dict) or set(pour) - {"source_fill", "target_fill"}:
+            problems.append("pour: dict with source_fill / target_fill")
+        elif any(not (0.0 < float(v) <= 1.0) for v in pour.values()):
+            problems.append("pour: fills in (0, 1]")
+    wb = st.get("wholebody")
+    if wb is not None:
+        wb_keys = {"table_top_z", "init_lift", "init_waist_pitch_deg", "min_lift_delta"}
+        if not isinstance(wb, dict) or set(wb) - wb_keys:
+            problems.append(f"wholebody: dict with keys in {sorted(wb_keys)}")
     if problems:
         raise SystemExit(f"recipe stratum {st.get('name')}: " + "; ".join(problems))
 
 
+def _cavity_vol(cup, scale):
+    z, r = cup["cavity"]["z"], cup["cavity"]["r"]
+    vol = sum(
+        math.pi * (r[i] ** 2 + r[i] * r[i + 1] + r[i + 1] ** 2) / 3 * (z[i + 1] - z[i]) for i in range(len(z) - 1)
+    )
+    return vol * (scale**3)
+
+
 def recipe_pair(rng, cups, st):
     """(source id, target id, source scale, target scale) from the stratum's pools and ranges (object L2 otherwise);
-    `same`: one cup at one scale for both, so only their places tell them apart."""
+    `same`: one cup at one scale for both, so only their places tell them apart. When `pour` sets source_fill and
+    target_fill, require source_vol * source_fill >= target_vol * target_fill so the source can fill the target."""
     pools, ranges, same = st.get("cups", {}), st.get("scale", {}), st.get("same", False)
+    pour = st.get("pour") or {}
+    sf, tf = pour.get("source_fill"), pour.get("target_fill")
     for _ in range(500):
         a, b = (rng.choice(pools.get(role, cups.train)) for role in ("source", "target"))
         sa, sb = (rng.uniform(*ranges[role]) if role in ranges else scale_of(rng, 2) for role in ("source", "target"))
         if same:
             b, sb = a, sa
         if (a == b) == same and cups.fits(a, sa, False) and cups.fits(b, sb, True):
+            if sf and tf and _cavity_vol(cups.all[a], sa) < _cavity_vol(cups.all[b], sb) * 1.35:
+                continue
             return a, b, sa, sb
     raise RuntimeError(f"no holdable cup pair in recipe stratum {st['name']}")
 
@@ -999,6 +1267,9 @@ def recipe_sets(recipe, cups, seed):
     """[(stratum index, name, levels, cup pair, scene, clutter)]: each stratum's `candidates` layouts, the levels its
     `combos` in turn or drawn with its per-dimension `levels` weights (TRAIN_MIX otherwise), the cups from its `cups`
     pools or `scale` ranges at object L2, the scene one of its `scenes` (TRAIN_SCENES)."""
+    default_preset = recipe.get("physics_preset", "legacy")
+    if default_preset not in PHYSICS_PRESETS:
+        raise SystemExit(f"recipe {recipe.get('name')}: physics_preset must be one of {PHYSICS_PRESETS}")
     out = []
     for k, st in enumerate(recipe["strata"]):
         check_stratum(st, cups)
@@ -1017,6 +1288,20 @@ def recipe_sets(recipe, cups, seed):
     return out
 
 
+def recipe_layout_opts(recipe, stratum_index):
+    """Per-stratum layout kwargs (target_decoy, decoy_pool, physics_preset, source_fill, target_fill, wholebody)."""
+    st = recipe["strata"][stratum_index]
+    pour = st.get("pour") or recipe.get("pour") or {}
+    return {
+        "target_decoy": st.get("target_decoy"),
+        "decoy_pool": st.get("cups", {}).get("target"),
+        "physics_preset": st.get("physics_preset", recipe.get("physics_preset", "legacy")),
+        "source_fill": pour.get("source_fill"),
+        "target_fill": pour.get("target_fill"),
+        "wholebody": st.get("wholebody", recipe.get("wholebody")),
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mode", choices=["train", "bench", "probe", "narrow", "recipe", "exam", "gen", "capsule"])
@@ -1033,6 +1318,12 @@ def main(argv=None):
     parser.add_argument("--scene", choices=sorted(SCENES), help="narrow: the one scene (required)")
     parser.add_argument("--recipe", type=Path, help="recipe: strata JSON (scripts/datagen/recipes/)")
     parser.add_argument("--src", type=int, help="capsule: the seed folder converted into --seed")
+    parser.add_argument(
+        "--physics-preset",
+        choices=PHYSICS_PRESETS,
+        default=None,
+        help="bean/cup physics preset (default: recipe's physics_preset or legacy)",
+    )
     args = parser.parse_args(argv)
     if (args.mode == "capsule") != (args.src is not None):
         parser.error("--src goes with capsule, and capsule needs it")
@@ -1064,6 +1355,7 @@ def main(argv=None):
         recipe = json.loads(args.recipe.read_text(encoding="utf-8"))
         rows = recipe_sets(recipe, cups, args.random_seed)
     else:
+        recipe = None
         rows = [
             (0, n, levels, pair, args.scene, None)
             for n, levels, pair in sets(
@@ -1073,7 +1365,23 @@ def main(argv=None):
     written, index = {}, {}
     for i, (k, set_name, levels, pair, scene, clutter) in enumerate(rows):
         key = f"{args.random_seed}/{args.mode}/{i}"
-        scene, layout, text = gen.layout(key, levels, split, pair, scene=scene, fixed=fixed, clutter=clutter)
+        opts = recipe_layout_opts(recipe, k) if recipe is not None else {}
+        preset = args.physics_preset or opts.get("physics_preset", "legacy")
+        scene, layout, text = gen.layout(
+            key,
+            levels,
+            split,
+            pair,
+            scene=scene,
+            fixed=fixed,
+            clutter=clutter,
+            target_decoy=opts.get("target_decoy"),
+            decoy_pool=opts.get("decoy_pool"),
+            physics_preset=preset,
+            source_fill=opts.get("source_fill"),
+            target_fill=opts.get("target_fill"),
+            wholebody=opts.get("wholebody"),
+        )
         layout["Generalization"]["set"] = set_name
         layout["Instruction"] = text[args.lang]
         where = (scene, args.seed + k)  # recipe: stratum k in seed folder --seed + k

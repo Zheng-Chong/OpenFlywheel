@@ -14,9 +14,9 @@ Subcommands:
 
 Example (5090 Slurm GPU job):
     python scripts/scenes/reconstruct_3dgs.py all \\
-        --videos "/data/videos/DJI_*_000[1-9]_D.MP4" \\
+        --videos "path/to/videos/capture_*.MP4" \\
         --reference-dir real2sim/scenes/real_scene4_school/reference \\
-        --work-dir /tmp/scene-3dgs \\
+        --work-dir "$OFW_JOB_DIR/scene-3dgs" \\
         --steps 20000 --mode 3dgs
 """
 
@@ -1773,7 +1773,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add_common(sp: argparse.ArgumentParser):
-        sp.add_argument("--work-dir", required=True, help="Working directory (use /scratch/tmp/... on 5090)")
+        sp.add_argument("--work-dir", required=True, help="Working directory (use $OFW_JOB_DIR/... on 5090)")
         sp.add_argument("--model-id", type=int, default=-1, help="COLMAP sparse model id (-1 = largest)")
 
     for name in ("extract", "all"):

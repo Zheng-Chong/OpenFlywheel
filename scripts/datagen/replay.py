@@ -31,12 +31,16 @@ def replay_episode(env, path, quality):
     import h5py
 
     plugin = importlib.import_module(quality["plugin"])
-    keys, n = quality["state_keys"], quality["frames"]
+    keys = list(quality["state_keys"])
+    a_keys = list(quality.get("action_keys") or keys)
+    n = quality["frames"]
     with h5py.File(path, "r") as f:
-        actions = {k: f[f"action/{k}s"][()] for k in keys}
+        actions = {k: f[f"action/{k}s"][()] for k in a_keys}
         states = {k: f[f"state/{k}s"][()] for k in keys}
     env.end_on_success = False
-    env.step_lim = max(env.step_lim, n)
+    # Set step_lim strictly above n so EvalEnv's `take_action_cnt >= step_lim` timeout never flips
+    # env.success[0] to False on the final replayed frame of long (e.g. mobile whole-body) episodes.
+    env.step_lim = max(env.step_lim, n + 1)
     episode = plugin.Episode(env)
     deviation = dict.fromkeys(keys, 0.0)
 
@@ -48,7 +52,7 @@ def replay_episode(env, path, quality):
     compare(env.get_obs(), 0)
     stable = steps = 0
     for t in range(n):
-        env.take_action({k: actions[k][t] for k in keys})
+        env.take_action({k: actions[k][t] for k in a_keys})
         obs = env.get_obs()
         stable, steps = stable + 1 if episode.step() else 0, t + 1
         if t + 1 < n:

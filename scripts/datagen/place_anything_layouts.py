@@ -99,13 +99,25 @@ class Generator(pal.Generator):
         round_=None,
         wholebody=None,
         scale_rules=None,
+        mobile_base=None,
     ):
         round_ = round_ or ROUNDS[task]
         pool = commercial(pool or pick_anything.load_pool())
         if round_ not in DRAWN_BEFORE_EXCLUDED:
             pool = pick_anything.usable(pool, task)
+        if mobile_base and not wholebody:
+            wholebody = True
         wb = dict(WHOLEBODY_DEFAULT, **(wholebody if isinstance(wholebody, dict) else {})) if wholebody else None
-        super().__init__(assets, pool, names, levels, round_, wholebody=wb, scale_rules=scale_rules)
+        super().__init__(
+            assets,
+            pool,
+            names,
+            levels,
+            round_,
+            wholebody=wb,
+            scale_rules=scale_rules,
+            mobile_base=mobile_base,
+        )
         self.task, self.kind = task, KIND[task]
         self.receptacles = receptacles or pa.load_receptacles()
         lv = self.levels
@@ -156,6 +168,11 @@ def main(argv=None):
         action="store_true",
         help="enable 19D fixed-base wholebody recipe (expanded reach depth y, table height & initial lift/waist)",
     )
+    parser.add_argument(
+        "--mobile-base",
+        action="store_true",
+        help="enable far-start mobile-base wholebody recipe (implies --wholebody; random far spawn + random stop zone)",
+    )
     args = parser.parse_args(argv)
     levels = {k: int(v) for k, v in (item.split("=") for item in args.levels.split(",") if item)}
     if set(levels) - set(pal.DIMS) or not all(0 <= v <= pal.LEVEL for v in levels.values()):
@@ -169,8 +186,9 @@ def main(argv=None):
         receptacles=receptacles,
         levels=levels,
         round_=args.round,
-        wholebody=args.wholebody,
+        wholebody=args.wholebody or args.mobile_base,
         scale_rules=pal.load_scale_rules(args.pool),
+        mobile_base=args.mobile_base,
     )
     print(f"{args.task}: {len(gen.order)} of {len(gen.pool)} pool objects fit a training receptacle")
     for folder in range(args.folders[0], args.folders[1] + 1):

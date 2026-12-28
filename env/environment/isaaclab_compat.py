@@ -12,7 +12,7 @@ from env import sim_backend
 def quats_are_xyzw():
     """IsaacLab 3 (the package split into isaaclab_physx / isaaclab_newton) returns asset quaternions in Warp's xyzw
     order; IsaacLab 2, and the MuJoCo backend that mirrors its API, in wxyz."""
-    return sim_backend.current() != sim_backend.MUJOCO and importlib.util.find_spec("isaaclab_physx") is not None
+    return sim_backend.uses_kit() and importlib.util.find_spec("isaaclab_physx") is not None
 
 
 def implicit_actuator_cfg(**kwargs):

@@ -27,13 +27,13 @@
       <mass value="37" />
       <inertia ixx="0.091169133" ixy="0.000090756" ixz="0.000185579" iyy="0.081069202" iyz="-0.000057807" izz="0.158050329" />
     </inertial>
-    <visual>
+    <visual name="g1d_visual_metal">
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
         <mesh filename="meshes/g1d/m_31f614f6dba7_AGV_link.STL" />
       </geometry>
-      <material name="">
-        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
     <collision>
@@ -42,6 +42,42 @@
         <mesh filename="meshes/g1d/m_31f614f6dba7_AGV_link.STL" />
       </geometry>
     </collision>
+    <visual name="g1d_visual_front_panel">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_AGV_link_front_panel.STL" />
+      </geometry>
+      <material name="g1d_gloss_black">
+        <color rgba="0.008 0.008 0.01 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_panel_windows">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_AGV_link_panel_windows.STL" />
+      </geometry>
+      <material name="g1d_rubber">
+        <color rgba="0.02 0.02 0.02 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_bumper">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_AGV_link_bumper.STL" />
+      </geometry>
+      <material name="g1d_rubber">
+        <color rgba="0.02 0.02 0.02 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_lidar">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_AGV_link_lidar.STL" />
+      </geometry>
+      <material name="g1d_gloss_black">
+        <color rgba="0.008 0.008 0.01 1" />
+      </material>
+    </visual>
   </link>
   <link name="Left_Wheel_Link">
     <inertial>
@@ -54,8 +90,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_f9edcdc9869a_Left_Wheel_Link.STL" />
       </geometry>
-      <material name="">
-        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      <material name="g1d_rubber">
+        <color rgba="0.02 0.02 0.02 1" />
       </material>
     </visual>
   </link>
@@ -70,8 +106,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_e3e06451891f_RIght_Wheel_Link.STL" />
       </geometry>
-      <material name="">
-        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      <material name="g1d_rubber">
+        <color rgba="0.02 0.02 0.02 1" />
       </material>
     </visual>
   </link>
@@ -86,8 +122,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_10c28c57b042_LZ_ot_Link.STL" />
       </geometry>
-      <material name="">
-        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
     <collision>
@@ -108,8 +144,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_236cc1f805e4_LZ_mt_Link.STL" />
       </geometry>
-      <material name="">
-        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
   </link>
@@ -124,8 +160,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_031fb6edebed_LZ_it_Link.STL" />
       </geometry>
-      <material name="">
-        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
   </link>
@@ -140,8 +176,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_804e2bfe229b_Pitching_Link.STL" />
       </geometry>
-      <material name="">
-        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      <material name="g1d_black">
+        <color rgba="0.02 0.02 0.02 1" />
       </material>
     </visual>
     <collision>
@@ -162,8 +198,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_7c8db7f2cc73_Yaw_Link.STL" />
       </geometry>
-      <material name="">
-        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      <material name="g1d_black">
+        <color rgba="0.02 0.02 0.02 1" />
       </material>
     </visual>
     <collision>
@@ -184,8 +220,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_e96d023f0368_torso_link.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
     <collision>
@@ -206,8 +242,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_8571a0a19bc4_logo_link.STL" />
       </geometry>
-      <material name="dark">
-        <color rgba="0.2 0.2 0.2 1" />
+      <material name="g1d_black">
+        <color rgba="0.02 0.02 0.02 1" />
       </material>
     </visual>
     <collision>
@@ -228,8 +264,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_005fb67fbd3e_head_link.STL" />
       </geometry>
-      <material name="dark">
-        <color rgba="0.2 0.2 0.2 1" />
+      <material name="g1d_black">
+        <color rgba="0.02 0.02 0.02 1" />
       </material>
     </visual>
     <collision>
@@ -250,8 +286,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_f0d1cfd02fcf_left_shoulder_pitch_link.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
     <collision>
@@ -272,8 +308,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_fb9df2168777_left_shoulder_roll_link.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
     <collision>
@@ -289,13 +325,22 @@
       <mass value="0.734" />
       <inertia ixx="0.0009988" ixy="7.9E-06" ixz="0.0001412" iyy="0.0010605" iyz="-2.86E-05" izz="0.0004354" />
     </inertial>
-    <visual>
+    <visual name="g1d_visual_metal">
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="meshes/g1d/m_1aa97e9748e9_left_shoulder_yaw_link.STL" />
+        <mesh filename="meshes/g1d_trim/g1d_left_shoulder_yaw_link_metal.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_black">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_left_shoulder_yaw_link_black.STL" />
+      </geometry>
+      <material name="g1d_black">
+        <color rgba="0.02 0.02 0.02 1" />
       </material>
     </visual>
     <collision>
@@ -311,13 +356,22 @@
       <mass value="0.6" />
       <inertia ixx="0.0002891" ixy="6.53E-05" ixz="1.72E-05" iyy="0.0004152" iyz="-5.6E-06" izz="0.0004197" />
     </inertial>
-    <visual>
+    <visual name="g1d_visual_metal">
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="meshes/g1d/m_fa752198accd_left_elbow_link.STL" />
+        <mesh filename="meshes/g1d_trim/g1d_left_elbow_link_metal.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_black">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_left_elbow_link_black.STL" />
+      </geometry>
+      <material name="g1d_black">
+        <color rgba="0.02 0.02 0.02 1" />
       </material>
     </visual>
     <collision>
@@ -338,8 +392,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_edc387c9a0ba_left_wrist_roll_link.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
     <collision>
@@ -355,13 +409,13 @@
       <mass value="0.48404956" />
       <inertia ixx="0.00016579646273" ixy="-0.00001231206746" ixz="0.00001231699194" iyy="0.00042954057410" iyz="0.00000081417712" izz="0.00042953697654" />
     </inertial>
-    <visual>
+    <visual name="g1d_visual_metal">
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
         <mesh filename="meshes/g1d/m_b251d8e05047_left_wrist_pitch_link.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
     <collision>
@@ -370,6 +424,33 @@
         <mesh filename="meshes/g1d/m_b251d8e05047_left_wrist_pitch_link.STL" />
       </geometry>
     </collision>
+    <visual name="g1d_visual_screw_hole">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_left_wrist_pitch_link_screw_hole.STL" />
+      </geometry>
+      <material name="g1d_rubber">
+        <color rgba="0.02 0.02 0.02 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_screw_head">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_left_wrist_pitch_link_screw_head.STL" />
+      </geometry>
+      <material name="g1d_screw_steel">
+        <color rgba="0.55 0.56 0.58 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_screw_socket">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_left_wrist_pitch_link_screw_socket.STL" />
+      </geometry>
+      <material name="g1d_rubber">
+        <color rgba="0.02 0.02 0.02 1" />
+      </material>
+    </visual>
   </link>
   <link name="left_wrist_yaw_link">
     <inertial>
@@ -377,13 +458,13 @@
       <mass value="0.08457647" />
       <inertia ixx="0.00004929128828" ixy="-0.00000045735494" ixz="0.00000445867591" iyy="0.00005973338134" iyz="0.00000043217198" izz="0.00003928083826" />
     </inertial>
-    <visual>
+    <visual name="g1d_visual_metal">
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
         <mesh filename="meshes/g1d/m_83f8fb3a726b_left_wrist_yaw_link.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
     <collision>
@@ -392,6 +473,33 @@
         <mesh filename="meshes/g1d/m_83f8fb3a726b_left_wrist_yaw_link.STL" />
       </geometry>
     </collision>
+    <visual name="g1d_visual_screw_hole">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_left_wrist_yaw_link_screw_hole.STL" />
+      </geometry>
+      <material name="g1d_rubber">
+        <color rgba="0.02 0.02 0.02 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_screw_head">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_left_wrist_yaw_link_screw_head.STL" />
+      </geometry>
+      <material name="g1d_screw_steel">
+        <color rgba="0.55 0.56 0.58 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_screw_socket">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_left_wrist_yaw_link_screw_socket.STL" />
+      </geometry>
+      <material name="g1d_rubber">
+        <color rgba="0.02 0.02 0.02 1" />
+      </material>
+    </visual>
   </link>
   <link name="right_shoulder_pitch_link">
     <inertial>
@@ -404,8 +512,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_24cdb387e012_right_shoulder_pitch_link.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
     <collision>
@@ -426,8 +534,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_962b97c48f9c_right_shoulder_roll_link.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
     <collision>
@@ -443,13 +551,22 @@
       <mass value="0.734" />
       <inertia ixx="0.0009988" ixy="-7.9E-06" ixz="0.0001412" iyy="0.0010605" iyz="2.86E-05" izz="0.0004354" />
     </inertial>
-    <visual>
+    <visual name="g1d_visual_metal">
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="meshes/g1d/m_a0b76489271d_right_shoulder_yaw_link.STL" />
+        <mesh filename="meshes/g1d_trim/g1d_right_shoulder_yaw_link_metal.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_black">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_right_shoulder_yaw_link_black.STL" />
+      </geometry>
+      <material name="g1d_black">
+        <color rgba="0.02 0.02 0.02 1" />
       </material>
     </visual>
     <collision>
@@ -465,13 +582,22 @@
       <mass value="0.6" />
       <inertia ixx="0.0002891" ixy="-6.53E-05" ixz="1.72E-05" iyy="0.0004152" iyz="5.6E-06" izz="0.0004197" />
     </inertial>
-    <visual>
+    <visual name="g1d_visual_metal">
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="meshes/g1d/m_1be925d7aa26_right_elbow_link.STL" />
+        <mesh filename="meshes/g1d_trim/g1d_right_elbow_link_metal.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_black">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_right_elbow_link_black.STL" />
+      </geometry>
+      <material name="g1d_black">
+        <color rgba="0.02 0.02 0.02 1" />
       </material>
     </visual>
     <collision>
@@ -492,8 +618,8 @@
       <geometry>
         <mesh filename="meshes/g1d/m_a7ee9212ff5b_right_wrist_roll_link.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
     <collision>
@@ -509,13 +635,13 @@
       <mass value="0.48404956" />
       <inertia ixx="0.00016579646273" ixy="0.00001231206746" ixz="0.00001231699194" iyy="0.00042954057410" iyz="-0.00000081417712" izz="0.00042953697654" />
     </inertial>
-    <visual>
+    <visual name="g1d_visual_metal">
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
         <mesh filename="meshes/g1d/m_d22f8f3b3127_right_wrist_pitch_link.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
     <collision>
@@ -524,6 +650,33 @@
         <mesh filename="meshes/g1d/m_d22f8f3b3127_right_wrist_pitch_link.STL" />
       </geometry>
     </collision>
+    <visual name="g1d_visual_screw_hole">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_right_wrist_pitch_link_screw_hole.STL" />
+      </geometry>
+      <material name="g1d_rubber">
+        <color rgba="0.02 0.02 0.02 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_screw_head">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_right_wrist_pitch_link_screw_head.STL" />
+      </geometry>
+      <material name="g1d_screw_steel">
+        <color rgba="0.55 0.56 0.58 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_screw_socket">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_right_wrist_pitch_link_screw_socket.STL" />
+      </geometry>
+      <material name="g1d_rubber">
+        <color rgba="0.02 0.02 0.02 1" />
+      </material>
+    </visual>
   </link>
   <link name="right_wrist_yaw_link">
     <inertial>
@@ -531,13 +684,13 @@
       <mass value="0.08457647" />
       <inertia ixx="0.00004929128828" ixy="0.00000045735494" ixz="0.00000445867591" iyy="0.00005973338134" iyz="-0.00000043217198" izz="0.00003928083826" />
     </inertial>
-    <visual>
+    <visual name="g1d_visual_metal">
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
         <mesh filename="meshes/g1d/m_bc9dece2d125_right_wrist_yaw_link.STL" />
       </geometry>
-      <material name="white">
-        <color rgba="0.7 0.7 0.7 1" />
+      <material name="g1d_metal">
+        <color rgba="0.62 0.63 0.65 1" />
       </material>
     </visual>
     <collision>
@@ -546,6 +699,33 @@
         <mesh filename="meshes/g1d/m_bc9dece2d125_right_wrist_yaw_link.STL" />
       </geometry>
     </collision>
+    <visual name="g1d_visual_screw_hole">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_right_wrist_yaw_link_screw_hole.STL" />
+      </geometry>
+      <material name="g1d_rubber">
+        <color rgba="0.02 0.02 0.02 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_screw_head">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_right_wrist_yaw_link_screw_head.STL" />
+      </geometry>
+      <material name="g1d_screw_steel">
+        <color rgba="0.55 0.56 0.58 1" />
+      </material>
+    </visual>
+    <visual name="g1d_visual_screw_socket">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/g1d_trim/g1d_right_wrist_yaw_link_screw_socket.STL" />
+      </geometry>
+      <material name="g1d_rubber">
+        <color rgba="0.02 0.02 0.02 1" />
+      </material>
+    </visual>
   </link>
   <joint name="Left_Wheel_Joint" type="fixed">
     <origin xyz="0.000225030065905006 0.2031 -0.0265" rpy="0 0 0" />

@@ -18,7 +18,7 @@ Consumes Stage 1+2 `affordance.json["grasps"]["wuji_hand2_1"]` sidecars (canonic
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from pathlib import Path
 from typing import Any
@@ -27,6 +27,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from scripts.dexhands import (
+    humanlike_motion as hm,
     pour_beans_sharpa as pbs,
     x_anything_sharpa as xas,
     x_anything_wuji as xaw,
@@ -1087,6 +1088,10 @@ def _plan_and_execute_wuji_grasp_and_lift(
     centre, rot, ext, bottom, _mass = xas._target_geometry(env)
     pref_side = hand_side or ("left" if float(centre[0]) <= 0.0 else "right")
     candidate_sides = (pref_side,) if hand_side is not None else (pref_side, "right" if pref_side == "left" else "left")
+    style = xaw.episode_style(centre, ext)
+    info["motion_profile"] = "legacy" if style is None else "humanlike"
+    if style is not None:
+        info["motion_style"] = style.as_dict()
 
     # 1. Create wholebody session FIRST and pre-position torso (waist + lift) so arm IK runs on exact live base!
     robots = [r for r in env.robot_manager.robot_list if r.type == "target"]
@@ -1297,7 +1302,7 @@ def _plan_and_execute_wuji_grasp_and_lift(
         idx = sess.by_side[chosen.hand_side]
         arm = sess.arms[idx]
         other_idx = sess.by_side.get("right" if chosen.hand_side == "left" else "left")
-        if other_idx is not None:
+        if other_idx is not None and style is None:
             yield from sess.park_arm(other_idx, steps=24)
 
         hover_w, pre_w, grip_w, _ = dex_plan.compute_dex_pre_grasp_waypoints(
@@ -1310,9 +1315,26 @@ def _plan_and_execute_wuji_grasp_and_lift(
         if coord is not None:
             coord.record_pre_shape_and_approach(open_q, q_pre)
 
-        yield from sess.move_arm(idx, hover_w, chosen.wrist_rotation, hand_q=q_pre, steps=55 if attempt == 0 else 36)
-        yield from sess.move_arm(idx, pre_w, chosen.wrist_rotation, hand_q=q_pre, steps=26)
-        yield from sess.move_arm(idx, grip_w, chosen.wrist_rotation, hand_q=q_pre, steps=26)
+        if style is None:
+            yield from sess.move_arm(
+                idx, hover_w, chosen.wrist_rotation, hand_q=q_pre, steps=55 if attempt == 0 else 36
+            )
+            yield from sess.move_arm(idx, pre_w, chosen.wrist_rotation, hand_q=q_pre, steps=26)
+            yield from sess.move_arm(idx, grip_w, chosen.wrist_rotation, hand_q=q_pre, steps=26)
+        else:
+            reach_style = style if attempt == 0 else replace(style, duration_scale=0.8 * style.duration_scale)
+            yield from sess.reach_to_grasp(
+                idx,
+                hover_w,
+                pre_w,
+                grip_w,
+                chosen.wrist_rotation,
+                q_pre,
+                q_tgt,
+                xaw.clip_wuji_hand(open_q, arm.hand_limits),
+                reach_style,
+                idle_idx=other_idx,
+            )
 
         # Closed-loop wrist settle so the hand reaches exact verified grip_w before finger closure
         pos_err = 0.0
@@ -1357,20 +1379,27 @@ def _plan_and_execute_wuji_grasp_and_lift(
             distal_curl=init_curl,
             kin=kin_cur,
         )
-        if chosen.thumb_first_joints > 0:
-            q_thumb_firm = xaw.clip_wuji_hand(
-                np.r_[q_firm[: chosen.thumb_first_joints], q_pre[chosen.thumb_first_joints :]], arm.hand_limits
-            )
-            for h_t in pbs.interp_hand(q_pre, q_thumb_firm, 14):
-                yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: True})
-            start_q = q_thumb_firm
+        if style is not None:
+            lead = style.thumb_lead
+            if chosen.thumb_lead_ratio > 0.0:
+                lead = 0.5 * (lead + float(chosen.thumb_lead_ratio))
+            n_close = 34 if chosen.thumb_first_joints > 0 else 28
+            closing = hm.closure_profile(q_pre, q_firm, chosen.thumb_first_joints, n_close, thumb_lead=lead)
         else:
             start_q = q_pre
+            if chosen.thumb_first_joints > 0:
+                q_thumb_firm = xaw.clip_wuji_hand(
+                    np.r_[q_firm[: chosen.thumb_first_joints], q_pre[chosen.thumb_first_joints :]], arm.hand_limits
+                )
+                for h_t in pbs.interp_hand(q_pre, q_thumb_firm, 14):
+                    yield from sess.emit(h_map={arm.grip_key: h_t}, loaded={arm.arm_key: True})
+                start_q = q_thumb_firm
+            closing = pbs.interp_hand(start_q, q_firm, 30)
 
         peak_force_n = 0.0
         opposing_seen = False
         opp_slice = slice(1, 3) if prim_for_gate == "tripod_pinch" else slice(1, 5)
-        for h_t in pbs.interp_hand(start_q, q_firm, 30):
+        for h_t in closing:
             forces = xas.read_fingertip_forces(env, sess.robots[idx])
             if forces is not None:
                 f = np.asarray(forces, dtype=np.float64).reshape(5)
@@ -1413,11 +1442,11 @@ def _plan_and_execute_wuji_grasp_and_lift(
         info["peak_force_n"] = float(peak_force_n)
         if coord is not None:
             coord.close_and_verify(sess.robots[idx], q_hold, require_thumb=True)
-        yield from sess.hold_steps(10, loaded={arm.arm_key: True})
+        yield from sess.hold_steps(10 if style is None else 6, loaded={arm.arm_key: True})
         z_obj_pre = float(xas._target_geometry(env)[0][2])
         try:
-            yield from xaw._lift_with_ceiling_protection(
-                sess, idx, chosen.wrist_rotation, waist_lifted, lift_grasp, lift_delta, hold_n=lift_hold_n
+            yield from xaw._lift_object(
+                sess, idx, chosen.wrist_rotation, waist_lifted, lift_grasp, lift_delta, lift_hold_n, style
             )
         finally:
             if coord is not None and (attempt > 0 or "lift" not in coord.ctx.last_outcomes):

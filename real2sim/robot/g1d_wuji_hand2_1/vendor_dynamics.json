@@ -21,8 +21,8 @@
         "drive:angular:physics:targetPosition": 0.0,
         "drive:angular:physics:targetVelocity": 0.0,
         "drive:angular:physics:type": "force",
-        "physics:lowerLimit": -39.992454528808594,
-        "physics:upperLimit": 39.992454528808594,
+        "physics:lowerLimit": -29.220847551671984,
+        "physics:upperLimit": 14.896902673401405,
         "physxJoint:maxJointVelocity": 464.6687316894531
       },
       "l_index_finger_pip": {
@@ -66,8 +66,8 @@
         "drive:angular:physics:targetPosition": 0.0,
         "drive:angular:physics:targetVelocity": 0.0,
         "drive:angular:physics:type": "force",
-        "physics:lowerLimit": -39.992454528808594,
-        "physics:upperLimit": 39.992454528808594,
+        "physics:lowerLimit": -17.188733853924695,
+        "physics:upperLimit": 16.04281826366305,
         "physxJoint:maxJointVelocity": 464.6687316894531
       },
       "l_middle_finger_pip": {
@@ -111,8 +111,8 @@
         "drive:angular:physics:targetPosition": 0.0,
         "drive:angular:physics:targetVelocity": 0.0,
         "drive:angular:physics:type": "force",
-        "physics:lowerLimit": -39.992454528808594,
-        "physics:upperLimit": 39.992454528808594,
+        "physics:lowerLimit": -8.021409131831525,
+        "physics:upperLimit": 26.35605857601787,
         "physxJoint:maxJointVelocity": 464.6687316894531
       },
       "l_pinky_pip": {
@@ -156,8 +156,8 @@
         "drive:angular:physics:targetPosition": 0.0,
         "drive:angular:physics:targetVelocity": 0.0,
         "drive:angular:physics:type": "force",
-        "physics:lowerLimit": -39.992454528808594,
-        "physics:upperLimit": 39.992454528808594,
+        "physics:lowerLimit": -13.178029288008934,
+        "physics:upperLimit": 13.178029288008934,
         "physxJoint:maxJointVelocity": 464.6687316894531
       },
       "l_ring_finger_pip": {
@@ -409,8 +409,8 @@
         "drive:angular:physics:targetPosition": 0.0,
         "drive:angular:physics:targetVelocity": 0.0,
         "drive:angular:physics:type": "force",
-        "physics:lowerLimit": -39.992454528808594,
-        "physics:upperLimit": 39.992454528808594,
+        "physics:lowerLimit": -29.220847551671984,
+        "physics:upperLimit": 14.896902673401405,
         "physxJoint:maxJointVelocity": 464.6687316894531
       },
       "r_index_finger_pip": {
@@ -454,8 +454,8 @@
         "drive:angular:physics:targetPosition": 0.0,
         "drive:angular:physics:targetVelocity": 0.0,
         "drive:angular:physics:type": "force",
-        "physics:lowerLimit": -39.992454528808594,
-        "physics:upperLimit": 39.992454528808594,
+        "physics:lowerLimit": -17.188733853924695,
+        "physics:upperLimit": 16.04281826366305,
         "physxJoint:maxJointVelocity": 464.6687316894531
       },
       "r_middle_finger_pip": {
@@ -499,8 +499,8 @@
         "drive:angular:physics:targetPosition": 0.0,
         "drive:angular:physics:targetVelocity": 0.0,
         "drive:angular:physics:type": "force",
-        "physics:lowerLimit": -39.992454528808594,
-        "physics:upperLimit": 39.992454528808594,
+        "physics:lowerLimit": -8.021409131831525,
+        "physics:upperLimit": 26.35605857601787,
         "physxJoint:maxJointVelocity": 464.6687316894531
       },
       "r_pinky_pip": {
@@ -544,8 +544,8 @@
         "drive:angular:physics:targetPosition": 0.0,
         "drive:angular:physics:targetVelocity": 0.0,
         "drive:angular:physics:type": "force",
-        "physics:lowerLimit": -39.992454528808594,
-        "physics:upperLimit": 39.992454528808594,
+        "physics:lowerLimit": -13.178029288008934,
+        "physics:upperLimit": 13.178029288008934,
         "physxJoint:maxJointVelocity": 464.6687316894531
       },
       "r_ring_finger_pip": {

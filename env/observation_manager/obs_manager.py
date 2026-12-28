@@ -1,5 +1,4 @@
 from collections.abc import Mapping
-from copy import deepcopy
 import os
 from typing import List
 
@@ -68,9 +67,16 @@ class ObsManager:
             raise ValueError("Collect Interval must be integer!")
         vision_cfg = self.obs_config.get("vision", {})
         self.collect_approximate_depth = vision_cfg.get("approximate_depth", True)
-        self._cfg_depth_cameras = parse_camera_selection(vision_cfg.get("depth", False))
-        self._env_depth_cameras = parse_camera_selection(os.environ.get("OFW_COLLECT_DEPTH", ""))
+        depth_override_raw = os.environ.get("OFW_COLLECT_DEPTH_OVERRIDE")
+        if depth_override_raw is not None and depth_override_raw.strip() != "":
+            self._cfg_depth_cameras = None
+            self._env_depth_cameras = parse_camera_selection(depth_override_raw)
+        else:
+            self._cfg_depth_cameras = parse_camera_selection(vision_cfg.get("depth", False))
+            self._env_depth_cameras = parse_camera_selection(os.environ.get("OFW_COLLECT_DEPTH", ""))
         self.collect_depth = bool(self._cfg_depth_cameras or self._env_depth_cameras)
+        tactile_env = os.environ.get("OFW_COLLECT_TACTILE", "").strip().lower()
+        self.collect_tactile = False if tactile_env in ("0", "false", "no", "off") else True
         env_matrices = _env_truthy("OFW_COLLECT_CAMERA_MATRICES")
         self.collect_intrinsic_matrix = bool(vision_cfg.get("intrinsic_matrix", False) or env_matrices)
         self.collect_extrinsic_matrix = bool(vision_cfg.get("extrinsic_matrix", False) or env_matrices)
@@ -94,6 +100,7 @@ class ObsManager:
         self._aff_verified_only = bool(aff_dict.get("verified_only", False))
         self._aff_per_part_heatmaps = bool(aff_dict.get("per_part_heatmaps", False))
         self._affordance_targets = {}
+        self._tacmap_runtime = None
         self.frames = [0] * self.num_envs
         self.imaging = [None] * self.num_envs
 
@@ -122,6 +129,15 @@ class ObsManager:
             self.camera_manager = None
 
         self.initialize_instruction()
+        self._init_tacmap(env)
+
+    def _init_tacmap(self, env):
+        self._tacmap_runtime = None
+        from env.observation_manager.tacmap_runtime import SharpaTacmapRuntime, should_enable_tacmap
+
+        if not should_enable_tacmap(self.robot_manager, collect_tactile=self.collect_tactile):
+            return
+        self._tacmap_runtime = SharpaTacmapRuntime(env, self.robot_manager)
 
     def initialize_instruction(self):
         self.desc_manager.initialize(self.env)
@@ -132,6 +148,8 @@ class ObsManager:
         self.instruction = self.desc_manager.get_one_description()
         self.frames = [0] * self.num_envs  # frames captured this episode, per env: the imaging noise draw
         self._affordance_targets.clear()
+        if self._tacmap_runtime is not None:
+            self._tacmap_runtime.reset()
 
     def render_for_capture(self):
         """Render until the camera buffers hold the current physics state.
@@ -183,8 +201,11 @@ class ObsManager:
                                 obs[env_idx]["vision"][camera_name][collect_name] = env_list[idx]["data"]
 
                                 if annotator_name == "rgb":
+                                    rgb_img = obs[env_idx]["vision"][camera_name][collect_name]
+                                    if rgb_img.ndim == 3 and rgb_img.shape[2] > 3:
+                                        rgb_img = np.ascontiguousarray(rgb_img[:, :, :3])
                                     obs[env_idx]["vision"][camera_name][collect_name] = imaging.perturb(
-                                        obs[env_idx]["vision"][camera_name][collect_name][:, :, :3],
+                                        rgb_img,
                                         self.imaging[env_idx],
                                         camera_name,
                                         self.frames[env_idx],
@@ -254,7 +275,9 @@ class ObsManager:
                     if force is not None:
                         for env_idx in env_idx_list:
                             obs[env_idx].setdefault("gripper_force", {})[robot.gripper_name] = force[env_idx]
-                    contact_getter = getattr(self.robot_manager, "get_tactile_contact", None)
+                    contact_getter = (
+                        getattr(self.robot_manager, "get_tactile_contact", None) if self.collect_tactile else None
+                    )
                     contact = contact_getter(robot, env_idx_list) if contact_getter is not None else None
                     if contact is not None:
                         for env_idx in env_idx_list:
@@ -278,12 +301,17 @@ class ObsManager:
                                 if name in prev:
                                     obs[env_idx]["action"][name] = list(prev[name]["position"])
 
+                if self._tacmap_runtime is not None:
+                    self._tacmap_runtime.capture(obs, env_idx_list)
+
                 if hasattr(self.robot_manager, "control_manager"):
                     measured = (
                         self._measured_grippers(env_idx_list)
                         if self.ee_state == "measured" and self.robot_cfg["joint_states"]
                         else {}
                     )
+                    clamped_getter = getattr(self.robot_manager, "get_last_gripper_target", None)
+                    clamped_targets = clamped_getter(env_idx_list) if callable(clamped_getter) else {}
                     for env_idx in env_idx_list:
                         for (
                             key,
@@ -291,10 +319,11 @@ class ObsManager:
                         ) in self.robot_manager.control_manager.prev_control[env_idx].items():
                             position = data["position"]
                             if key.endswith("ee_joint_state"):
-                                end_effector_name = self.robot_manager.restore_name(deepcopy(key))
+                                end_effector_name = self.robot_manager.restore_name(key)
                                 robot = self.robot_manager.get_robot_by_gripper_name(end_effector_name)
                                 if robot.ee_type == "gripper":
-                                    val = self._to_gripper_scale(robot, position[0])
+                                    eff_pos = clamped_targets.get(end_effector_name, {}).get(env_idx, position)
+                                    val = self._to_gripper_scale(robot, eff_pos[0])
                                     obs[env_idx]["action"][key] = [val]
                                     if self.robot_cfg["joint_states"]:
                                         obs[env_idx]["state"][key] = [

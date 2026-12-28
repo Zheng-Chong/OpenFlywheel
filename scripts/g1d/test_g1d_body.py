@@ -288,6 +288,182 @@ class BodyTests(unittest.TestCase):
         face = points[:65]  # the panel's lowest row, along its width
         self.assertTrue(np.all(wp[:, 0] > np.interp(wp[:, 1], face[:, 1], face[:, 0])))  # in front of the panel
 
+    def test_bake_g1d_body_appearance_is_complete_idempotent_and_preserves_collisions(self):
+        import sys
+        import tempfile
+        import types
+
+        from env.robot_manager.robot_config._g1d_bake import (
+            _read_binary_stl_records,
+            bake_g1d_body_appearance,
+            is_baked_g1d_appearance,
+        )
+        from env.robot_manager.robot_config._g1d_common import bind_g1d_body_material
+
+        urdf_path = ROOT / "real2sim/robot/g1d_v4" / V4_URDF
+        mesh_src = ROOT / "real2sim/robot/g1d_v4/meshes"
+        if (mesh_src / "AGV_link.STL").read_bytes().startswith(b"version https://git-lfs"):
+            self.skipTest("g1d_v4 meshes are LFS pointers")
+
+        root = ET.parse(urdf_path).getroot()
+        self.assertFalse(is_baked_g1d_appearance(root))
+        orig_collisions = {
+            link.get("name"): [ET.tostring(c) for c in link.findall("collision")] for link in root.findall("link")
+        }
+        orig_joints = [ET.tostring(j) for j in root.findall("joint")]
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            written = bake_g1d_body_appearance(root, out, fallback_mesh_dir=mesh_src)
+            self.assertEqual(len(written), 24)
+            self.assertTrue(is_baked_g1d_appearance(root))
+            self.assertEqual(
+                {
+                    link.get("name"): [ET.tostring(c) for c in link.findall("collision")]
+                    for link in root.findall("link")
+                },
+                orig_collisions,
+            )
+            self.assertEqual([ET.tostring(j) for j in root.findall("joint")], orig_joints)
+
+            # Exact triangle partition for split arm links.
+            for side in ("left", "right"):
+                for suffix in ("elbow_link", "shoulder_yaw_link"):
+                    lname = f"{side}_{suffix}"
+                    orig_n = len(_read_binary_stl_records(mesh_src / f"{lname}.STL"))
+                    metal_n = len(_read_binary_stl_records(out / f"meshes/g1d_trim/g1d_{lname}_metal.STL"))
+                    black_n = len(_read_binary_stl_records(out / f"meshes/g1d_trim/g1d_{lname}_black.STL"))
+                    self.assertEqual(metal_n + black_n, orig_n)
+                    self.assertGreater(black_n, 0)
+
+            # Idempotent re-baking yields identical visual counts and filenames.
+            first_vis = {
+                link.get("name"): [
+                    (v.get("name"), v.find("geometry/mesh").get("filename"), v.find("material").get("name"))
+                    for v in link.findall("visual")
+                ]
+                for link in root.findall("link")
+            }
+            bake_g1d_body_appearance(root, out, fallback_mesh_dir=mesh_src)
+            second_vis = {
+                link.get("name"): [
+                    (v.get("name"), v.find("geometry/mesh").get("filename"), v.find("material").get("name"))
+                    for v in link.findall("visual")
+                ]
+                for link in root.findall("link")
+            }
+            self.assertEqual(first_vis, second_vis)
+
+            # Multi-visual USD binding honors per-visual baked `g1d_*` materials.
+            class _FakePrim:
+                def __init__(self, path, name, children=(), is_mesh=False):
+                    self._path = path
+                    self._name = name
+                    self._children = list(children)
+                    self._is_mesh = is_mesh
+                    self.instanceable = True
+
+                def GetPath(self):
+                    return self._path
+
+                def GetName(self):
+                    return self._name
+
+                def GetChildren(self):
+                    return list(self._children)
+
+                def IsA(self, _cls):
+                    return self._is_mesh
+
+                def SetInstanceable(self, val):
+                    self.instanceable = val
+
+            agv_urdf = root.find("link[@name='AGV_link']")
+            mesh_prims = [
+                _FakePrim(f"/World/robot/AGV_link/visuals/{v.get('name')}", v.get("name"), is_mesh=True)
+                for v in agv_urdf.findall("visual")
+            ]
+            visuals_prim = _FakePrim("/World/robot/AGV_link/visuals", "visuals", children=mesh_prims)
+            fake_pxr = types.ModuleType("pxr")
+            fake_pxr.Usd = types.SimpleNamespace(PrimRange=lambda p: [p, *p.GetChildren()])
+            fake_pxr.UsdGeom = types.SimpleNamespace(Mesh=object)
+            orig_pxr = sys.modules.get("pxr")
+            sys.modules["pxr"] = fake_pxr
+            try:
+                bound: dict[str, str] = {}
+                created: list[str] = []
+                mats = {
+                    k: types.SimpleNamespace(func=lambda path, _cfg: created.append(path))
+                    for k in ("metal", "black", "gloss_black", "rubber", "screw_steel")
+                }
+                sim_stub = types.SimpleNamespace(bind_visual_material=lambda p, m: bound.__setitem__(p, m))
+                ok = bind_g1d_body_material(
+                    "/World/robot",
+                    visuals_prim,
+                    "AGV_link",
+                    materials_cfg=mats,
+                    link_materials=g1d_spec.LINK_FINISHES,
+                    cache={},
+                    sim_utils_mod=sim_stub,
+                    urdf_link=agv_urdf,
+                )
+                self.assertTrue(ok)
+                self.assertEqual(bound["/World/robot/AGV_link/visuals/g1d_visual_metal"], "/World/robot/Looks/metal")
+                self.assertEqual(
+                    bound["/World/robot/AGV_link/visuals/g1d_visual_front_panel"], "/World/robot/Looks/gloss_black"
+                )
+                self.assertEqual(bound["/World/robot/AGV_link/visuals/g1d_visual_bumper"], "/World/robot/Looks/rubber")
+                self.assertEqual(
+                    bound["/World/robot/AGV_link/visuals/g1d_visual_lidar"], "/World/robot/Looks/gloss_black"
+                )
+            finally:
+                if orig_pxr is None:
+                    sys.modules.pop("pxr", None)
+                else:
+                    sys.modules["pxr"] = orig_pxr
+
+    def test_all_in_repo_g1d_embodiments_share_identical_baked_trim(self):
+        import hashlib
+        import json
+
+        from env.robot_manager.robot_config._g1d_bake import is_baked_g1d_appearance
+
+        robots = (
+            ("g1d_aurora_lite_ws", "g1d_aurora_lite_ws.urdf"),
+            ("g1d_inspire_rh56dftp", "robot.urdf"),
+            ("g1d_sharpa_wave", "robot.urdf"),
+            ("g1d_sharpa_wave_w01_se", "robot.urdf"),
+            ("g1d_wuji_hand2_1", "robot.urdf"),
+            ("g1d_wuji_hand2_1_with_glove", "robot.urdf"),
+            ("g1d_wuji_hand2_2", "robot.urdf"),
+            ("g1d_wuji_hand2_2_with_glove", "robot.urdf"),
+        )
+        ref_trim_hashes = None
+        for model, urdf_name in robots:
+            d = ROOT / "real2sim/robot" / model
+            urdf_path = d / urdf_name
+            root = ET.parse(urdf_path).getroot()
+            self.assertTrue(is_baked_g1d_appearance(root), f"{model} is missing baked G1-D appearance")
+            manifest = json.loads((d / "sha256.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest[urdf_name], hashlib.sha256(urdf_path.read_bytes()).hexdigest(), model)
+            trim_files = sorted((d / "meshes/g1d_trim").glob("*.STL"))
+            self.assertEqual(len(trim_files), 24, model)
+            trim_hashes = {
+                p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in trim_files
+                if not p.read_bytes().startswith(b"version https://git-lfs")
+            }
+            for p in trim_files:
+                rel = p.relative_to(d).as_posix()
+                self.assertIn(rel, manifest, f"{model} sha256.json missing {rel}")
+                if not p.read_bytes().startswith(b"version https://git-lfs"):
+                    self.assertEqual(manifest[rel], trim_hashes[p.name], f"{model}:{rel}")
+            if len(trim_hashes) == 24:
+                if ref_trim_hashes is None:
+                    ref_trim_hashes = trim_hashes
+                else:
+                    self.assertEqual(trim_hashes, ref_trim_hashes, f"baked trim mismatch on {model}")
+
 
 if __name__ == "__main__":
     unittest.main()

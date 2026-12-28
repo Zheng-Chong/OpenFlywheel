@@ -1,0 +1,26 @@
+# Mobile wholebody (66D state / 63D action: dual arms 14 + dual Sharpa Wave W01 SE hands 44 + waist 2 + lift 1
+# + base_velocity 2 [+ base_pose 3 in state]) env config for OpenFlywheel-Blocks 10 core tasks in blocks_studio (L0-L2).
+# Stereo head cameras only.
+config_name: g1d_blocks_studio
+
+config:
+  sim: g1d_sim_config
+  scene: default
+  robot: g1d_blocks_studio_sharpa_wave_w01_se
+  camera: g1d_dexhands_camera
+
+observation:
+  collect_freq: 30
+  robot:
+    joint_states: true
+    world_ee_state: true
+    ee_state: measured
+    body_states: true  # record waist_joint_state [yaw, pitch] + lift_joint_state [height]
+    mobile_base_states: true  # record base_velocity [vx, vyaw] in state & action, base_pose [x, y, yaw] in state
+  vision:
+    cameras: [cam_head, cam_head_right]
+    approximate_depth: false
+    depth: true
+    intrinsic_matrix: false
+    extrinsic_matrix: false
+    shape: true

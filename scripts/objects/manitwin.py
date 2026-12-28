@@ -30,6 +30,11 @@ import uuid
 
 import numpy as np
 
+try:
+    from scripts.objects import usd_import_common as _uic
+except ImportError:  # direct script execution from scripts/objects/
+    import usd_import_common as _uic  # type: ignore[no-redef]
+
 SIZE_M = (0.03, 0.30)  # longest side of a tabletop object
 THIN_M = 0.005  # shortest side
 DUP_ABS, DUP_REL = 0.003, 0.03  # sorted extents this close to a RoboDojo object: treated as the same asset
@@ -55,12 +60,11 @@ HANDLE_QUATS = ([0.5, 0.5, 0.5, 0.5], [0.5, -0.5, 0.5, -0.5])
 def robodojo_objects(assets):
     """(id, category, sorted extents) of every object in an Assets tree (both object libraries)."""
     found = []
-    for meta in Path(assets).glob("Object/*/*/*/*/metadata.json"):
-        geometry = json.loads(meta.read_text(encoding="utf-8")).get("geometry") or {}
+    for oid, category, data in _uic.scan_robodojo_metadata(assets):
+        geometry = data.get("geometry") or {}
         extents = (geometry.get("aligned_bbox") or geometry.get("oriented_bbox") or {}).get("extents")
         if extents:
-            section, category, index = meta.parts[-4:-1]
-            found.append((f"{section}/{category}/{index}", category, sorted(extents)))
+            found.append((oid, category, sorted(extents)))
     return found
 
 
@@ -149,10 +153,10 @@ def handle_frames(points):
 def robodojo_faces(assets):
     """{face count: object} of every object in both libraries (metadata geometry.faces, one copy of the visual mesh)."""
     found = {}
-    for meta in Path(assets).glob("Object/*/*/*/*/metadata.json"):
-        faces = (json.loads(meta.read_text(encoding="utf-8")).get("geometry") or {}).get("faces")
+    for oid, _category, data in _uic.scan_robodojo_metadata(assets):
+        faces = (data.get("geometry") or {}).get("faces")
         if faces:
-            found[int(faces)] = "/".join(meta.parts[-4:-1])
+            found[int(faces)] = oid
     return found
 
 

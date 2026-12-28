@@ -1,0 +1,13 @@
+# Fast preview PhysX PBD fluid simulation profile (300 Hz physics, exact 30 Hz control / render).
+# Keeps dt * render_interval = 1/30 s (1:1 identical control cadence to 600 Hz g1d_water_sim.yml) while
+# cutting physics substeps & USD particle readbacks by 2.0x (10 substeps/action vs 20) for rapid iteration.
+decimation: 1
+dt: 0.0033333333333333335
+render_interval: 10
+use_fabric: false
+scene:
+  num_envs: 1
+  env_spacing: 7
+physx:
+  gpu_max_num_partitions: 32
+  enable_external_forces_every_iteration: true

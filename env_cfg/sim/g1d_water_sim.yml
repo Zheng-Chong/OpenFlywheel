@@ -1,0 +1,12 @@
+# 600 Hz PhysX PBD fluid simulation profile for bottle-to-cup water pouring (30 Hz control / render).
+# PBD FluidObject requires use_fabric: false for USD particle & isosurface readback.
+decimation: 1
+dt: 0.0016666666666666668
+render_interval: 20
+use_fabric: false
+scene:
+  num_envs: 1
+  env_spacing: 7
+physx:
+  gpu_max_num_partitions: 32
+  enable_external_forces_every_iteration: true

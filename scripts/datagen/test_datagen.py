@@ -238,7 +238,11 @@ class RecorderTests(unittest.TestCase):
 
         def run_main(*extra):
             with (
-                patch.object(sys, "argv", [*base, "--output", tmp, "--annotate", "--layout-ids", "0", *extra]),
+                patch.object(
+                    sys,
+                    "argv",
+                    [*base, "--output", str(Path(tmp) / str(len(extra))), "--annotate", "--layout-ids", "0", *extra],
+                ),
                 patch.object(collect.experts, "record", lambda *a: None),
                 patch.object(collect, "layout_files", lambda *a: [Path("t_0.json")]),
                 patch("scripts.g1d.scripted_demo.main") as run,
@@ -255,6 +259,10 @@ class RecorderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cfg, env = run_main()
             self.assertEqual(cfg["annotate"], ["target"])
+            self.assertIs(cfg["record_depth"], True)  # depth recording is on by default for all new runs
+            self.assertEqual(env["OFW_COLLECT_DEPTH"], "1")
+            self.assertEqual(env["OFW_COLLECT_CAMERA_MATRICES"], "1")
+            cfg, env = run_main("--no-record-depth")
             self.assertIs(cfg["record_depth"], False)  # depth for the boxes only, no depth maps in the HDF5
             self.assertEqual(set(env["OFW_COLLECT_DEPTH"].split(",")), set(collect.CAMERAS))
             self.assertEqual(env["OFW_COLLECT_CAMERA_MATRICES"], "1")
@@ -391,7 +399,16 @@ class RecorderTests(unittest.TestCase):
         # a filler unit run again after it was done: layout 0 recorded, layout 1 skipped, nothing to run
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            config = dict(task="t", env_cfg="cfg", candidates=9, shards="100", per_shard=2, target=2, revision=None)
+            config = dict(
+                task="t",
+                env_cfg="cfg",
+                candidates=9,
+                shards="100",
+                per_shard=2,
+                target=2,
+                revision=run_batch.code_revision(),
+                collector_runtime=run_batch.collector_runtime(),
+            )
             (out / "collection_config.json").write_text(json.dumps(config))
             (out / "status.json").write_text(json.dumps(dict(skipped=["100_1"], state="done")))
             (out / "raw" / "seed100").mkdir(parents=True)
@@ -464,9 +481,9 @@ class RecorderTests(unittest.TestCase):
         export.patch_streaming_encoder(DummyEncoder, av1_preset=8)
         export.patch_streaming_encoder(DummyEncoder, av1_preset=6)  # re-patching wraps original __init__, not itself
         enc = DummyEncoder()
-        self.assertEqual((enc.queue_maxsize, enc.preset), (0, 6))
+        self.assertEqual((enc.queue_maxsize, enc.preset), (export.DEFAULT_ENCODER_QUEUE_MAXSIZE, 6))
         h264 = DummyEncoder(vcodec="h264_nvenc")
-        self.assertEqual((h264.queue_maxsize, h264.preset), (0, None))
+        self.assertEqual((h264.queue_maxsize, h264.preset), (export.DEFAULT_ENCODER_QUEUE_MAXSIZE, None))
 
         with tempfile.TemporaryDirectory() as tmp:
             h5_path = Path(tmp) / "episode_000000.hdf5"
@@ -1027,6 +1044,52 @@ class ContractTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 plugin.audit({**privileged, **changed}, quality)
 
+    def test_towel_fold_audit_recomputes_the_fold(self):
+        from scripts.datagen.plugins import g1d_fold_towel as plugin
+        from scripts.objects.test_towel_fold import folded, grid
+
+        hold = plugin.HOLD
+        rest = grid(0.30, 0.30)
+        nodes = np.tile(folded(rest), (hold, 1, 1))
+        privileged = dict(towel_nodes=nodes, gripper_openness=np.ones((hold, 2)), towel_rest=rest)
+        quality = dict(frames=hold, nodes=len(rest))
+        report = plugin.audit(privileged, quality)
+        self.assertLess(max(report["corner_gap_m"]), 1e-9)
+        short = nodes.copy()
+        short[-1, rest[:, 1] < 0, 1] -= 0.035  # 35 mm short in the last frame: within the task's 40 mm, not here
+        closed = np.ones((hold, 2))
+        closed[0, 1] = 0.5  # a hand still holding the towel
+        for changed in (dict(towel_nodes=short), dict(gripper_openness=closed)):
+            with self.assertRaises(AssertionError):
+                plugin.audit({**privileged, **changed}, quality)
+
+    def test_towel_wipe_audit_recomputes_the_wiped_cells(self):
+        from scripts.datagen.plugins import g1d_wipe_table_towel as plugin
+        from scripts.objects import towel_wipe
+
+        table, stain = 0.75, {"centre": [-0.1, -0.45], "size": [0.14, 0.10], "cell": 0.02}
+        cells = towel_wipe.cells(stain["centre"], stain["size"], stain["cell"])
+        sweep = 40  # frames sliding a strip of nodes 1 cm per frame along x, over every cell
+        xs = np.linspace(-0.2, 0.0, sweep)
+        strip = np.c_[np.zeros(9), np.linspace(-0.5, -0.4, 9), np.full(9, table + 0.0015)]
+        nodes = np.stack([strip + [x, 0.0, 0.0] for x in xs] + [strip] * plugin.HOLD)
+        held = np.r_[np.ones(sweep, dtype=bool), np.zeros(plugin.HOLD, dtype=bool)]
+        frames = len(nodes)
+        privileged = dict(towel_nodes=nodes, towel_held=held, gripper_openness=np.ones((frames, 2)))
+        quality = dict(frames=frames, stain=stain, table_z=table)
+        report = plugin.audit(privileged, quality)
+        self.assertEqual(report["wiped"], 1.0)
+        self.assertEqual(len(cells), 35)
+        sauce = dict(stain, seed=3)  # the cells a seeded puddle covers
+        self.assertLess(len(towel_wipe.cells(sauce["centre"], sauce["size"], sauce["cell"], sauce["seed"])), 35)
+        self.assertEqual(plugin.audit(privileged, dict(quality, stain=sauce))["wiped"], 1.0)
+        unheld = dict(towel_held=np.zeros(frames, dtype=bool))  # pushed around, not wiped with the towel in hand
+        lifted = nodes.copy()
+        lifted[-1, :, 2] += 0.05  # still held up at the end
+        for changed in (unheld, dict(towel_nodes=lifted)):
+            with self.assertRaises(AssertionError):
+                plugin.audit({**privileged, **changed}, quality)
+
     def test_block_sort_audit_checks_trays_cards_and_cavities(self):
         from scipy.spatial.transform import Rotation
 
@@ -1191,14 +1254,15 @@ class ContractTests(unittest.TestCase):
         step, rate = demo.REAL_ARM_VMAX / 30, demo.REAL_GRIP_RATE
         reach = int(np.ceil(1.0 / step))  # sends until the arms are at 1 rad; the script waits that long
         np.testing.assert_allclose(
-            [a["right_arm_joint_state"][0] for a in sent[:reach]], np.minimum(step * np.arange(1, reach + 1), 1)
+            [a["right_arm_joint_state"][0] for a in sent[:reach]], np.linspace(0.0, 1.0, reach + 1)[1:]
         )
-        np.testing.assert_allclose(sent[reach]["right_ee_joint_state"], [rate])  # the next command starts after
+        reach2 = max(int(np.ceil(0.95 / step)), int(np.ceil(1.0 / rate)))
+        np.testing.assert_allclose(sent[reach]["right_ee_joint_state"], [1.0 / reach2])  # next command starts after
         left = [a["left_arm_joint_state"][0] for a in sent]
         self.assertAlmostEqual(left[-1], 1.95)  # clipped REAL_JOINT_MARGIN inside the 2 rad limit, then done
         self.assertLessEqual(max(np.diff(left)), step + 1e-9)
         np.testing.assert_allclose(grips[-1], [1.0, 1.0])
-        np.testing.assert_allclose(grips[reach], [rate, rate])  # grip_command holds what was sent
+        np.testing.assert_allclose(grips[reach], [1.0 / reach2, 1.0 / reach2])  # grip_command holds what was sent
         self.assertEqual((limited.ACCEPTANCE, limited.audit), ("plus_v3", limited.v3.audit))
 
     def test_pour_beans_plus_limited_records_the_expert_phase_of_each_frame(self):
@@ -1821,7 +1885,7 @@ class ContractTests(unittest.TestCase):
     def test_registry_entries_are_complete(self):
         reg_path = Path(__file__).with_name("registry.json")
         if not reg_path.exists():
-            self.skipTest("registry.json not included in public edition")
+            self.skipTest("registry.json not present in public repo")
         registry = json.loads(reg_path.read_text())
         required = {
             "name",
@@ -1878,7 +1942,7 @@ class ContractTests(unittest.TestCase):
             loc = dataset["location"]
             self.assertEqual(
                 (loc.get("host"), loc.get("run"), loc.get("path")),
-                ("OSS (DSW /mnt/data)", "/data/datasets", dataset["name"]),
+                ("OSS (DSW /mnt/data)", "/mnt/data/ofw-datasets", dataset["name"]),
             )
 
 

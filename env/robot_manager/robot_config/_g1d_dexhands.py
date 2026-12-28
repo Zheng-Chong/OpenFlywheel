@@ -1,6 +1,5 @@
 """Manufacturer hand dynamics on the existing complete G1-D articulation."""
 
-import ast
 import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -8,14 +7,18 @@ import xml.etree.ElementTree as ET
 from isaaclab.actuators import IdealPDActuatorCfg, ImplicitActuatorCfg
 import isaaclab.sim as sim_utils
 from isaaclab.sim.spawners.from_files import from_files
-from pxr import Gf, PhysxSchema, Sdf, Usd, UsdGeom, UsdPhysics
+from pxr import PhysxSchema, Sdf, Usd, UsdGeom
 
 from env.global_configs import ROBOTS_PATH
+from env.robot_manager.robot_config._g1d_bake import is_baked_g1d_appearance
 from env.robot_manager.robot_config._g1d_common import (
+    _match_visual_prim,
     apply_filtered_pairs,
+    apply_query_frame_masses,
     apply_urdf_arm_limits,
     bind_g1d_body_material,
     dexhand_usd_dir,
+    query_frame_mass_overrides,
     strip_dex1_gripper,
 )
 from env.robot_manager.robot_config._wuji_knit_glove import attach_wuji_knit_glove
@@ -133,22 +136,12 @@ def spawn(prim_path, cfg, *args, **kwargs):
                             continue
                         vis_name = vis_elem.get("name") or ""
                         mesh_el = vis_elem.find("geometry/mesh")
-                        stem = Path(mesh_el.get("filename")).stem if mesh_el is not None else ""
-                        target = next(
-                            (
-                                t
-                                for t in targets
-                                if t.GetPath() not in used
-                                and (
-                                    (vis_name and (t.GetName() == vis_name or vis_name in str(t.GetPath())))
-                                    or (stem and stem in str(t.GetPath()))
-                                )
-                            ),
-                            None,
+                        stem = (
+                            Path(mesh_el.get("filename")).stem
+                            if mesh_el is not None and mesh_el.get("filename")
+                            else ""
                         )
-                        if target is None or target.GetPath() in used:
-                            target = next((t for t in targets if t.GetPath() not in used), targets[idx])
-                        used.add(target.GetPath())
+                        target = _match_visual_prim(vis_elem, targets, used, idx)
                         glossy = vis_name.startswith("visual_nail_") or "nail_cap" in stem
                         _bind_hand_color(target, color, glossy_metal=glossy, link_name=name, vis_name=vis_name)
                     continue
@@ -179,23 +172,15 @@ def spawn(prim_path, cfg, *args, **kwargs):
             link_materials=LINK_MATERIALS,
             cache=materials,
             sim_utils_mod=sim_utils,
+            urdf_link=link,
         )
-    add_black_trim(prim)
+    if not is_baked_g1d_appearance(source):
+        add_black_trim(prim)
     apply_filtered_pairs(prim, contract["collision_exclusions"], label="collision")
+    # Frozen revisions leave query-frame rigid_bodies empty, so the importer's
+    # 1 kg default would sag the 5 N·m wrist. Author 1e-7 kg before PhysX reads it.
+    apply_query_frame_masses(prim, query_frame_mass_overrides(source.findall("link"), dynamics))
     for data in dynamics.values():
-        # Preserve vendor USD numerical masses for geometry-free query frames.
-        # Otherwise URDF import can assign its 1 kg fallback to a massless tip.
-        for name, attrs in (data.get("rigid_bodies") or {}).items():
-            if not attrs or not name.endswith(("_tip", "_fingertip", "_wrist_imu_frame")):
-                continue
-            if "physics:mass" not in attrs or "physics:diagonalInertia" not in attrs:
-                continue
-            body = prim.GetChild(name)
-            if not body:
-                raise ValueError(f"Missing query frame: {name}")
-            mass = UsdPhysics.MassAPI.Apply(body)
-            mass.CreateMassAttr(float(attrs["physics:mass"]))
-            mass.CreateDiagonalInertiaAttr(Gf.Vec3f(*ast.literal_eval(attrs["physics:diagonalInertia"])))
         for name, attrs in (data.get("joints") or {}).items():
             if not attrs:
                 continue  # Source standalone world fixation is absent on the mounted hand.
@@ -214,7 +199,7 @@ def spawn(prim_path, cfg, *args, **kwargs):
                         key, Sdf.ValueTypeNames.Token if isinstance(value, str) else Sdf.ValueTypeNames.Float
                     )
                 attr.Set(value)
-    attach_wuji_knit_glove(prim, directory)
+    attach_wuji_knit_glove(prim, directory, required=model_name.endswith("_with_glove"))
     return prim
 
 

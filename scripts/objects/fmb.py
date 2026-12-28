@@ -690,19 +690,8 @@ def names():
 
 
 def table_text(table):
-    """object_names.json as it is kept: one line per category / language, aliases on one line."""
-
-    def one(v):
-        return json.dumps(v, ensure_ascii=False)
-
-    rows = []
-    for oid, v in table.items():
-        if isinstance(v, str):
-            rows.append(f"    {one(oid)}: {one(v)}")
-        else:
-            inner = ",\n".join(f"        {one(k)}: {one(x)}" for k, x in v.items())
-            rows.append(f"    {one(oid)}: {{\n{inner}\n    }}")
-    return "{\n" + ",\n".join(rows) + "\n}\n"
+    """object_names.json canonical formatting: 2-space indented UTF-8 JSON with trailing newline."""
+    return json.dumps(table, indent=2, ensure_ascii=False) + "\n"
 
 
 # ---------------------------------------------------------------- USD and metadata

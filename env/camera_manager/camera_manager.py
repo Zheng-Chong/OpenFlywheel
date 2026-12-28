@@ -175,6 +175,7 @@ class CameraManager:
                 default_frequency = config.pop("default_frequency")
             if "annotator" in config:
                 config.pop("annotator")
+            resolution_scale = float(config.pop("resolution_scale", 1.0))
             random_config = config.pop("random", {})
             self.random_config = OmegaConf.create(random_config)
 
@@ -242,7 +243,11 @@ class CameraManager:
                     self.cameras_xform[env_id].append(cur_camera_xform)
 
                     cur_camera_path = cur_camera_xform_path + args_info["path"]
-                    cur_camera_resolution = args_info["resolution"]
+                    w, h = args_info["resolution"]
+                    if resolution_scale != 1.0:
+                        w = max(64, int(round(w * resolution_scale)) & ~1)
+                        h = max(64, int(round(h * resolution_scale)) & ~1)
+                    cur_camera_resolution = (w, h)
                     cur_camera = Camera(
                         prim_path=cur_camera_path,
                         resolution=cur_camera_resolution,
@@ -272,7 +277,11 @@ class CameraManager:
                     self._set_camera_semantics(cur_camera_xform, camera_name, camera_config)
                     self.cameras_xform[env_id].append(cur_camera_xform)
                     cur_camera_path = cur_camera_xform_path + args_info["path"]
-                    cur_camera_resolution = args_info["resolution"]
+                    w, h = args_info["resolution"]
+                    if resolution_scale != 1.0:
+                        w = max(64, int(round(w * resolution_scale)) & ~1)
+                        h = max(64, int(round(h * resolution_scale)) & ~1)
+                    cur_camera_resolution = (w, h)
                     cur_camera = Camera(
                         prim_path=cur_camera_path,
                         resolution=cur_camera_resolution,
@@ -304,7 +313,11 @@ class CameraManager:
                     )
                     self.cameras_xform[env_id].append(cur_camera_xform)
                     cur_camera_path = cur_camera_xform_path + f"/{camera_name}"
-                    cur_camera_resolution = args_info["resolution"]
+                    w, h = args_info["resolution"]
+                    if resolution_scale != 1.0:
+                        w = max(64, int(round(w * resolution_scale)) & ~1)
+                        h = max(64, int(round(h * resolution_scale)) & ~1)
+                    cur_camera_resolution = (w, h)
                     cur_camera = Camera(
                         prim_path=cur_camera_path,
                         resolution=cur_camera_resolution,
@@ -418,7 +431,7 @@ class CameraManager:
         self.post_init()
         env_id_list = list(range(self.num_envs))
         self.init_camera_pose(env_ids=env_id_list)
-        self.sim.sim_step()
+        self.sim.sim_step(render=False)
 
     def get_camera_intrinsics(self, cam_id: int, env_id: int = 0) -> np.ndarray:
         """

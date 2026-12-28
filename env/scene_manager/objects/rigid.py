@@ -393,10 +393,13 @@ class RigidObject(SingleRigidPrim, SingleGeometryPrim):
         points_local = np.array(mesh_prim.GetPointsAttr().Get(), dtype=np.float32)
         world_tf = omni.usd.get_world_transform_matrix(mesh_prim.GetPrim())
 
-        points_world = np.array(
-            [list(world_tf.Transform(Gf.Vec3d(float(p[0]), float(p[1]), float(p[2])))) for p in points_local],
-            dtype=np.float32,
-        )
+        if points_local.size == 0:
+            points_world = np.empty((0, 3), dtype=np.float32)
+        else:
+            mat = np.asarray(world_tf, dtype=np.float64)
+            points_world = (
+                points_local.reshape(-1, 3).astype(np.float64, copy=False) @ mat[:3, :3] + mat[3, :3]
+            ).astype(np.float32)
 
         rot_quat = world_tf.ExtractRotationQuat()
         pos_world = np.array(world_tf.ExtractTranslation(), dtype=np.float32)

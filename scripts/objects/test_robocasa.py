@@ -312,3 +312,68 @@ def test_align_hulls_to_visual_z_fixes_floating_and_sinking():
     hulls, fix = R.align_hulls_to_visual_z([(vs, fs, vols)], vis_jug, -0.12, 0.12)
     assert fix is not None and fix.get("added_base_hull") and len(hulls) == 2
     assert min(h[0][:, 2].min() for h in hulls) == pytest.approx(-0.12, abs=1e-4)
+
+
+def test_hsv_colour_classification_boundaries():
+    import partnet_mobility as P
+
+    # Achromatic gate: dark greys must never snap to brown in RGB Euclidean space
+    assert P.classify_rgb((80, 80, 80)) == "grey"
+    assert P.classify_rgb((86, 86, 86)) == "grey"
+    assert P.classify_rgb((87, 85, 88)) == "grey"
+    assert P.classify_rgb((74, 68, 64)) == "grey"
+    assert P.classify_rgb((68, 61, 74)) == "grey"
+    assert P.classify_rgb((35, 35, 35)) == "black"
+    assert P.classify_rgb((55, 55, 55)) == "black"
+    assert P.classify_rgb((65, 65, 65)) == "grey"
+    assert P.classify_rgb((154, 154, 154)) == "grey"
+    assert P.classify_rgb((156, 156, 156)) == "light grey"
+    assert P.classify_rgb((209, 209, 209)) == "light grey"
+    assert P.classify_rgb((211, 211, 211)) == "white"
+    assert P.classify_rgb((245, 245, 245)) == "white"
+
+    # Chromatic cases: warm earth tones and vivid hues
+    assert P.classify_rgb((110, 70, 40)) == "brown"
+    assert P.classify_rgb((118, 53, 40)) == "brown"
+    assert P.classify_rgb((169, 148, 113)) == "wooden"
+    assert P.classify_rgb((222, 203, 160)) == "beige"
+    assert P.classify_rgb((124, 47, 47)) == "red"
+    assert P.classify_rgb((241, 41, 42)) == "red"
+    assert P.classify_rgb((235, 120, 35)) == "orange"
+    assert P.classify_rgb((186, 172, 92)) == "yellow"
+    assert P.classify_rgb((200, 221, 113)) == "green"
+    assert P.classify_rgb((97, 117, 168)) == "blue"
+    assert P.classify_rgb((120, 60, 150)) == "purple"
+    assert P.classify_rgb((184, 86, 123)) == "pink"
+
+
+def test_object_colour_and_partnet_colour_of_png(tmp_path):
+    np = pytest.importorskip("numpy")
+    Image = pytest.importorskip("PIL.Image")
+    import partnet_mobility as P
+
+    def write_render(name, fg_rgb, bg_rgb=(245, 245, 245)):
+        arr = np.full((64, 64, 3), bg_rgb, dtype=np.uint8)
+        arr[16:48, 16:48] = fg_rgb
+        path = tmp_path / name
+        Image.fromarray(arr).save(path)
+        return path
+
+    dark_grey_png = write_render("dark_grey.png", (80, 80, 80))
+    brown_png = write_render("brown.png", (110, 70, 40))
+    red_png = write_render("red.png", (190, 40, 40))
+    white_on_grey_png = write_render("white.png", (245, 245, 245), bg_rgb=(170, 170, 170))
+
+    for fn in (R.object_colour, P.colour_of):
+        assert fn(dark_grey_png) == "grey"
+        assert fn(brown_png) == "brown"
+        assert fn(red_png) == "red"
+        assert fn(white_on_grey_png) == "white"
+
+
+def test_object_kind_names_detects_lid_subparts():
+    assert R.object_kind_names("saucepan", "Saucepan003_Lid") == (("lid", "盖子"), ("saucepan lid", "奶锅盖"))
+    assert R.object_kind_names("saucepan", "Saucepan003") == (("pot", "锅"), ("saucepan", "奶锅"))
+    assert R.object_kind_names("jar", "Jar003_Lid") == (("lid", "盖子"), ("jar lid", "罐盖"))
+    assert R.object_kind_names("tupperware", "Tupperware028_Lid") == (("lid", "盖子"), ("container lid", "保鲜盒盖"))
+    assert R.object_kind_names("pot", "Pot001_Lid") == (("lid", "盖子"), ("stock pot lid", "汤锅盖"))

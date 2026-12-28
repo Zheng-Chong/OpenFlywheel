@@ -245,6 +245,9 @@ def limit_joint_speeds():
 
     from env.environment.isaaclab_compat import joint_velocity_limit
 
+    if getattr(ActuatorCollection, "_ofw_speed_limited", False):
+        return
+
     submit, reset = ActuatorCollection.submit_commands, ActuatorCollection.reset
 
     def limits(collection, like):
@@ -291,6 +294,7 @@ def limit_joint_speeds():
             return _write(self, *args, **kwargs)
 
         setattr(Articulation, name, write_and_reset)
+    ActuatorCollection._ofw_speed_limited = True
 
 
 def begin_reload():

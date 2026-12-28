@@ -11,6 +11,7 @@ from isaaclab.sim.converters import UrdfConverter
 from isaaclab.sim.spawners.from_files import from_files
 
 from env.global_configs import ROBOTS_PATH
+from env.robot_manager.robot_config._g1d_bake import is_baked_g1d_appearance
 from env.robot_manager.robot_config._g1d_common import (
     apply_filtered_pairs,
     apply_urdf_arm_limits,
@@ -72,8 +73,10 @@ def spawn(prim_path, cfg, *args, **kwargs):
                 link_materials=LINK_MATERIALS,
                 cache=materials,
                 sim_utils_mod=sim_utils,
+                urdf_link=link,
             )
-    add_black_trim(prim)
+    if not is_baked_g1d_appearance(source):
+        add_black_trim(prim)
     apply_filtered_pairs(prim, contract["collision_exclusions"], validate=False)
     # Do not silently accept an importer which drops the six passive couplings.
     native = [

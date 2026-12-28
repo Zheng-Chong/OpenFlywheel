@@ -7,9 +7,11 @@ annotator:
   cam_head:
     enabled: true
     rgb_capture: {type: rgb, device: cpu}
+    distance_to_image_plane_capture: {type: distance_to_image_plane, device: cpu}
   cam_head_right:
     enabled: true
     rgb_capture: {type: rgb, device: cpu}
+    distance_to_image_plane_capture: {type: distance_to_image_plane, device: cpu}
 cam_third:
   camera:
     type: Gemini_345Lg

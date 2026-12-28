@@ -36,6 +36,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.dexhands import (
     cup_grasp_demo as cgd,  # noqa: E402
+    humanlike_motion as hm,  # noqa: E402
     pour_beans_sharpa as pbs,  # noqa: E402
     x_anything_sharpa as xas,  # noqa: E402
 )
@@ -51,7 +52,7 @@ WUJI_HAND = cgd.WUJI
 WUJI_CONTRACT_PATH = ROOT / "real2sim" / "robot" / "g1d_wuji_hand2_1" / "model_contract.json"
 
 OPEN_POSE = np.zeros(HAND_DIM, dtype=np.float64)
-PRESHAPE_POSE = np.r_[[0.0, -1.45, 0.0, 0.0], [0.0, 0.0, 0.30, 0.20] * 4].astype(np.float64)
+PRESHAPE_POSE = np.r_[[0.0, -0.83, 0.0, 0.0], [0.0, 0.0, 0.30, 0.20] * 4].astype(np.float64)
 R_REF = 0.036  # m reference cylinder radius for adapted_closed_pose
 
 # Active flexion indices for compliant tactile preload (strictly positive = closing direction; never ab/adduction)
@@ -117,9 +118,11 @@ def default_wuji_limits(side: str = "left") -> np.ndarray:
 
 
 def clip_wuji_hand(pose: np.ndarray | list[float], limits: np.ndarray | None = None) -> np.ndarray:
-    """Clip a 20D Wuji Hand 2.1 command to its joint limits."""
+    """Clip a 20D Wuji Hand 2.1 command to hardware ∩ human physiological joint limits."""
+    from scripts.dexhands import human_limits as _hl
+
     lim = default_wuji_limits() if limits is None else np.asarray(limits, dtype=np.float64)
-    return np.clip(np.asarray(pose, dtype=np.float64), lim[:, 0], lim[:, 1])
+    return _hl.clip_hand_human(pose, lim, hand_type="wuji")
 
 
 def side_grasp(out: float, radius: float, palm_z_shift: float = 0.0) -> tuple[Rotation, np.ndarray]:
@@ -143,7 +146,7 @@ def adapted_closed_pose(
     delta = float(np.clip((R_REF - float(radius)) / R_REF, -0.35, 0.65))
     thumb = [
         0.10 + 0.18 * delta + 0.30 * float(extra_thumb),
-        -1.45,
+        -0.83,
         1.15 + 0.35 * delta + float(extra_thumb),
         1.20 + 0.35 * delta + float(extra_thumb),
     ]
@@ -399,6 +402,57 @@ class _WujiWholeBodySession:
                 loaded={arm.arm_key: loaded},
             )
 
+    def reach_to_grasp(
+        self,
+        idx: int,
+        hover: np.ndarray,
+        pre: np.ndarray,
+        grip: np.ndarray,
+        target_rot: Rotation,
+        q_pre: np.ndarray,
+        q_target: np.ndarray,
+        q_open: np.ndarray,
+        style: hm.MotionStyle,
+        *,
+        steps: int | None = None,
+        idle_idx: int | None = None,
+    ):
+        """One continuous hover -> pre-grasp -> grip reach with coupled grip aperture and concurrent idle-arm park.
+
+        The wrist orientation and the hand preshape are both complete when the final straight slide starts, so
+        the slide itself is identical to the legacy pre -> grip segment.
+        """
+        arm = self.arms[idx]
+        p0, r0 = arm.grasp_point(), arm.pose()[1]
+        path = hm.grasp_reach_path(p0, hover, pre, grip, style)
+        n = hm.reach_steps(path.length, style) if steps is None else max(1, int(steps))
+        s_law = hm.reach_time_law(n, style.peak_frac)
+        i_slide = int(np.searchsorted(s_law, path.slide_start - 1e-9))
+        tau_end = max(1, min(n, i_slide + 1)) / n
+        aperture = hm.aperture_profile(self.h[arm.grip_key], q_pre, q_target, q_open, style)
+        rotvec = (target_rot * r0.inv()).as_rotvec()
+
+        idle_key = q_idle0 = q_idle1 = None
+        if idle_idx is not None and idle_idx != idx and 0 <= int(idle_idx) < len(self.arms):
+            idle_arm = self.arms[int(idle_idx)]
+            side = "left" if "left" in idle_arm.arm_key else "right"
+            q1 = idle_arm_park_q(side, self.arm_limits.get(idle_arm.arm_key))
+            if float(np.max(np.abs(q1 - self.q[idle_arm.arm_key]))) > 0.04:
+                idle_key, q_idle0, q_idle1 = idle_arm.arm_key, self.q[idle_arm.arm_key].copy(), q1
+
+        for i, s in enumerate(s_law, start=1):
+            t = i / n
+            u_rot = float(np.clip(s / max(path.slide_start, 1e-6), 0.0, 1.0))
+            rt = Rotation.from_rotvec(rotvec * u_rot) * r0
+            q_map = {arm.arm_key: arm.ik(path.point(s), rt, smooth=True)}
+            if idle_key is not None:
+                q_map[idle_key] = q_idle0 + (q_idle1 - q_idle0) * hm.window(t, 0.0, 0.6)
+            yield from self.emit(
+                q_map=q_map,
+                h_map={arm.grip_key: aperture(t / tau_end)},
+                loaded={arm.arm_key: False},
+            )
+
     def close_with_tactile_gate(
         self,
         idx: int,
@@ -634,6 +688,110 @@ def _lift_with_ceiling_protection(
         )
 
 
+def _toward_body_xy(arm: Any, point: np.ndarray) -> np.ndarray:
+    """Unit xy direction from `point` toward the robot root (robot faces +y, so -y when the root is unavailable)."""
+    try:
+        d = np.asarray(arm.root(), dtype=np.float64)[:2] - np.asarray(point, dtype=np.float64)[:2]
+    except AttributeError:
+        return np.array([0.0, -1.0], dtype=np.float64)
+    n = float(np.linalg.norm(d))
+    return d / n if n > 1e-6 else np.array([0.0, -1.0], dtype=np.float64)
+
+
+def _humanlike_lift(
+    sess: _WujiWholeBodySession,
+    idx: int,
+    hand_rot: Rotation,
+    waist_target: np.ndarray,
+    lift_grasp: np.ndarray,
+    lift_delta: float,
+    style: hm.MotionStyle,
+    min_steps: int = 24,
+):
+    """Arm and lift column raise the object together (column takes `style.lift_column_share`), torso unpitching.
+
+    The arm tracks a world-frame hand path (vertical first, then a small pull toward the body), so whatever the
+    column does not deliver, including a column at its ceiling or jammed, the arm makes up; any residual height is
+    finished by an arm-only move as in `_lift_with_ceiling_protection`.
+    """
+    arm = sess.arms[idx]
+    p0 = np.asarray(arm.grasp_point(), dtype=np.float64)
+    l0, w0 = sess.cur_lift.copy(), sess.cur_waist.copy()
+    w1 = np.asarray(waist_target, dtype=np.float64)
+    col = float(lift_grasp[0]) + float(style.lift_column_share) * float(lift_delta)
+    l1 = np.array([float(np.clip(col, pbs.LIFT_LIMITS[0, 0], pbs.LIFT_LIMITS[0, 1]))], dtype=np.float64)
+    col_dz = max(0.0, float(l1[0] - l0[0]))
+    n = max(int(min_steps), int(np.ceil(col_dz / 0.0024)), int(np.ceil(float(lift_delta) / 0.0035)))
+    n = max(1, int(round(n * style.duration_scale)))
+    toward = _toward_body_xy(arm, p0)
+    for i in range(1, n + 1):
+        t = i / n
+        u = hm.minimum_jerk(t)
+        pt = p0 + hm.lift_offset(t, lift_delta, toward, style.lift_retract)
+        yield from sess.emit(
+            q_map={arm.arm_key: arm.ik(pt, hand_rot, smooth=True)},
+            waist=w0 + (w1 - w0) * u,
+            lift=l0 + (l1 - l0) * u,
+            loaded={arm.arm_key: True},
+        )
+    cur_pt = np.asarray(arm.grasp_point(), dtype=np.float64)
+    rem_z = float(lift_delta) - (float(cur_pt[2]) - float(p0[2]))
+    if rem_z > 0.010:
+        arm_dz = float(min(rem_z, float(lift_delta) + 0.02))
+        yield from sess.move_arm(
+            idx,
+            cur_pt + np.array([0.0, 0.0, arm_dz], dtype=np.float64),
+            hand_rot,
+            steps=max(12, int(np.ceil(arm_dz / 0.0025))),
+            loaded=True,
+        )
+
+
+def episode_style(centre: np.ndarray, ext: np.ndarray) -> hm.MotionStyle | None:
+    """Per-episode human-like motion style, or None when `OFW_DEXHAND_MOTION=legacy`."""
+    if hm.motion_profile() == "legacy":
+        return None
+    return hm.sample_style(hm.episode_seed(centre, ext))
+
+
+def _approach_grasp(
+    sess: _WujiWholeBodySession,
+    idx: int,
+    hover: np.ndarray,
+    pre: np.ndarray,
+    grip: np.ndarray,
+    hand_rot: Rotation,
+    pre_q: np.ndarray,
+    closed_q: np.ndarray,
+    style: hm.MotionStyle | None,
+):
+    if style is None:
+        yield from sess.move_arm(idx, hover, hand_rot, hand_q=pre_q, steps=45)
+        yield from sess.move_arm(idx, pre, hand_rot, hand_q=pre_q, steps=24)
+        yield from sess.move_arm(idx, grip, hand_rot, hand_q=pre_q, steps=26)
+        return
+    open_q = clip_wuji_hand(OPEN_POSE, sess.arms[idx].hand_limits)
+    yield from sess.reach_to_grasp(idx, hover, pre, grip, hand_rot, pre_q, closed_q, open_q, style)
+
+
+def _lift_object(
+    sess: _WujiWholeBodySession,
+    idx: int,
+    hand_rot: Rotation,
+    waist_target: np.ndarray,
+    lift_grasp: np.ndarray,
+    lift_delta: float,
+    hold_n: int,
+    style: hm.MotionStyle | None,
+):
+    if style is None:
+        yield from _lift_with_ceiling_protection(sess, idx, hand_rot, waist_target, lift_grasp, lift_delta, hold_n)
+    else:
+        yield from _humanlike_lift(
+            sess, idx, hand_rot, waist_target, lift_grasp, lift_delta, style, min_steps=max(24, int(0.75 * hold_n))
+        )
+
+
 def _preposition_torso(
     sess: _WujiWholeBodySession,
     waist_target: np.ndarray,
@@ -706,22 +864,17 @@ def wuji_pick_anything_actions(
     waist_grasp, lift_grasp = xas.compute_wholebody_grasp_pose(plan["bottom"], plan["centre"][:2], sess.waist0)
     waist_lifted = np.array([waist_grasp[0], min(waist_grasp[1], pbs.WAIST_PITCH_POUR)], dtype=np.float64)
 
+    style = episode_style(plan["centre"], plan["ext"])
     start = plan["grip"] - float(plan.get("slide", SLIDE)) * plan["palm_in"]
     idle_idx = sess.by_side.get("right" if plan["side"] == "left" else "left")
     yield from _preposition_torso(sess, waist_grasp, lift_grasp, idle_idx=idle_idx)
-    yield from sess.move_arm(
-        idx,
-        start + np.array([0.0, 0.0, HOVER]),
-        plan["hand_rot"],
-        hand_q=pre_q,
-        steps=45,
+    yield from _approach_grasp(
+        sess, idx, start + np.array([0.0, 0.0, HOVER]), start, plan["grip"], plan["hand_rot"], pre_q, closed_q, style
     )
-    yield from sess.move_arm(idx, start, plan["hand_rot"], hand_q=pre_q, steps=24)
-    yield from sess.move_arm(idx, plan["grip"], plan["hand_rot"], hand_q=pre_q, steps=26)
     gate = yield from sess.close_with_tactile_gate(idx, plan["primitive"], pre_q, thumb_q, closed_q)
     _populate_info(info_out, plan, gate)
-    yield from sess.hold_steps(8, loaded={arm.arm_key: True})
-    yield from _lift_with_ceiling_protection(sess, idx, plan["hand_rot"], waist_lifted, lift_grasp, LIFT_UP, hold_n=36)
+    yield from sess.hold_steps(8 if style is None else 5, loaded={arm.arm_key: True})
+    yield from _lift_object(sess, idx, plan["hand_rot"], waist_lifted, lift_grasp, LIFT_UP, 36, style)
     yield from sess.hold_steps(35, loaded={arm.arm_key: True})
 
 
@@ -754,22 +907,17 @@ def wuji_place_anything_actions(
     waist_grasp, lift_grasp = xas.compute_wholebody_grasp_pose(plan["bottom"], plan["centre"][:2], sess.waist0)
     waist_carry = np.array([sess.waist0[0], min(waist_grasp[1], pbs.WAIST_PITCH_POUR)], dtype=np.float64)
 
+    style = episode_style(plan["centre"], plan["ext"])
     start = plan["grip"] - float(plan.get("slide", SLIDE)) * plan["palm_in"]
     idle_idx = sess.by_side.get("right" if plan["side"] == "left" else "left")
     yield from _preposition_torso(sess, waist_grasp, lift_grasp, idle_idx=idle_idx)
-    yield from sess.move_arm(
-        idx,
-        start + np.array([0.0, 0.0, HOVER]),
-        plan["hand_rot"],
-        hand_q=pre_q,
-        steps=45,
+    yield from _approach_grasp(
+        sess, idx, start + np.array([0.0, 0.0, HOVER]), start, plan["grip"], plan["hand_rot"], pre_q, closed_q, style
     )
-    yield from sess.move_arm(idx, start, plan["hand_rot"], hand_q=pre_q, steps=24)
-    yield from sess.move_arm(idx, plan["grip"], plan["hand_rot"], hand_q=pre_q, steps=26)
     gate = yield from sess.close_with_tactile_gate(idx, plan["primitive"], pre_q, thumb_q, closed_q)
     _populate_info(info_out, plan, gate)
-    yield from sess.hold_steps(8, loaded={arm.arm_key: True})
-    yield from _lift_with_ceiling_protection(sess, idx, plan["hand_rot"], waist_carry, lift_grasp, LIFT_UP, hold_n=34)
+    yield from sess.hold_steps(8 if style is None else 5, loaded={arm.arm_key: True})
+    yield from _lift_object(sess, idx, plan["hand_rot"], waist_carry, lift_grasp, LIFT_UP, 34, style)
 
     cur_w_pos, cur_w_rot = arm.pose()
     live_pos, _, live_half_h = dex_plan._live_object_half_height(env, plan["ext"])
@@ -834,22 +982,17 @@ def wuji_handover_anything_actions(
     waist_grasp, lift_grasp = xas.compute_wholebody_grasp_pose(bottom, ho_plan["g_grip"][:2], sess.waist0)
     waist_ho = np.array([sess.waist0[0], min(waist_grasp[1], pbs.WAIST_PITCH_POUR)], dtype=np.float64)
 
+    style = episode_style(centre, ext)
     g_grip = ho_plan["g_grip"]
     g_start = g_grip - SLIDE * g_plan["palm_in"]
     yield from _preposition_torso(sess, waist_grasp, lift_grasp, idle_idx=t_idx)
-    yield from sess.move_arm(
-        g_idx,
-        g_start + np.array([0.0, 0.0, HOVER]),
-        g_plan["hand_rot"],
-        hand_q=g_pre,
-        steps=45,
+    yield from _approach_grasp(
+        sess, g_idx, g_start + np.array([0.0, 0.0, HOVER]), g_start, g_grip, g_plan["hand_rot"], g_pre, g_closed, style
     )
-    yield from sess.move_arm(g_idx, g_start, g_plan["hand_rot"], hand_q=g_pre, steps=24)
-    yield from sess.move_arm(g_idx, g_grip, g_plan["hand_rot"], hand_q=g_pre, steps=26)
     g_gate = yield from sess.close_with_tactile_gate(g_idx, g_plan["primitive"], g_pre, g_thumb, g_closed)
     _populate_info(info_out, g_plan, g_gate)
-    yield from sess.hold_steps(8, loaded={g_arm.arm_key: True})
-    yield from _lift_with_ceiling_protection(sess, g_idx, g_plan["hand_rot"], waist_ho, lift_grasp, LIFT_UP, hold_n=30)
+    yield from sess.hold_steps(8 if style is None else 5, loaded={g_arm.arm_key: True})
+    yield from _lift_object(sess, g_idx, g_plan["hand_rot"], waist_ho, lift_grasp, LIFT_UP, 30, style)
 
     ho_z = max(bottom + HANDOVER_Z_ABOVE_TABLE, float(g_arm.grasp_point()[2]))
     ho_center = np.array([0.0, HANDOVER_Y, ho_z], dtype=np.float64)

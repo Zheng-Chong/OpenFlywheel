@@ -28,7 +28,7 @@ from scripts.g1d import affordance_dexhand as dex_plan
 
 TASK = base.TASK
 ACCEPTANCE = "pick_anything_sharpa_wave_v1"
-STEP_LIM = 900  # 30 s at 30 Hz: wholebody adapt + approach + staged/pinch closure + lift
+STEP_LIM = 900  # 30 s at 30 Hz: wholebody adapt + approach + staged/pinch closure + lift (+360 on mobile base)
 TAIL = base.TAIL
 HOLD = base.HOLD
 audit = base.audit
@@ -103,6 +103,11 @@ class Episode(base.Episode):
                 "hand_name": self.grasp_info.get("hand_name", dex_plan.SHARPA_GRIPPER_KEY),
                 "expert_mode": self.expert_mode,
                 "stage_attribution": early_abort.build_episode_stage_attribution(self),
+                **(
+                    {"mobile_approach": self.grasp_info["mobile_approach"]}
+                    if "mobile_approach" in self.grasp_info
+                    else {}
+                ),
             }
         )
         return out

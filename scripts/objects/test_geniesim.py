@@ -88,3 +88,59 @@ def test_selection_never_executes_asset_python(tmp_path, monkeypatch):
     result = G.select(tmp_path)
     assert not result["chosen"] and len(result["dropped"]) == 1
     assert not marker.exists()
+
+
+def test_logical_source_paths_preserves_symlink_mount_and_blocks_escape(tmp_path):
+    real_root = tmp_path / "nas_mount" / "geniesim"
+    (real_root / "objects" / "a").mkdir(parents=True)
+    outside = tmp_path / "outside_dir"
+    outside.mkdir()
+    (real_root / "objects" / "escape_link").symlink_to(outside)
+    link_root = tmp_path / "data_mount" / "geniesim"
+    link_root.parent.mkdir(parents=True)
+    link_root.symlink_to(real_root)
+
+    src, folder = G._logical_source_paths(link_root, "objects/a")
+    assert src == link_root
+    assert folder == link_root / "objects" / "a"
+    with pytest.raises(ValueError, match="escapes"):
+        G._logical_source_paths(link_root, "../outside")
+    with pytest.raises(ValueError, match="escapes"):
+        G._logical_source_paths(link_root, "objects/escape_link")
+    with pytest.raises(ValueError, match="escapes"):
+        G._logical_source_paths(link_root, str(outside))
+
+
+def test_convert_one_falls_back_to_usd_zip_file_writer(tmp_path, monkeypatch):
+    pytest.importorskip("pxr")
+    import json
+
+    from pxr import Sdf, Usd, UsdGeom, UsdPhysics
+
+    folder = tmp_path / "source/objects/genie/fallback"
+    folder.mkdir(parents=True)
+    (folder / "object_parameters.json").write_text(json.dumps({"mass": 0.05, "upAxis": ["z"]}))
+    stage = Usd.Stage.CreateNew(str(folder / "Aligned.usda"))
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    UsdGeom.SetStageUpAxis(stage, "Z")
+    root = UsdGeom.Xform.Define(stage, "/Object")
+    stage.SetDefaultPrim(root.GetPrim())
+    mesh = UsdGeom.Cube.Define(stage, "/Object/Cube")
+    mesh.CreateSizeAttr(0.1)
+    UsdPhysics.CollisionAPI.Apply(mesh.GetPrim())
+    material = UsdPhysics.MaterialAPI.Apply(root.GetPrim())
+    material.CreateStaticFrictionAttr(0.5)
+    material.CreateDynamicFrictionAttr(0.3)
+    stage.GetRootLayer().Save()
+
+    orig_writer = getattr(Sdf, "ZipFileWriter", None) or Usd.ZipFileWriter
+    monkeypatch.setattr(Sdf, "ZipFileWriter", None, raising=False)
+    monkeypatch.setattr(Usd, "ZipFileWriter", orig_writer, raising=False)
+    result = G.convert_one(
+        tmp_path / "source",
+        {"src": "objects/genie/fallback", "id": "Rigid/geniesim_fallback/00000"},
+        tmp_path / "out",
+        "test",
+    )
+    assert (Path(result["dir"]) / "object.usdz").is_file()
+    assert G.missing_dependencies(Path(result["dir"]) / "object.usdz") == []

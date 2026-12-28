@@ -678,6 +678,13 @@ def build(vendor, out, model, usd_audit):
     ]
     contract["action_dimension"] = 14 + sum(len(h["joints"]) for h in contract["hands"].values())
     contract["optional_body_commands"] = {"waist_joint_state": 2, "lift_joint_state": 1}
+    import sys
+
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from env.robot_manager.robot_config._g1d_bake import bake_g1d_body_appearance
+
+    bake_g1d_body_appearance(robot, destination)
     ET.indent(robot)
     ET.ElementTree(robot).write(destination / "robot.urdf", encoding="utf-8", xml_declaration=True)
     for side, data in usd_audit[model].items():

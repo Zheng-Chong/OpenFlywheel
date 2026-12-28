@@ -2,12 +2,14 @@
 
 import json
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 from isaaclab.actuators import ImplicitActuatorCfg
 import isaaclab.sim as sim_utils
 from isaaclab.sim.spawners.from_files import from_files
 
 from env.global_configs import ROBOTS_PATH
+from env.robot_manager.robot_config._g1d_bake import is_baked_g1d_appearance
 from env.robot_manager.robot_config._g1d_common import (
     apply_filtered_pairs,
     bind_g1d_body_material,
@@ -39,21 +41,26 @@ def _spawn_g1d_aurora(prim_path, cfg, *args, **kwargs):
         r".*_aurora_.*": "aurora_black",
         **LINK_MATERIALS,
     }
+    source = ET.parse(cfg.asset_path).getroot()
+    urdf_links = {el.get("name"): el for el in source.findall("link") if el.get("name")}
     materials: dict[str, str] = {}
     for link in prim.GetChildren():
         visuals = link.GetChild("visuals")
         if not visuals:
             continue
+        lname = link.GetName()
         bind_g1d_body_material(
             prim_path,
             visuals,
-            link.GetName(),
+            lname,
             materials_cfg=colors,
             link_materials=aurora_links,
             cache=materials,
             sim_utils_mod=sim_utils,
+            urdf_link=urdf_links.get(lname),
         )
-    add_black_trim(prim)
+    if not is_baked_g1d_appearance(source):
+        add_black_trim(prim)
     contract_path = Path(cfg.asset_path).parent / "physics_contract.json"
     contract = json.loads(contract_path.read_text())
     pairs = [(a, b) for a, others in contract["filtered_pairs"].items() for b in others]

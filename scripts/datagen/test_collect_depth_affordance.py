@@ -25,7 +25,7 @@ sys.modules["env.seeding"].seed_everywhere = getattr(sys.modules["env.seeding"],
 
 from env.observation_manager.obs_manager import ObsManager  # noqa: E402
 from env.observation_manager.vision_utils import parse_camera_selection, requested_depth_cameras  # noqa: E402
-from scripts.datagen import collect, export  # noqa: E402
+from scripts.datagen import collect, depth_video, export  # noqa: E402
 from scripts.objects.affordance_vlm import look_at_cam_to_world, pinhole_intrinsics  # noqa: E402
 
 
@@ -591,12 +591,19 @@ def test_collect_end_to_end_consumes_obs_vision_depth_and_affordance(tmp_path: P
 
     with h5py.File(h5_path, "r") as f:
         d_head = f["vision/cam_head/depths"]
-        assert d_head.shape == (4, 120, 160) and d_head.dtype == np.float32
-        assert d_head.attrs["unit"] == "m"
-        np.testing.assert_allclose(d_head[0], 0.75)
+        assert d_head.ndim == 1 and d_head.dtype == np.uint8
+        assert d_head.attrs["encoding"] == "ffv1_mkv"
+        assert d_head.attrs["codec"] == "ffv1"
+        assert d_head.attrs["pix_fmt"] == "gray16le"
+        assert d_head.attrs["unit"] == "mm"
+        assert np.isclose(float(d_head.attrs["depth_scale"]), 0.001)
+        d_head_u16 = depth_video.read_hdf5_depth_uint16(d_head)
+        assert d_head_u16.shape == (4, 120, 160) and d_head_u16.dtype == np.uint16
+        np.testing.assert_array_equal(d_head_u16[0], np.full((120, 160), 750, dtype=np.uint16))
         assert f["vision/cam_head/intrinsic_matrix"].shape == (3, 3)
         assert f["vision/cam_head/extrinsic_matrices"].shape == (4, 4, 4)
-        assert f["vision/cam_left_wrist/depths"].shape == (4, 120, 160)
+        d_lw_u16 = depth_video.read_hdf5_depth_uint16(f["vision/cam_left_wrist/depths"])
+        assert d_lw_u16.shape == (4, 120, 160) and d_lw_u16.dtype == np.uint16
         assert "depths" not in f["vision/cam_right_wrist"]
         assert f["affordance_2d/cam_head/heatmap_uint8"].shape == (4, 48, 64)
         assert f["affordance_2d/cam_head/keypoints_xy_score"].shape == (4, 4, 3)
@@ -604,7 +611,8 @@ def test_collect_end_to_end_consumes_obs_vision_depth_and_affordance(tmp_path: P
 
     export.check_raw_episodes([(h5_path, quality)])
     card_md = export.card("ds", {"revision": {}}, [(h5_path, quality)], {"episodes": 1, "frames": 4, "fps": 30})
-    assert "Depth (stored in raw HDF5" in card_md
+    assert "observation.depth.cam_high" in card_md
+    assert "raw HDF5 `vision/<cam>/depths`" in card_md
     assert "2D affordance annotations" in card_md
 
 
@@ -692,8 +700,8 @@ def test_collect_depth_strict_error_and_export_checks(tmp_path: Path):
     h5_0 = seed_dir / "episode_000000.hdf5"
     q_0 = json.loads((seed_dir / "episode_000000.json").read_text(encoding="utf-8"))
     with h5py.File(h5_0, "r+") as f:
-        f["vision/cam_head/depths"].attrs["unit"] = "mm"
-    with pytest.raises(ValueError, match="expected unit 'm'"):
+        f["vision/cam_head/depths"].attrs["unit"] = "m"
+    with pytest.raises(ValueError, match="must have unit 'mm'"):
         export.check_raw_episodes([(h5_0, q_0)])
 
 
@@ -798,8 +806,9 @@ def test_depth_buffer_reuse_does_not_alias_and_late_affordance_pads_cleanly():
     drec.record(om.get_obs([0])[0])
     drec.record(om.get_obs([0])[0])
     d_payload, _ = drec.payload(2)
-    np.testing.assert_allclose(d_payload["cam_head"]["depths"][0], 1.0)
-    np.testing.assert_allclose(d_payload["cam_head"]["depths"][1], 2.0)
+    assert d_payload["cam_head"]["depths"].dtype == np.uint16
+    np.testing.assert_array_equal(d_payload["cam_head"]["depths"][0], np.full((4, 4), 1000, dtype=np.uint16))
+    np.testing.assert_array_equal(d_payload["cam_head"]["depths"][1], np.full((4, 4), 2000, dtype=np.uint16))
 
     # Late-appearing obs["vision"]["cam_head"]["affordance"] must pad leading empty frames cleanly
     arec = collect.Affordance2DRecorder(
@@ -1113,10 +1122,11 @@ def test_run_batch_forwards_and_resumes_depth_and_affordance_flags(tmp_path: Pat
     assert cfg["affordance_2d_heatmap_size"] == "32x24"
     assert cfg["affordance_2d_top_k"] == 12
 
-    # Resume with additional depth override on an episode-incomplete run and verify config persists
+    # A resumed output cannot silently turn a multi-camera dataset into monocular depth.
     (seed_dir / "episode_000001.json").unlink()
     spawned_cmds.clear()
     with (
+        patch.object(run_batch, "code_revision", return_value={"commit": "abc", "dirty": False}),
         patch.object(run_batch, "expert_version", return_value=None),
         patch.object(run_batch, "layout_files", return_value=[Path("a_0.json"), Path("a_1.json")]),
         patch.object(run_batch.time, "sleep", lambda s: None),
@@ -1134,6 +1144,10 @@ def test_run_batch_forwards_and_resumes_depth_and_affordance_flags(tmp_path: Pat
             ],
         ),
     ):
+        with pytest.raises(SystemExit):
+            run_batch.main()
+        assert not spawned_cmds
+        sys.argv = sys.argv[:-2]
         run_batch.main()
 
     assert "--record-depth" in spawned_cmds[0]
@@ -1141,5 +1155,6 @@ def test_run_batch_forwards_and_resumes_depth_and_affordance_flags(tmp_path: Pat
     assert "--affordance-2d-heatmap-size" in spawned_cmds[0]
     cfg_resumed = json.loads((out_dir / "collection_config.json").read_text(encoding="utf-8"))
     assert cfg_resumed["record_depth"] is True
+    assert cfg_resumed["depth_cameras"] == "cam_head,cam_left_wrist"
     assert cfg_resumed["record_affordance_2d"] is True
     assert cfg_resumed["affordance_2d_top_k"] == 12

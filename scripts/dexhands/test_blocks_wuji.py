@@ -1,4 +1,4 @@
-"""CPU unit tests for G1-D Wuji Hand 2.1 (with glove) G1-D Blocks Phase 0."""
+"""CPU unit tests for G1-D Wuji Hand 2.1 (with glove) OpenFlywheel-Blocks Phase 0."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import numpy as np
@@ -1948,3 +1949,671 @@ class TestPhase1ProbeFixes:
         assert clean["open_width"] == pytest.approx(
             0.030 * np.cos(np.radians(22.0)) + 0.030 * np.sin(np.radians(22.0)), abs=1e-4
         )
+
+
+PHASE2_TASKS = (
+    ("g1d_push_block_to_zone", "push_block_to_zone_actions"),
+    ("g1d_assemble_block_arch", "assemble_block_arch_actions"),
+    ("g1d_copy_block_row_by_card", "copy_block_row_by_card_actions"),
+)
+
+
+class TestPhase2WujiPluginsAndExperts:
+    @pytest.mark.parametrize(("task", "fn_name"), PHASE2_TASKS)
+    def test_phase2_plugins_registered_and_policy_approved(self, task, fn_name):
+        plugin_name = f"{task}_wuji_hand2_1"
+        mod = importlib.import_module(f"scripts.datagen.plugins.{plugin_name}")
+        base_mod = importlib.import_module(f"scripts.datagen.plugins.{task}")
+        assert mod.TASK == task
+        assert mod.ACCEPTANCE == base_mod.ACCEPTANCE
+        assert mod.STEP_LIM == base_mod.STEP_LIM
+        assert mod.TAIL == base_mod.TAIL
+        assert mod.HOLD == base_mod.HOLD
+        assert callable(mod.audit)
+        assert task in blocks_wuji.DEMOS
+        assert blocks_wuji.DEMOS[task] is getattr(blocks_wuji, fn_name)
+        assert plugin_name in dexhand_policy.OPTIMIZED_PLUGINS
+        assert "wuji_hand2_1" in dexhand_policy.OPTIMIZED_PLUGINS[plugin_name]
+        assert f"scripts.datagen.plugins.{plugin_name}" in early_abort.BLOCK_INTERMEDIATE
+        assert f"scripts.datagen.plugins.{plugin_name}" in early_abort.DEXHAND_STAGE_PLUGINS
+
+        d_opt = dexhand_policy.evaluate(
+            task, plugin_name, "g1d_blocks_studio_wuji_hand2_1_with_glove", hand="wuji_hand2_1", environ={}
+        )
+        assert d_opt.ok and d_opt.status == "optimized" and d_opt.expert_mode == "optimized"
+        d_base = dexhand_policy.evaluate(
+            task,
+            plugin_name,
+            "g1d_blocks_studio_wuji_hand2_1_with_glove",
+            hand="wuji_hand2_1",
+            environ={dexhand_policy.EXPERT_MODE_ENV: "baseline"},
+        )
+        assert not d_base.ok
+
+    def test_phase2_stream_limited_produces_54d_actions(self):
+        arm_lim = np.tile(np.array([-2.5, 2.5]), (7, 1))
+        hand_lim = np.tile(np.array([-1.0, 1.8]), (20, 1))
+
+        def _arm_stub(arm_key: str, grip_key: str) -> SimpleNamespace:
+            return SimpleNamespace(
+                arm_key=arm_key,
+                grip_key=grip_key,
+                cols=list(range(7)),
+                q=lambda: np.zeros(7, dtype=float),
+                key=SimpleNamespace(
+                    data=SimpleNamespace(
+                        soft_joint_pos_limits=np.expand_dims(arm_lim, 0),
+                        joint_pos=np.zeros((1, 27), dtype=float),
+                    )
+                ),
+                robot=SimpleNamespace(
+                    hand_limits=lambda: hand_lim,
+                    gripper_joint_indices=list(range(7, 27)),
+                ),
+            )
+
+        left_arm = _arm_stub("left_arm_joint_state", "left_ee_joint_state")
+        right_arm = _arm_stub("right_arm_joint_state", "right_ee_joint_state")
+        env = SimpleNamespace()
+        robot = SimpleNamespace(
+            arms=[left_arm, right_arm],
+            hand_joints=lambda raw: {
+                "left_arm_joint_state": raw["left_arm_joint_state"],
+                "right_arm_joint_state": raw["right_arm_joint_state"],
+                "left_ee_joint_state": [float(raw["left_ee_joint_state"][0])] * 20,
+                "right_ee_joint_state": [float(raw["right_ee_joint_state"][0])] * 20,
+            },
+        )
+        raw_seq = [
+            {
+                "left_arm_joint_state": np.full(7, 0.05),
+                "right_arm_joint_state": np.full(7, -0.05),
+                "left_ee_joint_state": [0.0],
+                "right_ee_joint_state": [1.0],
+            }
+        ]
+        streamed = list(blocks_wuji.stream_limited(env, robot, raw_seq))
+        assert len(streamed) >= 1
+        for act in streamed:
+            dim = (
+                len(act["left_arm_joint_state"])
+                + len(act["left_ee_joint_state"])
+                + len(act["right_arm_joint_state"])
+                + len(act["right_ee_joint_state"])
+            )
+            assert dim == 54
+
+    def test_wuji_push_z_clears_table_and_strikes_below_com(self):
+        table = 0.750
+        low = blocks_wuji.WUJI_BLOCKS.low  # 0.004 m
+        # 30 mm cube: lowest tip >= table + 3 mm, strike center <= table + 10 mm (< 15 mm COM)
+        z_cube = blocks_wuji._wuji_push_z(table, 0.030, low)
+        assert z_cube - low >= table + blocks_wuji.WUJI_PUSH_TABLE_CLEAR - 1e-9
+        assert z_cube <= table + 0.010 + 1e-9
+        assert z_cube < table + 0.015
+        # 15 mm tile: lowest tip >= table + 3 mm, strike center well below 15 mm top
+        z_tile = blocks_wuji._wuji_push_z(table, 0.015, low)
+        assert z_tile - low >= table + blocks_wuji.WUJI_PUSH_TABLE_CLEAR - 1e-9
+        assert z_tile < table + 0.012
+
+    def test_select_push_hand_rot_uses_steep_only_fallback(self, monkeypatch):
+        monkeypatch.setattr(
+            sd,
+            "PATTERN_PLACE_YAW",
+            {"left_arm_joint_state": np.radians(-90.0), "right_arm_joint_state": np.radians(90.0)},
+        )
+        seen_pitches: list[float] = []
+
+        def fake_eval(point, rot_t):
+            pitch_deg = float(np.degrees(np.arcsin(np.clip(-rot_t.as_matrix()[2, 0], -1.0, 1.0))))
+            seen_pitches.append(round(pitch_deg, 1))
+            if abs(pitch_deg - 72.0) < 1.0:
+                return 0.15, 0.5, np.zeros(7)
+            return 1.8, 3.0, np.zeros(7)
+
+        arm = SimpleNamespace(arm_key="left_arm_joint_state", evaluate_pose=fake_eval)
+        rot = blocks_wuji._select_push_hand_rot(
+            arm,
+            np.array([-0.15, -0.45, 0.76]),
+            np.array([-0.05, -0.45, 0.76]),
+            np.array([1.0, 0.0]),
+        )
+        chosen_pitch = float(np.degrees(np.arcsin(np.clip(-rot.as_matrix()[2, 0], -1.0, 1.0))))
+        assert chosen_pitch == pytest.approx(72.0, abs=0.5)
+        # Never probes shallow (< 60 deg) pitches at tabletop height
+        assert all(p >= 59.5 for p in seen_pitches)
+        # Closing axis (local Y) stays perpendicular to push_dir (+X)
+        closing_xy = rot.as_matrix()[:2, 1]
+        assert abs(float(np.dot(closing_xy, np.array([1.0, 0.0])))) < 1e-6
+
+    def test_push_block_to_zone_raw_parks_idle_pushes_closed_and_emits_stage_ok(self, monkeypatch):
+        from scipy.spatial.transform import Rotation
+
+        from scripts.dexhands import hand_registry as hr
+
+        spec = hr.get_dexhand_spec("wuji_hand2_1")
+        rig = SimpleNamespace(normalize_qpos=lambda q: np.asarray(q, dtype=float))
+        ctx = clp.ClosedLoopHandContext(rig=rig, tactile_bridge=None, spec=spec, side="left", step_budget=1000)
+
+        left_arm = SimpleNamespace(
+            arm_key="left_arm_joint_state",
+            grip_key="left_ee_joint_state",
+            robot=SimpleNamespace(asset_name="g1d_wuji_hand2_1_with_glove"),
+            pose=lambda: (np.array([0.0, -0.45, 0.76]), sd.TOP_ROT),
+            grasp_point=lambda: np.array([-0.04, -0.45, 0.76]),
+            evaluate_pose=lambda pt, rot: (0.1, 0.5, np.zeros(7)),
+        )
+        right_arm = SimpleNamespace(
+            arm_key="right_arm_joint_state",
+            grip_key="right_ee_joint_state",
+            robot=SimpleNamespace(asset_name="g1d_wuji_hand2_1_with_glove"),
+        )
+        block_pos = [np.array([-0.11, -0.45, 0.765])]
+        moves: list[list[tuple[Any, ...]]] = []
+        parked: list[str] = []
+        done_calls: list[tuple[str, float]] = []
+        recorded_stages: list[clp.PrimitiveOutcome] = []
+
+        def fake_move(arm, keys):
+            moves.append(list(keys))
+            # Simulate block advancing toward zone (0.0, -0.45) on each push segment
+            if len(keys) == 1 and keys[0][0][2] < 0.80:
+                block_pos[0] = np.array([min(0.0, block_pos[0][0] + 0.04), -0.45, 0.765])
+            yield {"move": len(keys)}
+
+        def fake_park(arm):
+            parked.append(arm.arm_key)
+            yield {"park": arm.arm_key}
+
+        def fake_atomic_done(robot, arm, table):
+            done_calls.append((arm.arm_key, float(table)))
+            yield {"done": arm.arm_key}
+
+        robot = SimpleNamespace(
+            arms=[left_arm, right_arm],
+            home={
+                "left_arm_joint_state": (np.array([-0.16, -0.40, 0.90]), sd.TOP_ROT),
+                "right_arm_joint_state": (np.array([0.16, -0.40, 0.90]), sd.TOP_ROT),
+            },
+            lm=SimpleNamespace(get_instance_pose=lambda env_idx, label: (np.array([0.0, -0.45, 0.7503]), None)),
+            arm_for=lambda x: left_arm if x < 0 else right_arm,
+            object=lambda label: (block_pos[0], Rotation.identity(), np.array([0.03, 0.03, 0.03]), 0.75, 0.78),
+            move=fake_move,
+            park_arm=fake_park,
+            _mode=lambda: "optimized",
+            _pinch_for=lambda r: blocks_wuji.WUJI_BLOCKS,
+            _scalar_to_joints=lambda a, g: np.zeros(20),
+            _record_stage=lambda arm_key, out: recorded_stages.append(out),
+            closed_loop_contexts={"left_arm_joint_state": ctx},
+        )
+        monkeypatch.setattr(sd, "atomic_done", fake_atomic_done)
+        monkeypatch.setattr(
+            sd,
+            "PATTERN_PLACE_YAW",
+            {"left_arm_joint_state": np.radians(-90.0), "right_arm_joint_state": np.radians(90.0)},
+        )
+
+        list(blocks_wuji._push_block_to_zone_raw(SimpleNamespace(), robot))
+        assert parked == ["right_arm_joint_state"]
+        assert len(moves) >= 3  # engage + push segments + straight-up retract
+        # Every push & retract command keeps WUJI_PUSH_CLOSE_CMD (0.0) so fingers never snag/flick block
+        for key_list in moves:
+            for _pt, _rot, grip_cmd, _steps in key_list:
+                assert grip_cmd == pytest.approx(blocks_wuji.WUJI_PUSH_CLOSE_CMD)
+        # Final move before atomic_done retracts straight up to hover_z
+        assert moves[-1][-1][0][2] == pytest.approx(0.75 + blocks_wuji.WUJI_PUSH_HOVER)
+        assert done_calls == [("left_arm_joint_state", 0.75)]
+        assert any(o.stage == "place_release" and o.ok and o.code == "E_OK" for o in recorded_stages)
+
+    def test_select_push_hand_rot_biases_yaw_outward_for_torso_clearance(self, monkeypatch):
+        monkeypatch.setattr(
+            sd,
+            "PATTERN_PLACE_YAW",
+            {"left_arm_joint_state": np.radians(-90.0), "right_arm_joint_state": np.radians(90.0)},
+        )
+
+        # Simulate right arm pushing across midline (-X, slightly +Y -> base yaw ~ +80 deg):
+        # yaws < +105 deg crowd the torso at end_pt (roll_out=0.14, yaw_in=0.70);
+        # outward-biased yaw >= +110 deg clears torso (roll_out=0.26, yaw_in=0.45).
+        def fake_eval(point, rot_t):
+            yaw_deg = float(np.degrees((rot_t * sd.TOP_ROT.inv()).as_euler("zyx")[0]))
+            if point[0] < 0.02 and yaw_deg < 105.0:
+                return 0.05, 0.5, np.array([0.2, -0.14, 0.70, 0.15, -1.1, 0.3, 0.0])
+            return 0.05, 0.4, np.array([0.2, -0.26, 0.45, 0.15, -1.1, 0.2, 0.0])
+
+        arm = SimpleNamespace(arm_key="right_arm_joint_state", evaluate_pose=fake_eval)
+        push_dir = np.array([-0.985, 0.174])  # ~170 deg -> base yaw ~ +80 deg
+        rot = blocks_wuji._select_push_hand_rot(
+            arm,
+            np.array([0.14, -0.46, 0.76]),
+            np.array([-0.01, -0.44, 0.76]),
+            push_dir,
+            hover_z=0.83,
+        )
+        chosen_yaw = float(np.degrees((rot * sd.TOP_ROT.inv()).as_euler("zyx")[0]))
+        assert chosen_yaw >= 105.0
+        # Should pick the smallest outward offset (+30 deg -> ~+110 deg), not jump to +50 deg
+        assert chosen_yaw == pytest.approx(110.0, abs=1.5)
+
+    def test_push_block_to_zone_raw_realigns_on_stall_and_stops_within_stop_dist(self, monkeypatch):
+        from scipy.spatial.transform import Rotation
+
+        left_arm = SimpleNamespace(
+            arm_key="left_arm_joint_state",
+            grip_key="left_ee_joint_state",
+            robot=SimpleNamespace(asset_name="g1d_wuji_hand2_1_with_glove"),
+            pose=lambda: (np.array([-0.06, -0.45, 0.76]), sd.TOP_ROT),
+            grasp_point=lambda: np.array([-0.06, -0.45, 0.76]),
+            evaluate_pose=lambda pt, rot: (0.05, 0.3, np.zeros(7)),
+        )
+        right_arm = SimpleNamespace(
+            arm_key="right_arm_joint_state",
+            grip_key="right_ee_joint_state",
+            robot=SimpleNamespace(asset_name="g1d_wuji_hand2_1_with_glove"),
+        )
+        block_pos = [np.array([-0.08, -0.45, 0.765])]
+        push_count = {"n": 0}
+        realign_lifts = {"n": 0}
+
+        def fake_move(arm, keys):
+            if len(keys) == 1 and keys[0][0][2] < 0.80:
+                push_count["n"] += 1
+                # First push stalls (0 mm movement); second push after realign lands 15.3 mm from zone (<= 17 mm stop,
+                # matching ep6 cylinder landing distance without triggering a destructive final micro-push)
+                if push_count["n"] >= 2:
+                    block_pos[0] = np.array([-0.0153, -0.45, 0.765])
+            elif len(keys) == 1 and keys[0][0][2] >= 0.80 and push_count["n"] == 1:
+                realign_lifts["n"] += 1
+            yield {"move": len(keys)}
+
+        robot = SimpleNamespace(
+            arms=[left_arm, right_arm],
+            home={
+                "left_arm_joint_state": (np.array([-0.16, -0.40, 0.90]), sd.TOP_ROT),
+                "right_arm_joint_state": (np.array([0.16, -0.40, 0.90]), sd.TOP_ROT),
+            },
+            lm=SimpleNamespace(get_instance_pose=lambda env_idx, label: (np.array([0.0, -0.45, 0.7503]), None)),
+            arm_for=lambda x: left_arm if x < 0 else right_arm,
+            object=lambda label: (block_pos[0], Rotation.identity(), np.array([0.03, 0.03, 0.03]), 0.75, 0.78),
+            move=fake_move,
+            park_arm=lambda arm: iter(()),
+            _mode=lambda: "baseline",
+            _pinch_for=lambda r: blocks_wuji.WUJI_BLOCKS,
+        )
+        monkeypatch.setattr(sd, "atomic_done", lambda r, a, t: iter(()))
+        monkeypatch.setattr(
+            sd,
+            "PATTERN_PLACE_YAW",
+            {"left_arm_joint_state": np.radians(-90.0), "right_arm_joint_state": np.radians(90.0)},
+        )
+
+        list(blocks_wuji._push_block_to_zone_raw(SimpleNamespace(), robot))
+        assert realign_lifts["n"] == 1  # stall triggered lift-and-realign
+        assert push_count["n"] == 2  # stopped cleanly once dist (15.3 mm) <= WUJI_PUSH_STOP_DIST (17 mm)
+
+    def test_select_push_hand_rot_steeper_pitch_rescues_torso_crowded_top_rot(self, monkeypatch):
+        monkeypatch.setattr(
+            sd,
+            "PATTERN_PLACE_YAW",
+            {"left_arm_joint_state": np.radians(-90.0), "right_arm_joint_state": np.radians(90.0)},
+        )
+
+        # At 60 deg (sd.TOP_ROT), every yaw reaches (miss=0.05 <= 1.0) but crowds torso (tier=2);
+        # at 72 deg steeper pitch, perpendicular yaw clears torso cleanly (tier=0).
+        top60_zz = float(sd.TOP_ROT.as_matrix()[2, 2])
+
+        def fake_eval(point, rot_t):
+            # Tool-Z dot world-Z is invariant to Z-yaw and uniquely identifies pitch (60 deg vs 72/75/78 deg).
+            if abs(float(rot_t.as_matrix()[2, 2]) - top60_zz) < 1e-3:
+                return 0.05, 0.5, np.array([0.2, -0.14, 0.72, 0.15, -1.1, 0.3, 0.0])
+            return 0.05, 0.4, np.array([0.2, -0.25, 0.40, 0.15, -1.1, 0.2, 0.0])
+
+        arm = SimpleNamespace(arm_key="right_arm_joint_state", evaluate_pose=fake_eval)
+        rot = blocks_wuji._select_push_hand_rot(
+            arm,
+            np.array([0.14, -0.46, 0.78]),
+            np.array([-0.01, -0.44, 0.78]),
+            np.array([-1.0, 0.0]),
+            hover_z=0.85,
+        )
+        # Must adopt steeper fallback pitch instead of sticking with torso-crowded 60 deg
+        assert abs(float(rot.as_matrix()[2, 2]) - top60_zz) > 1e-2
+
+    def test_select_push_hand_rot_picks_minimum_abs_yaw_offset(self, monkeypatch):
+        monkeypatch.setattr(
+            sd,
+            "PATTERN_PLACE_YAW",
+            {"left_arm_joint_state": np.radians(-90.0), "right_arm_joint_state": np.radians(90.0)},
+        )
+
+        # Base yaw is +90 deg (push_dir = [-1, 0]).
+        # Suppose -10 deg (+80 deg) AND +30 deg (+120 deg) are both tier-0, while 0 deg and +10 deg crowd torso.
+        # Ascending |offset| order must pick -10 deg (+80 deg), not +30 deg (+120 deg).
+        def fake_eval(point, rot_t):
+            yaw_deg = float(np.degrees((rot_t * sd.TOP_ROT.inv()).as_euler("zyx")[0]))
+            if abs(yaw_deg - 80.0) < 2.0 or yaw_deg >= 118.0:
+                return 0.05, 0.4, np.array([0.2, -0.26, 0.42, 0.15, -1.1, 0.2, 0.0])
+            return 0.05, 0.5, np.array([0.2, -0.14, 0.70, 0.15, -1.1, 0.3, 0.0])
+
+        arm = SimpleNamespace(arm_key="right_arm_joint_state", evaluate_pose=fake_eval)
+        rot = blocks_wuji._select_push_hand_rot(
+            arm,
+            np.array([0.14, -0.45, 0.76]),
+            np.array([-0.01, -0.45, 0.76]),
+            np.array([-1.0, 0.0]),
+            hover_z=0.83,
+        )
+        chosen_yaw = float(np.degrees((rot * sd.TOP_ROT.inv()).as_euler("zyx")[0]))
+        assert chosen_yaw == pytest.approx(80.0, abs=1.5)
+
+    def test_assemble_block_arch_raw_normalizes_lintel_pitch_and_tracks_axis_yaw(self, monkeypatch):
+        from scipy.spatial.transform import Rotation
+
+        left_arm = SimpleNamespace(
+            arm_key="left_arm_joint_state",
+            grip_key="left_ee_joint_state",
+            pose=lambda: (np.array([-0.15, -0.45, 0.85]), blocks_wuji._top_rot_pitch(78.0)),
+        )
+        right_arm = SimpleNamespace(
+            arm_key="right_arm_joint_state",
+            grip_key="right_ee_joint_state",
+            pose=lambda: (np.array([0.15, -0.45, 0.85]), sd.TOP_ROT),
+        )
+        # Pillars placed with slight 6 deg tilt in their axis to verify live axis_rad tracking
+        axis_expected = float(np.arctan2(0.005, 0.050))
+        objects = {
+            "pillar_left": (
+                np.array([-0.16, -0.44, 0.765]),
+                Rotation.identity(),
+                np.array([0.03, 0.03, 0.03]),
+                0.75,
+                0.78,
+            ),
+            "pillar_right": (
+                np.array([0.16, -0.44, 0.765]),
+                Rotation.identity(),
+                np.array([0.03, 0.03, 0.03]),
+                0.75,
+                0.78,
+            ),
+            "lintel": (
+                np.array([-0.15, -0.48, 0.7575]),
+                Rotation.identity(),
+                np.array([0.09, 0.03, 0.015]),
+                0.75,
+                0.765,
+            ),
+        }
+        picks: list[tuple[str, float]] = []
+        pillar_places: list[tuple[str, np.ndarray, float]] = []
+        lintel_places: list[dict[str, Any]] = []
+        asides: list[str] = []
+        done_calls: list[str] = []
+
+        def fake_atomic_pick(robot, label, lift=sd.LIFT):
+            picks.append((label, float(lift)))
+            arm = left_arm if objects[label][0][0] < 0 else right_arm
+            # Simulate a 78 deg steep fallback pick on the 15 mm lintel
+            hand = blocks_wuji._top_rot_pitch(78.0) if label == "lintel" else sd.TOP_ROT
+            yield {"pick": label}
+            return (arm, hand, np.zeros(3), 0.015, 0.8, 0.2)
+
+        def fake_place_turned(robot, grasp, target_xy, surface, label):
+            pillar_places.append((label, np.asarray(target_xy, float), float(surface)))
+            if label == "pillar_left":
+                objects["pillar_left"] = (
+                    np.array([-0.025, -0.4225, 0.765]),
+                    Rotation.identity(),
+                    np.array([0.03, 0.03, 0.03]),
+                    0.75,
+                    0.78,
+                )
+            elif label == "pillar_right":
+                objects["pillar_right"] = (
+                    np.array([0.025, -0.4175, 0.765]),
+                    Rotation.identity(),
+                    np.array([0.03, 0.03, 0.03]),
+                    0.75,
+                    0.78,
+                )
+            yield {"place_turned": label}
+
+        def fake_place(
+            arm, hand, offset, grip_h, open_cmd, close_cmd, xy, surface, carry=48, label=None, hover=sd.HOVER, **kw
+        ):
+            lintel_places.append(
+                {
+                    "arm": arm.arm_key,
+                    "hand": hand,
+                    "open_cmd": open_cmd,
+                    "xy": np.asarray(xy, float),
+                    "surface": float(surface),
+                    "hover": float(hover),
+                    "label": label,
+                    "target_yaw": kw.get("target_yaw"),
+                }
+            )
+            yield {"place_lintel": label}
+
+        robot = SimpleNamespace(
+            arms=[left_arm, right_arm],
+            home={
+                "left_arm_joint_state": (np.array([-0.16, -0.40, 0.90]), sd.TOP_ROT),
+                "right_arm_joint_state": (np.array([0.16, -0.40, 0.90]), sd.TOP_ROT),
+            },
+            arm_for=lambda x: left_arm if x < 0 else right_arm,
+            object=lambda label: objects[label],
+            place=fake_place,
+            send_aside=lambda arm, pt, n: asides.append(arm.arm_key),
+            park_arm=lambda arm: iter(()),
+        )
+        monkeypatch.setattr(sd, "atomic_pick", fake_atomic_pick)
+        monkeypatch.setattr(sd, "place_turned", fake_place_turned)
+        monkeypatch.setattr(sd, "atomic_done", lambda r, a, t: (done_calls.append(a.arm_key), iter(()))[1])
+        monkeypatch.setattr(sd, "layout_entry", lambda env, label: {"category": "wood_block_plank"})
+        monkeypatch.setattr(
+            sd,
+            "PATTERN_PLACE_YAW",
+            {"left_arm_joint_state": np.radians(-90.0), "right_arm_joint_state": np.radians(90.0)},
+        )
+
+        list(blocks_wuji._assemble_block_arch_raw(SimpleNamespace(), robot))
+        assert [p[0] for p in pillar_places] == ["pillar_left", "pillar_right"]
+        assert pillar_places[0][1] == pytest.approx([-0.025, -0.42])
+        assert pillar_places[1][1] == pytest.approx([0.025, -0.42])
+        # Lintel pick uses dynamic lift clearing the 30 mm pillars
+        lintel_pick = [p for p in picks if p[0] == "lintel"][0]
+        assert lintel_pick[1] == pytest.approx(sd.HOVER + 0.030)
+        assert len(lintel_places) == 1
+        lp = lintel_places[0]
+        assert lp["xy"] == pytest.approx([0.0, -0.42])
+        assert lp["surface"] == pytest.approx(0.78)
+        assert lp["open_cmd"] == pytest.approx(sd.TURNED_RELEASE)
+        assert lp["hover"] == pytest.approx(blocks_wuji.ARCH_LINTEL_HOVER)
+        assert lp["target_yaw"] == pytest.approx(axis_expected)
+        # Placement pitch normalized back to 60 deg TOP_ROT (not 78 deg fallback pick pitch)
+        placed_pitch = float(np.degrees(np.arcsin(np.clip(-lp["hand"].as_matrix()[2, 0], -1.0, 1.0))))
+        assert placed_pitch == pytest.approx(60.0, abs=0.5)
+        assert len(asides) == 2
+        assert done_calls == ["left_arm_joint_state"]
+
+    def test_wuji_place_target_yaw_compensates_toward_axis_not_zero(self):
+        from scipy.spatial.transform import Rotation
+
+        from scripts.dexhands import hand_registry as hr
+
+        spec = hr.get_dexhand_spec("wuji_hand2_1")
+        ctx = clp.ClosedLoopHandContext(rig=None, tactile_bridge=None, spec=spec, side="left", step_budget=300)
+        ctx.held = True
+        robot = object.__new__(blocks_wuji.WujiPinchRobot)
+        robot.expert_mode = "optimized"
+        robot.closed_loop_contexts = {"left_arm_joint_state": ctx}
+        robot.repair_policies = {}
+        robot.stage_monitors = {}
+        robot.stage_attribution_records = []
+        robot._stage_outcomes = []
+        robot._pick_start_z = {"lintel": 0.7575}
+        robot._block_period = {"lintel": np.pi}
+        robot.step = 80
+        robot.env = SimpleNamespace(task_name="g1d_assemble_block_arch", step_lim=2200)
+
+        arm = SimpleNamespace(
+            arm_key="left_arm_joint_state",
+            grip_key="left_ee_joint_state",
+            grasp_point=lambda: np.array([0.0, -0.42, 0.85]),
+            reach_error=lambda pt, rot: 0.1,
+            robot=SimpleNamespace(asset_name="g1d_wuji_hand2_1_with_glove"),
+        )
+        axis_rad = float(np.radians(8.0))
+        # Lintel is already aligned with axis_rad (+8 deg): hover yaw comp must NOT rotate it back to 0 deg!
+        robot.object = lambda label: (
+            np.array([0.0, -0.42, 0.81]),
+            Rotation.from_euler("z", axis_rad),
+            np.array([0.09, 0.03, 0.015]),
+            0.78,
+            0.795,
+        )
+        moves: list[list[tuple[Any, ...]]] = []
+
+        def fake_move(a, keys):
+            moves.append(list(keys))
+            yield {"m": len(keys)}
+
+        robot.move = fake_move
+        hand = Rotation.from_euler("z", np.radians(-90.0) + axis_rad) * sd.TOP_ROT
+        list(
+            robot.place(
+                arm,
+                hand,
+                np.zeros(3),
+                0.010,
+                sd.TURNED_RELEASE,
+                0.2,
+                np.array([0.0, -0.42]),
+                0.78,
+                label="lintel",
+                hover=blocks_wuji.ARCH_LINTEL_HOVER,
+                target_yaw=axis_rad,
+            )
+        )
+        # Only 2 move batches (hover + descend/release/retract); zero spurious yaw-comp turn
+        assert len(moves) == 2
+        assert robot.stage_attribution_records[-1]["yaw_slip_deg"] == pytest.approx(0.0, abs=1e-2)
+        assert robot.stage_attribution_records[-1]["accepted"] is True
+
+    def test_copy_block_row_by_card_raw_orders_inner_to_outer_with_wuji_row_step(self, monkeypatch):
+        from scipy.spatial.transform import Rotation
+
+        from scripts.datagen.plugins import _block_intermediate as bi_plugin
+        from scripts.objects import block_intermediate as bi
+
+        assert bi_plugin.ROW_GAP[0] < blocks_wuji.WUJI_ROW_STEP < bi_plugin.ROW_GAP[1]
+
+        left_arm = SimpleNamespace(arm_key="left_arm_joint_state", grip_key="left_ee_joint_state")
+        right_arm = SimpleNamespace(arm_key="right_arm_joint_state", grip_key="right_ee_joint_state")
+        # 4-block row: block_0/block_1 on left side, block_2/block_3 on right side
+        objects = {
+            "block_0": (np.array([-0.16, -0.44, 0.765]), Rotation.identity(), np.array([0.03, 0.03, 0.03]), 0.75, 0.78),
+            "block_1": (np.array([-0.14, -0.48, 0.765]), Rotation.identity(), np.array([0.03, 0.03, 0.03]), 0.75, 0.78),
+            "block_2": (np.array([0.14, -0.44, 0.765]), Rotation.identity(), np.array([0.03, 0.03, 0.03]), 0.75, 0.78),
+            "block_3": (np.array([0.16, -0.48, 0.765]), Rotation.identity(), np.array([0.03, 0.03, 0.03]), 0.75, 0.78),
+        }
+        placed: list[tuple[str, np.ndarray]] = []
+        asides: list[str] = []
+        finished = {"flag": False}
+
+        def fake_atomic_pick(robot, label, lift=sd.LIFT):
+            arm = left_arm if objects[label][0][0] < 0 else right_arm
+            yield {"pick": label}
+            return (arm, sd.TOP_ROT, np.zeros(3), 0.015, 0.8, 0.2)
+
+        def fake_place_turned(robot, grasp, target_xy, surface, label):
+            placed.append((label, np.asarray(target_xy, float)))
+            yield {"place": label}
+
+        def fake_finish():
+            finished["flag"] = True
+            yield {"finish": True}
+
+        robot = SimpleNamespace(
+            arms=[left_arm, right_arm],
+            home={
+                "left_arm_joint_state": (np.array([-0.16, -0.40, 0.90]), sd.TOP_ROT),
+                "right_arm_joint_state": (np.array([0.16, -0.40, 0.90]), sd.TOP_ROT),
+            },
+            arm_for=lambda x: left_arm if x < 0 else right_arm,
+            object=lambda label: objects[label],
+            send_aside=lambda arm, pt, n: asides.append(arm.arm_key),
+            finish=fake_finish,
+            park_arm=lambda arm: iter(()),
+        )
+        env = SimpleNamespace(pattern_of=lambda idx: bi.ROW_PATTERNS[6])  # 4-block train pattern
+        monkeypatch.setattr(sd, "atomic_pick", fake_atomic_pick)
+        monkeypatch.setattr(sd, "place_turned", fake_place_turned)
+
+        list(blocks_wuji._copy_block_row_by_card_raw(env, robot))
+        # Left arm places block_1 (inner slot -0.024) BEFORE block_0 (outer slot -0.072);
+        # Right arm places block_2 (inner slot +0.024) BEFORE block_3 (outer slot +0.072).
+        assert [lbl for lbl, _ in placed] == ["block_1", "block_0", "block_2", "block_3"]
+        slot_by_lbl = {lbl: xy for lbl, xy in placed}
+        xs = [slot_by_lbl[f"block_{i}"][0] for i in range(4)]
+        gaps = [xs[i + 1] - xs[i] for i in range(3)]
+        assert all(g == pytest.approx(blocks_wuji.WUJI_ROW_STEP, abs=1e-4) for g in gaps)
+        assert len(asides) == 2
+        assert finished["flag"] is True
+
+    @pytest.mark.parametrize(("task", "fn_name"), PHASE2_TASKS)
+    def test_phase2_plugin_episode_wires_stage_callback_and_summary(self, task, fn_name, monkeypatch):
+        plugin_mod = importlib.import_module(f"scripts.datagen.plugins.{task}_wuji_hand2_1")
+        ep = object.__new__(plugin_mod.Episode)
+        ep.env = SimpleNamespace(
+            task_name=task,
+            robot_manager=SimpleNamespace(
+                robot_list=[SimpleNamespace(type="target", asset_name="g1d_wuji_hand2_1_with_glove")]
+            ),
+        )
+        ep.task = task
+        ep.meta = {"task": task}
+        ep.last = True
+        ep.last_progress = 1.0
+        ep.max_progress = 1.0
+        ep.max_lift = 0.002
+        ep.expert_mode = dexhand_policy.resolve_expert_mode({})
+        ep.dexhand_stage_outcomes = []
+        ep.stage_runner = None
+        ep._gen = None
+
+        closed = {"flag": False}
+        called = {}
+
+        def fake_gen(env, *, expert_mode=None):
+            called["expert_mode"] = expert_mode
+            outcome = clp.PrimitiveOutcome(ok=True, stage="place_release", code="E_OK", detail="ok", steps_used=1)
+            summary = SimpleNamespace(
+                ok=True,
+                stages_ordered=list(bpd.PINCH_STAGES),
+                passes_used=1,
+                retries=0,
+                steps_used=12,
+                step_budget=1000,
+                first_failed_stage=None,
+                terminal_code="E_OK",
+                history=[outcome],
+                last_outcomes={"place_release": outcome},
+            )
+            env._dexhand_stage_callback(summary, [outcome])
+            try:
+                yield {"dummy": [0.0]}
+            finally:
+                closed["flag"] = True
+
+        monkeypatch.setattr(blocks_wuji, fn_name, fake_gen)
+        gen = ep.actions()
+        assert next(gen) == {"dummy": [0.0]}
+        out = ep.summary()
+        assert closed["flag"] is True
+        assert called["expert_mode"] == "optimized"
+        assert out["hand_name"] == "g1d_wuji_hand2_1_with_glove"
+        assert out["expert_mode"] == "optimized"
+        assert out["stage_attribution"]["ok"] is True
+        assert out["stage_attribution"]["terminal_code"] == "E_OK"

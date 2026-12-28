@@ -143,21 +143,22 @@ def load_obj(path: Path) -> tuple[np.ndarray, np.ndarray]:
     return v_arr, f_arr
 
 
+_BINARY_STL_DTYPE = np.dtype(
+    [("normal", "<f4", (3,)), ("v0", "<f4", (3,)), ("v1", "<f4", (3,)), ("v2", "<f4", (3,)), ("attr", "<u2")]
+)
+
+
 def load_stl(path: Path) -> tuple[np.ndarray, np.ndarray]:
-    """Load a triangle mesh from a binary or ASCII .stl file (pure Python)."""
+    """Load a triangle mesh from a binary or ASCII .stl file (vectorized binary path)."""
     data = Path(path).read_bytes()
     if len(data) >= 84:
         n_tris = struct.unpack_from("<I", data, 80)[0]
         if 84 + n_tris * 50 == len(data):
-            tris = np.empty((n_tris, 3, 3), dtype=np.float64)
-            offset = 84
-            for i in range(n_tris):
-                vals = struct.unpack_from("<12f", data, offset)
-                tris[i, 0] = vals[3:6]
-                tris[i, 1] = vals[6:9]
-                tris[i, 2] = vals[9:12]
-                offset += 50
-            verts = tris.reshape(-1, 3)
+            if n_tris == 0:
+                return np.zeros((0, 3), dtype=np.float64), np.zeros((0, 3), dtype=np.int64)
+            rec = np.frombuffer(data, dtype=_BINARY_STL_DTYPE, count=n_tris, offset=84)
+            tris = np.stack((rec["v0"], rec["v1"], rec["v2"]), axis=1).astype(np.float64, copy=False)
+            verts = np.ascontiguousarray(tris.reshape(-1, 3))
             faces = np.arange(len(verts), dtype=np.int64).reshape(-1, 3)
             return verts, faces
     # ASCII STL fallback
@@ -1540,7 +1541,7 @@ def _resolve_pool_asset_dir(assets_root: Path, cat: str, idx: int) -> Path | Non
     try:
         from env.global_configs import OBJECT_LIBRARIES
     except ImportError:
-        OBJECT_LIBRARIES = ("Real2Sim", "Blocks", "FMB", "RoboDojo")
+        OBJECT_LIBRARIES = ("Real2Sim", "Blocks", "FMB", "RoboDojo", "Mint", "LeartesOffice")
     idx_str = f"{int(idx):05d}"
     for lib in OBJECT_LIBRARIES:
         cand = assets_root / "Object" / lib / "Rigid" / cat / idx_str

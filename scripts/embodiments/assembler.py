@@ -1,7 +1,7 @@
 """Pure-Python URDF auto-assembler for non-code-deploy G1-D embodiment iterations.
 
 Supports three hardware drop-in workflows inside a Slurm embodiment workspace
-(e.g. `/tmp/openflywheel/embodiments/<id>/workspace/`):
+(e.g. `<store_root>/<id>/workspace/`):
 
 1. `single_hand`: Only one dexterous hand URDF (+ meshes) is provided. Automatically
    detects its side, mirrors the URDF and STL/OBJ meshes across the XZ plane (y -> -y)
@@ -13,7 +13,7 @@ Supports three hardware drop-in workflows inside a Slurm embodiment workspace
    meshes are gathered, hand/arm joints are extracted, and runtime configs + contracts
    are generated automatically.
 
-CPU-only (stdlib + numpy + pyyaml), safe to run on the Slurm login node `gpu-node`,
+CPU-only (stdlib + numpy + pyyaml), safe to run on any CPU host,
 compute nodes, or local dev machines without Isaac Sim.
 """
 
@@ -616,10 +616,12 @@ def find_g1d_base_urdf(base_dir: Path | None = None) -> tuple[Path, list[Path]]:
         candidates.append(Path(env_dir))
     user = os.environ.get("USER") or ""
     if user:
+        candidates.append(Path(f"/scratch/cache/assets/{user}/asset-tree/Assets/Robots/g1d"))
         candidates.append(Path(f"/scratch/tmp/{user}/asset-tree/Assets/Robots/g1d"))
     candidates.extend(
         [
-            Path("/tmp/openflywheel/embodiments/_base/g1d"),
+            Path(os.environ.get("OFW_EMBODIMENT_BASE_G1D", "_base/g1d")),
+            Path("/scratch/cache/assets/filler/asset-tree/Assets/Robots/g1d"),
             Path("/scratch/tmp/filler/asset-tree/Assets/Robots/g1d"),
             Path("/data/robodojo-assets/Assets/Robots/g1d"),
             Path("/shared/opt/robodojo/robodojo-assets/Assets/Robots/g1d"),
@@ -1412,6 +1414,26 @@ def assemble_embodiment(
                 warnings.append(
                     f"{side} hand root {hroot} is {dist:.3f} m from {wrist} (> 0.30 m); check mount xyz units (meters)."
                 )
+
+    # Bake fixed G1-D body finishes and black trim STLs into the assembled URDF so appearance is invariant
+    # across Isaac Sim, MuJoCo, RViz, and external URDF viewers without runtime trim synthesis.
+    if is_full_g1d_urdf(robot) or "AGV_link" in all_links or "left_elbow_link" in all_links:
+        if np is not None:
+            import sys
+
+            if str(ROOT) not in sys.path:
+                sys.path.insert(0, str(ROOT))
+            from env.robot_manager.robot_config._g1d_bake import (
+                DEFAULT_G1D_V4_MESHES,
+                bake_g1d_body_appearance,
+            )
+
+            fb_meshes = (Path(base_dir) / "meshes") if base_dir is not None else DEFAULT_G1D_V4_MESHES
+            if not fb_meshes.is_dir():
+                fb_meshes = DEFAULT_G1D_V4_MESHES
+            bake_g1d_body_appearance(robot, destination, fallback_mesh_dir=fb_meshes)
+        else:
+            warnings.append("Skipped G1-D body appearance baking because numpy is unavailable in this Python.")
 
     # Write assembled robot.urdf
     ET.indent(robot)

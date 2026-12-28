@@ -52,9 +52,24 @@ python -m pytest -q --import-mode=importlib \
     scripts/objects/test_usdcraft.py \
     scripts/objects/test_projectsim.py \
     scripts/objects/test_video2data.py \
+    scripts/objects/test_audit_asset_library.py \
+    scripts/objects/test_check_object_coldstart.py \
+    scripts/objects/test_fanta_genki_beverages.py \
+    scripts/objects/test_fix_blindspot_defects.py \
+    scripts/objects/test_fix_captions_audit.py \
+    scripts/objects/test_fix_objaverse_materials.py \
+    scripts/objects/test_optimize_assets.py \
+    scripts/objects/test_pkg_layering.py \
+    scripts/objects/test_repair_usdcraft_daily_deformable.py \
+    scripts/objects/test_sketchfab_soda_cans.py \
+    scripts/objects/test_towel_fold.py \
+    scripts/objects/test_towel_wipe.py \
     scripts/prototypes/test_genie_bridge.py \
     scripts/g1d/test_pour_half.py \
     scripts/g1d/test_g1d_body.py \
+    scripts/g1d/test_head_lidar.py \
+    scripts/g1d/test_g1d_blocks_v2_layouts.py \
+    scripts/g1d/test_ewam_dex61_eval.py \
     scripts/g1d/test_randomize.py \
     scripts/g1d/test_pick_bucket.py \
     scripts/g1d/test_command_ik.py \
@@ -64,14 +79,32 @@ python -m pytest -q --import-mode=importlib \
     scripts/g1d/test_affordance_dexhand.py \
     scripts/g1d/test_x_anything_wb_affordance.py \
     scripts/embodiments/test_embodiments.py \
+    scripts/embodiments/test_query_frame_mass.py \
+    scripts/embodiments/test_wrist_closeups.py \
+    tests/test_batch2_perf.py \
     tests/test_g1d_wholebody.py \
+    tests/test_m3_env_core.py \
+    tests/test_multi_backend_phase0.py \
+    tests/test_multi_backend_phase1.py \
+    tests/test_multi_backend_phase2.py \
+    tests/test_multi_backend_phase3.py \
+    tests/test_pour_beans_plus_decoy.py \
+    tests/test_pour_beans_wholebody.py \
     tests/test_wuji_knit_glove.py \
     env/backends/mujoco \
     scripts/g1d/xense_gripper \
+    scripts/dexhands/test_beverage_row_sharpa.py \
+    scripts/dexhands/test_blocks_sharpa_mobile.py \
     scripts/dexhands/test_blocks_wuji.py \
     scripts/dexhands/test_closed_loop_primitives.py \
+    scripts/dexhands/test_expert_framework.py \
+    scripts/dexhands/test_human_limits.py \
+    scripts/dexhands/test_humanlike_motion.py \
     scripts/dexhands/test_kinematics_preview_repair.py \
     scripts/dexhands/test_pour_beans_sharpa.py \
+    scripts/dexhands/test_pour_beans_sharpa_mobile.py \
+    scripts/dexhands/test_pour_water_sharpa.py \
+    scripts/dexhands/test_pyramid_bottle_sharpa.py \
     scripts/dexhands/test_x_anything_sharpa.py \
     scripts/dexhands/test_x_anything_wuji.py
 echo "checks passed"

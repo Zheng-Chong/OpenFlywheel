@@ -1,4 +1,4 @@
-"""Scripted 54D fixed-base Wuji Hand 2.1 (with glove / bare) experts for G1-D Blocks tasks.
+"""Scripted 54D fixed-base Wuji Hand 2.1 (with glove / bare) experts for OpenFlywheel-Blocks tasks.
 
 Reuses the tip-pinch geometry (`PinchArm` / `PinchRobot`) and M1-M3 closed-loop primitives from
 `scripts/dexhands/block_pattern_demo.py` without modifying `scripts/g1d/scripted_demo.py`
@@ -32,6 +32,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.dexhands import (  # noqa: E402
+    _blocks_common as _bc,
     block_pattern_demo as bpd,
     closed_loop_primitives as clp,
     cpu_geometry as cg,
@@ -39,15 +40,44 @@ from scripts.dexhands import (  # noqa: E402
     spatial_constraints as sc,
     tactile_bridge_unified as tbu,
 )
+from scripts.dexhands._blocks_common import (  # noqa: E402, F401
+    _MULTISTART_OFFSETS_LEFT,
+    _POSTURE_QUAD_WEIGHTS,
+    _RIGHT_ARM_MIRROR_SIGN,
+    ARCH_LINTEL_HOVER,
+    DEFAULT_TABLE_Z,
+    FALLBACK_PITCH_THIN_DZ,
+    FALLBACK_PITCHES_DEG,
+    FALLBACK_YAW_OFFSETS_DEG,
+    FALLBACK_YAW_OPEN_PAD_MAX,
+    FALLBACK_YAW_STRICT_CLEAN_DEG,
+    FPS,
+    HAND_RATE_MAX,
+    IDLE_ARM_PARK_STEPS,
+    LIFT_CONFIRM_DZ,
+    NATURAL_POSTURE_Q_LEFT,
+    NOMINAL_XY,
+    NOMINAL_Z_ABOVE_TABLE,
+    POSTURE_CONTINUITY_WEIGHT,
+    POSTURE_REG_WEIGHTS,
+    POSTURE_TWIST_TRIGGER,
+    REACH_CLEAN_TOL,
+    SHOULDER_ROLL_OUTWARD_MIN,
+    THIN_BLOCK_HEIGHT,
+    TRAY_FALLBACK_YAW_OFFSETS_DEG,
+    TRAY_PLACE_XY_TOL,
+    ULTRA_THIN_BLOCK_HEIGHT,
+    _half_extent_along,
+    _mirror_for_side,
+    _park_unused_arms,
+    _smoothstep,
+    _top_rot_pitch,
+    arm_posture_cost,
+)
 from scripts.g1d import scripted_demo as sd  # noqa: E402
 from scripts.objects import block_atomic, block_intermediate as bi, block_patterns  # noqa: E402
 
-NOMINAL_XY = (0.16, -0.40)  # m (|x|, y) in env frame, matching block_pattern_demo.NOMINAL
-NOMINAL_Z_ABOVE_TABLE = 0.155  # m above tabletop (0.68 + 0.155 = 0.835 on office, 0.81 + 0.155 = 0.965 on L3)
-DEFAULT_TABLE_Z = 0.75
-HAND_RATE_MAX = float(sd.REAL_GRIP_RATE)
-FPS = 30.0
-# Collision-pad-aligned inward-cupped (~28 deg) 3-finger tip-pinch for Wuji Hand 2.1 G1-D Blocks:
+# Collision-pad-aligned inward-cupped (~28 deg) 3-finger tip-pinch for Wuji Hand 2.1 OpenFlywheel-Blocks:
 # Anchored within 24 mm of `bpd.WUJI` pinch center (preserving arm reachability), natural positive PIP/DIP
 # flexion (zero hyperextension), flat vertical opposing inner pads across z=[-2, +7.5] mm (within 0.3 mm),
 # identical contact on 15 mm tiles & half-cylinders, and max|open - closed| = 0.402 rad (<= 3 HandLimiter steps).
@@ -58,11 +88,11 @@ WUJI_BLOCKS = bpd.WUJI._replace(
         0.6385,
         0.3008,
         0.3525,
-        -0.5862,
+        -0.4500,
         1.1990,
         0.1516,
         0.5404,
-        -0.6380,
+        -0.2400,
         1.1413,
         0.1106,
         *bpd.WUJI.closed[12:],
@@ -77,7 +107,7 @@ WUJI_BLOCKS = bpd.WUJI._replace(
         1.0756,
         0.2781,
         0.1963,
-        -0.5931,
+        -0.2200,
         1.0867,
         0.2293,
         *bpd.WUJI.open[12:],
@@ -96,144 +126,54 @@ WUJI_BLOCKS = bpd.WUJI._replace(
 TOP_ROT_POINT_OFFSET_DX = 0.0012
 TOP_ROT_POINT_OFFSET_DY = 0.0
 TOP_ROT_POINT_OFFSET_DZ = 0.0012
-LIFT_CONFIRM_DZ = 0.02  # m minimum block lift required before executing place()
-REACH_CLEAN_TOL = 0.35  # reach_error threshold (< 1.05 mm & < 1.05 deg) indicating zero joint-limit pinning
-# Minimum outward shoulder_roll clearance (rad, ~8.0 deg) from straight down: on g1d_wuji_hand2_1_with_glove,
-# torso self-collision physically blocks shoulder_roll at ~+2.2 deg at table height and ~+5-6 deg at tower
-# hover heights (z=0.88-0.94 m); holding roll >= +0.14 rad (+8.0 deg) keeps zero torso contact at all layers.
-SHOULDER_ROLL_OUTWARD_MIN = 0.14
-# Fallback top-grasp pitches used when TOP_ROT (60 deg) misses > 1.0 or twists the arm:
-# shallower pitches (50, 44 deg) rescue close/mid-table blocks with lower posture cost; steeper (72, 78 deg)
-# rescue far/high-angle blocks.
-FALLBACK_PITCHES_DEG = (50.0, 44.0, 72.0, 75.0, 78.0)
-# Blocks <= 24 mm (15 mm tiles/half-cylinders AND 20-23 mm wood_block_small_prism) cannot use shallower
-# pitches (< 60 deg: 44/50 deg) because curled ring/pinky fingers brush the tabletop before pinch height.
-THIN_BLOCK_HEIGHT = 0.024  # m threshold blocking all shallower fallback pitches (< 60 deg)
-ULTRA_THIN_BLOCK_HEIGHT = 0.018  # m threshold for 15 mm tiles/half-cylinders needing +2 mm dz at steep pitch
-FALLBACK_PITCH_THIN_DZ = 0.002  # m extra tabletop clearance on ultra-thin blocks when using steeper pitch (> 60 deg)
-# Small yaw-tolerance offsets (deg) tried ONLY when every exact-yaw candidate across all valid pitches
-# is still unreachable (miss > 1.0, e.g. YAW_PERIOD=180 blocks near yaw 0/180 deg at y=-0.46..-0.51).
-# Offsets > FALLBACK_YAW_STRICT_CLEAN_DEG (±22 deg) must be cleanly reachable (miss <= REACH_CLEAN_TOL)
-# so we never combine a large yaw offset with a sloppy IK miss (which regressed half_cylinder sshp L4).
-FALLBACK_YAW_OFFSETS_DEG = (15.0, -15.0, 22.0, -22.0)
-FALLBACK_YAW_STRICT_CLEAN_DEG = 15.0
-FALLBACK_YAW_OPEN_PAD_MAX = 0.015  # m cap on rotated-bbox aperture widening during offset fallback picks
 # Extra vertical clearance above the 2.5 cm tray rim (6 cm inner cavity) so Wuji 2.1's curled
 # ring/pinky fingers stay above the rim during descent, release (TURNED_RELEASE=1.0), and retraction,
 # preventing tray wall drag/tilt and keeping the hand clear of flat cards behind the trays.
 TRAY_DROP_CLEAR = 0.012  # m above tray rim for block-bottom release
 TRAY_HOVER = 0.045  # m hover above release point over the tray
-TRAY_PLACE_XY_TOL = 0.025  # m cavity half-width margin (60 mm inner cavity) for tray-drop place_release attribution
-TRAY_FALLBACK_YAW_OFFSETS_DEG = (15.0, -15.0, 30.0, -30.0, 45.0, -45.0)
+# Phase 2 (`g1d_push_block_to_zone`, `g1d_assemble_block_arch`, `g1d_copy_block_row_by_card`) Wuji 2.1 constants:
+# Closed 3-finger tip-pinch (`WUJI_PUSH_CLOSE_CMD = 0.0`) acts as a compact, snag-free pusher blade with curled
+# ring/pinky tucked high into the palm; fallback pitches are strictly steeper (>= 72 deg) to avoid scraping tabletop.
+WUJI_PUSH_HOVER = _bc.PUSH_HOVER
+WUJI_PUSH_BACKOFF = _bc.PUSH_BACKOFF
+WUJI_PUSH_BLADE_HALF = 0.014  # m half-thickness of closed gloved Wuji fingertips along push_dir
+WUJI_PUSH_STEP_M = _bc.PUSH_STEP_M
+WUJI_PUSH_MAX_SEGMENTS = _bc.PUSH_MAX_SEGMENTS
+WUJI_PUSH_STOP_DIST = _bc.PUSH_STOP_DIST
+WUJI_PUSH_FOLLOW_THROUGH = _bc.PUSH_FOLLOW_THROUGH
+WUJI_PUSH_LATERAL_REALIGN = _bc.PUSH_LATERAL_REALIGN
+WUJI_PUSH_STALL_PROGRESS = _bc.PUSH_STALL_PROGRESS
+WUJI_PUSH_TABLE_CLEAR = _bc.PUSH_TABLE_CLEAR
+WUJI_PUSH_CLOSE_CMD = _bc.PUSH_CLOSE_CMD
+WUJI_PUSH_FALLBACK_PITCHES_DEG = _bc.PUSH_FALLBACK_PITCHES_DEG
+# Yaw offsets (deg, positive = outward away from torso: + for right arm, - for left arm) ordered by |offset|
+# ascending (outward before inward on ties) so the first tier-0 hit minimizes blade skew.
+WUJI_PUSH_YAW_OFFSETS_DEG = _bc.PUSH_YAW_OFFSETS_DEG
+WUJI_PUSH_TORSO_ROLL_MIN = _bc.PUSH_TORSO_ROLL_MIN
+WUJI_PUSH_TORSO_YAW_MAX = _bc.PUSH_TORSO_YAW_MAX
+# 48 mm center-to-center row spacing: 18 mm clear gap between 30 mm blocks (extra gloved-finger clearance)
+# while sitting centered in strict acceptance `ROW_GAP = (0.035, 0.065)`.
+WUJI_ROW_STEP = _bc.ROW_STEP
 
 # Unobstructed FOV-clear park posture for an idle arm (left arm joint order:
 # [shoulder_pitch, shoulder_roll, shoulder_yaw, elbow, wrist_roll, wrist_pitch, wrist_yaw]).
 # Places the wrist ~13 cm behind the torso and ~50 cm to the side, clear of stereo cam_head FOV.
 IDLE_ARM_PARK_Q_LEFT = np.array([0.75, 0.40, 0.80, 0.65, 0.0, 0.0, 0.0], dtype=np.float64)
-_RIGHT_ARM_MIRROR_SIGN = np.array([1.0, -1.0, -1.0, 1.0, -1.0, 1.0, -1.0], dtype=np.float64)
-IDLE_ARM_PARK_STEPS = 28
-
-# Natural drooped-elbow ergonomic working posture (left arm; right arm mirrors via _RIGHT_ARM_MIRROR_SIGN).
-# Keeps the elbow relaxed/abducted, shoulder yaw neutral, and wrist free of extreme roll/pitch/yaw twist.
-NATURAL_POSTURE_Q_LEFT = np.array([0.25, 0.35, -0.15, 0.05, 0.45, 0.0, 0.0], dtype=np.float64)
-# Tiny nullspace regularization weights during IK (m-equivalent per rad): steers the 1-DOF elbow swivel
-# toward natural human-like posture while keeping position shift < 0.3 mm (zero grasp-accuracy regression).
-POSTURE_REG_WEIGHTS = np.array([0.0004, 0.0008, 0.0020, 0.0020, 0.0012, 0.0012, 0.0012], dtype=np.float64)
-# Quadratic comfort weights around NATURAL_POSTURE_Q_LEFT used by `arm_posture_cost`.
-_POSTURE_QUAD_WEIGHTS = np.array([0.25, 0.40, 1.50, 1.50, 0.80, 0.80, 0.80], dtype=np.float64)
-# Deterministic structured multi-start offsets around `natural_q` (left arm canonical frame).
-_MULTISTART_OFFSETS_LEFT = (
-    np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64),
-    np.array([-0.15, 0.15, -0.15, 0.25, -0.20, -0.25, 0.0], dtype=np.float64),
-    np.array([0.15, -0.15, 0.15, -0.20, 0.25, 0.25, 0.0], dtype=np.float64),
-    np.array([0.20, 0.20, 0.20, 0.40, 0.0, -0.35, -0.20], dtype=np.float64),
-)
-POSTURE_TWIST_TRIGGER = 1.5  # posture_cost threshold triggering multi-start branch check in ik()
-POSTURE_CONTINUITY_WEIGHT = 0.60  # rad-norm weight balancing continuity vs posture_cost in ik()
-
-
-def _mirror_for_side(q_left: np.ndarray, side: str) -> np.ndarray:
-    q = np.asarray(q_left, dtype=np.float64)
-    return q * _RIGHT_ARM_MIRROR_SIGN if side == "right" else q.copy()
-
-
-def arm_posture_cost(q: np.ndarray, side: str = "left") -> float:
-    """Ergonomic naturalness penalty for a 7-DOF G1-D arm joint vector (lower is more natural).
-
-    Penalizes outward shoulder yaw twist, flipped/over-bent elbows, chest-hugging inward shoulder roll,
-    and extreme wrist roll/pitch/yaw angles while staying smooth around `NATURAL_POSTURE_Q_LEFT`.
-    """
-    q_arr = np.asarray(q, dtype=np.float64).reshape(-1)
-    if q_arr.size < 7:
-        return 0.0
-    ql = q_arr[:7] * _RIGHT_ARM_MIRROR_SIGN if side == "right" else q_arr[:7]
-    diff = ql - NATURAL_POSTURE_Q_LEFT
-    cost = 0.5 * float(np.sum(_POSTURE_QUAD_WEIGHTS * diff * diff))
-    # Soft-hinge penalties against visually twisted joint regimes:
-    # 1. Outward shoulder yaw (> 0.50 rad ~ 29 deg) -> elbow wings out / flips
-    sh_yaw_out = max(0.0, float(ql[2]) - 0.50)
-    # 2. Flipped/over-bent elbow (> 0.78 rad ~ 45 deg) or raised-up elbow (< -0.55 rad ~ -32 deg)
-    elbow_hi = max(0.0, float(ql[3]) - 0.78)
-    elbow_lo = max(0.0, -0.55 - float(ql[3]))
-    # 3. Extreme wrist roll (> 1.25 rad ~ 72 deg), pitch (> 1.05 rad ~ 60 deg), yaw (> 0.85 rad ~ 49 deg)
-    wr_roll_hi = max(0.0, abs(float(ql[4])) - 1.25)
-    wr_pitch_hi = max(0.0, abs(float(ql[5])) - 1.05)
-    wr_yaw_hi = max(0.0, abs(float(ql[6])) - 0.85)
-    # 4. Chest-hugging inward shoulder roll (< 0.08 rad) -> elbow sticks up in front of camera
-    sh_roll_in = max(0.0, 0.08 - float(ql[1]))
-    cost += (
-        18.0 * sh_yaw_out * sh_yaw_out
-        + 20.0 * elbow_hi * elbow_hi
-        + 12.0 * elbow_lo * elbow_lo
-        + 14.0 * wr_roll_hi * wr_roll_hi
-        + 10.0 * wr_pitch_hi * wr_pitch_hi
-        + 10.0 * wr_yaw_hi * wr_yaw_hi
-        + 6.0 * sh_roll_in * sh_roll_in
-    )
-    return float(cost)
-
-
-def _smoothstep(u: float) -> float:
-    x = float(np.clip(u, 0.0, 1.0))
-    return x * x * (3.0 - 2.0 * x)
 
 
 def idle_arm_park_q(side: str, arm_limits: np.ndarray | None = None) -> np.ndarray:
     """Return a joint-limit-safe arm joint target that parks an unused hand outside stereo cam_head FOV."""
-    q = IDLE_ARM_PARK_Q_LEFT.copy()
-    if side == "right":
-        q = q * _RIGHT_ARM_MIRROR_SIGN
-    if arm_limits is not None:
-        lim = np.asarray(arm_limits, dtype=np.float64).reshape(-1, 2)
-        lo = lim[: q.size, 0] + float(sd.REAL_JOINT_MARGIN)
-        hi = lim[: q.size, 1] - float(sd.REAL_JOINT_MARGIN)
-        valid = lo <= hi
-        q[: lo.size] = np.where(valid, np.clip(q[: lo.size], lo, hi), q[: lo.size])
-    return q
+    return _bc.idle_arm_park_q(side, arm_limits=arm_limits, park_q_left=IDLE_ARM_PARK_Q_LEFT)
 
 
 def detect_env_hand_name(env: Any, default: str = "g1d_wuji_hand2_1_with_glove") -> str:
     """Return the target robot's `asset_name` from `env.robot_manager`, or `default`."""
-    rm = getattr(env, "robot_manager", None)
-    for robot in getattr(rm, "robot_list", ()) or ():
-        if getattr(robot, "type", None) == "target":
-            name = getattr(robot, "asset_name", None)
-            if name:
-                return str(name)
-    return default
-
-
-def _top_rot_pitch(pitch_deg: float) -> Rotation:
-    """Top-down grasp rotation with fingers tilted `pitch_deg` down (matches `sd.TOP_ROT` at 60 deg)."""
-    return Rotation.from_euler("xyz", [0.0, float(pitch_deg), 90.0], degrees=True)
+    return _bc.detect_env_hand_name(env, default=default, check_robot_name=False)
 
 
 def _rotated_open_width(ext: np.ndarray, across: int, yaw_off_rad: float) -> float:
     """Projected block span across the closing axis at `yaw_off_rad`, capped by `FALLBACK_YAW_OPEN_PAD_MAX`."""
-    along = 1 - across if across in (0, 1) else across
-    a = abs(float(yaw_off_rad))
-    proj_w = float(ext[across]) * float(np.cos(a)) + float(ext[along]) * float(np.sin(a))
-    return min(proj_w, float(ext[across]) + FALLBACK_YAW_OPEN_PAD_MAX)
+    return _bc._rotated_open_width(ext, across, yaw_off_rad, open_pad_max=FALLBACK_YAW_OPEN_PAD_MAX)
 
 
 def wuji_geometry(robot: Any, pinch: bpd.Pinch | None = None) -> bpd.Geometry:
@@ -251,20 +191,7 @@ def wuji_geometry(robot: Any, pinch: bpd.Pinch | None = None) -> bpd.Geometry:
 
 def infer_table_z(env: Any, env_idx: int = 0) -> float:
     """Return tabletop height (m) from `env.table_z()` or the layout's wood blocks."""
-    if hasattr(env, "table_z"):
-        return float(env.table_z(env_idx))
-    sm = getattr(env, "scene_manager", None)
-    cfg = getattr(sm, "config", None) if sm is not None else None
-    rigid = (cfg or {}).get(f"env{env_idx}", {}).get("Rigid", {})
-    for entries in rigid.values():
-        for entry in entries:
-            cat = entry.get("category", "")
-            if cat.startswith("wood_block_") and cat in block_patterns.SIZES:
-                base_z = float(block_patterns.SIZES[cat][2])
-                scale = entry.get("scale")
-                scale_z = float(scale[2]) if scale is not None else 1.0
-                return float(entry["default_pos"][2]) - base_z * scale_z / 2.0 - 1e-3
-    return DEFAULT_TABLE_Z
+    return _bc.infer_table_z(env, env_idx, default=DEFAULT_TABLE_Z, check_room=False)
 
 
 def nominal_point(side: int, table_z: float) -> np.ndarray:
@@ -458,7 +385,7 @@ class WujiPinchArm(bpd.PinchArm):
 
 
 class WujiPinchRobot(bpd.PinchRobot):
-    """`PinchRobot` generalized across all G1-D Blocks tasks:
+    """`PinchRobot` generalized across all OpenFlywheel-Blocks tasks:
     - collision-pad-aligned `WUJI_BLOCKS` vertical tip-pinch (`optimized`) or `bpd.WUJI` (`baseline`),
     - adaptive `table_z` nominal IK seed & `REAL_JOINT_MARGIN`-consistent IK bounds,
     - generalized M1-M3 closed-loop `pick()`/`place()` working with or without `env.pattern`,
@@ -916,6 +843,7 @@ class WujiPinchRobot(bpd.PinchRobot):
         *,
         check_yaw: bool = True,
         xy_tol_m: float = 0.015,
+        target_yaw: float = 0.0,
     ):
         if label is not None:
             start_z = getattr(self, "_pick_start_z", {}).get(label)
@@ -953,7 +881,7 @@ class WujiPinchRobot(bpd.PinchRobot):
             # 2. Measure live XY + yaw slip at hover
             cur_pos, cur_rot, *_ = self.object(label)
             cur_yaw = sd.yaw_of(cur_rot.as_matrix())
-            yaw_err = ((0.0 - cur_yaw + period / 2.0) % period - period / 2.0) if period > 0 else 0.0
+            yaw_err = ((float(target_yaw) - cur_yaw + period / 2.0) % period - period / 2.0) if period > 0 else 0.0
             upright_z = float(cur_rot.apply([0.0, 0.0, 1.0])[2])
             use_hand = hand
             extra_hover = 0.0
@@ -1012,7 +940,9 @@ class WujiPinchRobot(bpd.PinchRobot):
             final_xy_err = float(np.linalg.norm(end_pos[:2] - xy_arr))
             final_yaw = sd.yaw_of(end_rot.as_matrix())
             final_yaw_err_deg = (
-                abs(float(np.degrees((0.0 - final_yaw + period / 2.0) % period - period / 2.0))) if period > 0 else 0.0
+                abs(float(np.degrees((float(target_yaw) - final_yaw + period / 2.0) % period - period / 2.0)))
+                if period > 0
+                else 0.0
             )
             place_out = clp.place_release(
                 ctx,
@@ -1205,14 +1135,6 @@ def stream_limited(
         yield limiter(expanded)
     if last_expanded is not None:
         yield from limiter.flush(last_expanded)
-
-
-def _park_unused_arms(robot: WujiPinchRobot, used_arm_keys: set[str]) -> Iterator[dict[str, Any]]:
-    if not hasattr(robot, "park_arm"):
-        return
-    for arm in getattr(robot, "arms", ()):
-        if arm.arm_key not in used_arm_keys:
-            yield from robot.park_arm(arm)
 
 
 def _place_block_on_mark_raw(env: Any, robot: WujiPinchRobot) -> Iterator[dict[str, Any]]:
@@ -1476,6 +1398,275 @@ def _sort_blocks_raw(env: Any, robot: WujiPinchRobot) -> Iterator[dict[str, Any]
     yield from robot.finish()
 
 
+def _wuji_push_z(table: float, block_h: float, low: float) -> float:
+    """Pinch-center Z for Wuji closed-blade planar push: clears tabletop by >= `WUJI_PUSH_TABLE_CLEAR`
+    while striking strictly below COM (<= 10 mm on 30 mm cubes/cylinders, <= 7.8 mm on 15 mm tiles)."""
+    return _bc.compute_push_z(table, block_h, low, table_clear=WUJI_PUSH_TABLE_CLEAR)
+
+
+def _push_q_torso_ok(q: Any, arm_key: str) -> tuple[bool, bool]:
+    """Return `(strict_ok, relaxed_ok)` torso-clearance flags for a 7-DOF arm IK solution during planar push.
+
+    Real `WujiPinchArm` solutions keep `|shoulder_roll| >= 0.14`; stub/mock solutions (all zeros or < 7 DOF)
+    are treated as clear so CPU unit tests without real URDF kinematics remain unaffected.
+    """
+    return _bc.push_q_torso_ok(
+        q,
+        arm_key,
+        roll_min=WUJI_PUSH_TORSO_ROLL_MIN,
+        yaw_max=WUJI_PUSH_TORSO_YAW_MAX,
+    )
+
+
+def _select_push_hand_rot(
+    arm: Any,
+    behind_pt: np.ndarray,
+    push_pt: np.ndarray,
+    push_dir: np.ndarray,
+    *,
+    hover_z: float | None = None,
+) -> Rotation:
+    """Choose a reachable, torso-clear closed-blade push orientation along `(behind_pt -> push_pt)`.
+
+    Starts from the perpendicular half-turn closest to `PATTERN_PLACE_YAW` at `sd.TOP_ROT` (60 deg), then
+    searches yaw offsets (`WUJI_PUSH_YAW_OFFSETS_DEG`, ordered by `|offset|` ascending) if exact perpendicular
+    yaw crowds the torso across the midline (`roll_out < 0.20` or `yaw_in > 0.52`). Falls back strictly to
+    steeper pitches (`72/75/78 deg`, never shallower `< 60 deg`) whenever `sd.TOP_ROT` cannot achieve a clean,
+    torso-clear (`tier == 0`) solution.
+    """
+    return _bc.select_push_hand_rot(
+        arm,
+        behind_pt,
+        push_pt,
+        push_dir,
+        prefer=float(sd.PATTERN_PLACE_YAW[arm.arm_key]),
+        hover_z=hover_z,
+        yaw_offsets_deg=WUJI_PUSH_YAW_OFFSETS_DEG,
+        fallback_pitches_deg=WUJI_PUSH_FALLBACK_PITCHES_DEG,
+        reach_clean_tol=REACH_CLEAN_TOL,
+        torso_roll_min=WUJI_PUSH_TORSO_ROLL_MIN,
+        torso_yaw_max=WUJI_PUSH_TORSO_YAW_MAX,
+    )
+
+
+def _push_block_to_zone_raw(env: Any, robot: WujiPinchRobot) -> Iterator[dict[str, Any]]:
+    """g1d_push_block_to_zone: closed-loop segmented planar push using closed 3-finger tip-pinch blade.
+
+    Uses `WUJI_PUSH_CLOSE_CMD = 0.0` (thumb pressed against index+middle, ring/pinky curled high into palm)
+    with a torso-clear push orientation evaluated across the full `(behind_xy -> end_xy)` path so the arm
+    never stalls against the torso when pushing across the midline, strikes low to prevent tipping on
+    high-friction L3 surfaces, retracts straight up before opening, and emits stage attribution.
+    """
+    robot.settle = sd.PATTERN_SETTLE
+    zone_xy = sd.as_np(robot.lm.get_instance_pose(0, label="zone")[0])[:2]
+    b_pos, _, _, b_bot, b_top = robot.object("target_block")
+    table = float(b_bot)
+    b_h = max(0.010, float(b_top - b_bot))
+    arm = robot.arm_for(float(b_pos[0]))
+    yield from _park_unused_arms(robot, {arm.arm_key})
+
+    pinch = robot._pinch_for(arm.robot) if hasattr(robot, "_pinch_for") else WUJI_BLOCKS
+    push_z = _wuji_push_z(table, b_h, pinch.low)
+    hover_z = table + WUJI_PUSH_HOVER
+
+    if robot._mode() == "optimized" and hasattr(robot, "_record_stage"):
+        ctx = getattr(robot, "closed_loop_contexts", {}).get(arm.arm_key)
+        if ctx is not None:
+            ctx.last_outcomes.clear()
+            ctx.held = False
+            robot._record_stage(
+                arm.arm_key,
+                clp.pre_shape(ctx, robot._scalar_to_joints(arm, WUJI_PUSH_CLOSE_CMD), steps=1),
+            )
+            robot._record_stage(arm.arm_key, clp.approach(ctx, ik_pos_err_m=0.0, ik_rot_err_deg=0.0, steps=1))
+            robot._record_stage(arm.arm_key, clp.descend(ctx, obj_tilt_deg=0.0, steps=1))
+
+    engaged = False
+    last_dir: np.ndarray | None = None
+    active_hand: Rotation | None = None
+    prev_dist: float | None = None
+    for seg in range(WUJI_PUSH_MAX_SEGMENTS):
+        cur_full, cur_rot, cur_ext, _, _ = robot.object("target_block")
+        cur_pos = cur_full[:2]
+        delta = zone_xy - cur_pos
+        dist = float(np.linalg.norm(delta))
+        if dist <= WUJI_PUSH_STOP_DIST:
+            break
+        u = delta / dist
+        half_along = _half_extent_along(cur_rot, cur_ext, u)
+        behind_xy = cur_pos - u * (half_along + WUJI_PUSH_BLADE_HALF + WUJI_PUSH_BACKOFF)
+        end_xy = zone_xy - u * (half_along + WUJI_PUSH_BLADE_HALF)
+        step = min(WUJI_PUSH_STEP_M, dist)
+        advance = step + min(WUJI_PUSH_FOLLOW_THROUGH, max(0.0, dist - step + WUJI_PUSH_FOLLOW_THROUGH))
+        push_xy = cur_pos + u * (advance - half_along - WUJI_PUSH_BLADE_HALF)
+
+        need_realign = not engaged
+        if engaged and last_dir is not None:
+            cos_sim = float(np.clip(np.dot(u, last_dir), -1.0, 1.0))
+            if cos_sim < 0.94 or dist * float(np.sqrt(max(0.0, 1.0 - cos_sim * cos_sim))) > WUJI_PUSH_LATERAL_REALIGN:
+                need_realign = True
+        if engaged and prev_dist is not None and (prev_dist - dist) < WUJI_PUSH_STALL_PROGRESS:
+            need_realign = True
+
+        if need_realign or active_hand is None:
+            active_hand = _select_push_hand_rot(
+                arm,
+                np.r_[behind_xy, push_z],
+                np.r_[end_xy, push_z],
+                u,
+                hover_z=hover_z,
+            )
+            if engaged:
+                cur_pt, cur_hand_rot = arm.grasp_point(), arm.pose()[1]
+                yield from robot.move(arm, [(np.r_[cur_pt[:2], hover_z], cur_hand_rot, WUJI_PUSH_CLOSE_CMD, 20)])
+            yield from robot.move(
+                arm,
+                [
+                    (np.r_[behind_xy, hover_z], active_hand, WUJI_PUSH_CLOSE_CMD, 36),
+                    (np.r_[behind_xy, push_z], active_hand, WUJI_PUSH_CLOSE_CMD, 24),
+                ],
+            )
+            engaged = True
+
+        n_steps = max(20, int(np.ceil(advance / 0.0010)))
+        hand_yaw_deg = float(np.degrees((active_hand * sd.TOP_ROT.inv()).as_euler("zyx")[0]))
+        print(
+            f"[blocks_wuji] push seg {seg}: dist={dist * 1000:.1f} mm, step={step * 1000:.1f} mm,"
+            f" z={push_z:.4f}, yaw={hand_yaw_deg:+.1f} deg",
+            flush=True,
+        )
+        yield from robot.move(arm, [(np.r_[push_xy, push_z], active_hand, WUJI_PUSH_CLOSE_CMD, n_steps)])
+        last_dir = u
+        prev_dist = dist
+
+    # Retract cleanly straight up while keeping closed blade so opening fingers cannot flick the block.
+    cur_pt, cur_rot = arm.grasp_point(), arm.pose()[1]
+    yield from robot.move(arm, [(np.r_[cur_pt[:2], hover_z], cur_rot, WUJI_PUSH_CLOSE_CMD, 24)])
+
+    if robot._mode() == "optimized" and hasattr(robot, "_record_stage"):
+        end_pos = robot.object("target_block")[0][:2]
+        final_dist = float(np.linalg.norm(zone_xy - end_pos))
+        ok_push = final_dist <= bi.PUSH_STRICT_RADIUS
+        robot._record_stage(
+            arm.arm_key,
+            clp.PrimitiveOutcome(
+                ok=ok_push,
+                stage="place_release",
+                code="E_OK" if ok_push else "E_SLIP_OR_DROP",
+                detail=f"push final dist {final_dist * 1000:.1f} mm (tol {bi.PUSH_STRICT_RADIUS * 1000:.0f} mm)",
+                steps_used=1,
+            ),
+        )
+    yield from sd.atomic_done(robot, arm, table)
+
+
+def _assemble_block_arch_raw(env: Any, robot: WujiPinchRobot) -> Iterator[dict[str, Any]]:
+    """g1d_assemble_block_arch: place two pillars spaced by `arch_span`, then span `lintel` across live tops.
+
+    Uses `place_turned` (closing along world Y, never entering the X gap between pillars), dynamic pick lift
+    clearing the 30 mm pillars, normalized `sd.TOP_ROT` (60 deg) placement pitch for the 15 mm lintel, and
+    `target_yaw=axis_rad` hover yaw compensation so lintel aligns with the actual pillar-to-pillar axis.
+    """
+    robot.settle = sd.PATTERN_SETTLE
+    l_entry = sd.layout_entry(env, "lintel")
+    l_cat = l_entry["category"]
+    l_scale = l_entry.get("scale")
+    l_scale_x = float(l_scale[0]) if l_scale is not None else 1.0
+    span = bi.arch_span(l_cat, scale=l_scale_x)
+    site = np.asarray(bi.ARCH_XY, dtype=float)
+    required = ("pillar_left", "pillar_right", "lintel")
+    table = min(float(robot.object(k)[3]) for k in required)
+    used_keys = {robot.arm_for(robot.object(k)[0][0]).arm_key for k in required}
+    yield from _park_unused_arms(robot, used_keys)
+
+    pillar_plan = [
+        ("pillar_left", site + np.array([-span / 2.0, 0.0])),
+        ("pillar_right", site + np.array([span / 2.0, 0.0])),
+    ]
+    for idx, (label, target_xy) in enumerate(pillar_plan):
+        grasp = yield from sd.atomic_pick(robot, label)
+        yield from sd.place_turned(robot, grasp, target_xy, table, label)
+        nxt = pillar_plan[idx + 1][0] if idx + 1 < len(pillar_plan) else "lintel"
+        if robot.arm_for(robot.object(nxt)[0][0]) is not grasp[0]:
+            x, y, up = sd.PATTERN_ASIDE
+            side = np.sign(robot.home[grasp[0].arm_key][0][0])
+            robot.send_aside(grasp[0], np.array([side * x, y, table + up]), sd.PATTERN_ASIDE_ACTIONS)
+
+    lp_obj = robot.object("pillar_left")
+    rp_obj = robot.object("pillar_right")
+    mid_xy = 0.5 * (lp_obj[0][:2] + rp_obj[0][:2])
+    top_z = max(float(lp_obj[4]), float(rp_obj[4]))
+    axis_rad = float(np.arctan2(rp_obj[0][1] - lp_obj[0][1], rp_obj[0][0] - lp_obj[0][0]))
+
+    # Dynamic pick lift clears the standing pillars so curled ring/pinky fingers do not topple them.
+    lintel_lift = sd.HOVER + max(0.0, top_z - table)
+    grasp = yield from sd.atomic_pick(robot, "lintel", lift=lintel_lift)
+    arm, hand, offset, grip_height, _open_cmd, close_cmd = grasp
+    yaw = (hand * sd.TOP_ROT.inv()).as_euler("zyx")[0]
+    period = np.radians(min(block_patterns.YAW_PERIOD[l_cat], 180))
+    in_hand = sd.yaw_of(robot.object("lintel")[1].as_matrix()) - (arm.pose()[1] * sd.TOP_ROT.inv()).as_euler("zyx")[0]
+    final = sd.PATTERN_PLACE_YAW[arm.arm_key] + axis_rad
+    if period:
+        off = (final + in_hand - axis_rad + period / 2.0) % period - period / 2.0
+        final -= off
+    turn = sd.wrap(final - yaw)
+    carry = max(48, int(np.ceil(abs(turn) / sd.PATTERN_TURN_RATE)))
+    # Normalize placement pitch back to sd.TOP_ROT (60 deg) rather than inheriting a steep fallback pick pitch.
+    held = Rotation.from_euler("z", final) * sd.TOP_ROT
+    print(
+        f"[blocks_wuji] arch lintel ({l_cat}) lift={lintel_lift:.3f} -> {mid_xy.round(3)} on z={top_z:.3f}"
+        f" axis={np.degrees(axis_rad):+.1f} deg",
+        flush=True,
+    )
+    yield from robot.place(
+        arm,
+        held,
+        offset,
+        grip_height,
+        sd.TURNED_RELEASE,
+        close_cmd,
+        mid_xy,
+        top_z,
+        carry=carry,
+        label="lintel",
+        hover=ARCH_LINTEL_HOVER,
+        target_yaw=axis_rad,
+    )
+    yield from sd.atomic_done(robot, arm, table)
+
+
+def _copy_block_row_by_card_raw(env: Any, robot: WujiPinchRobot) -> Iterator[dict[str, Any]]:
+    """g1d_copy_block_row_by_card: line up `block_0..block_{n-1}` into card-ordered left-to-right slots.
+
+    Uses `WUJI_ROW_STEP = 0.048 m` (18 mm clear gap, centered in `ROW_GAP=(0.035, 0.065)`), `place_turned`
+    closing along Y, and inner-to-outer placement order within each arm so curled fingers never brush neighbors.
+    """
+    robot.settle = sd.PATTERN_SETTLE
+    pat = env.pattern_of(0)
+    labels = bi.row_labels(pat)
+    table = min(float(robot.object(label)[3]) for label in labels)
+    slots = bi.row_slots(len(labels), step=WUJI_ROW_STEP)
+    used_keys = {robot.arm_for(robot.object(label)[0][0]).arm_key for label in labels}
+    yield from _park_unused_arms(robot, used_keys)
+
+    order = sorted(robot.arms, key=lambda a: robot.home[a.arm_key][0][0])
+    # Group by arm (left arm first, then right arm), and within each arm place inner-to-outer (smallest |slot_x|
+    # first) so each arm retreats outward away from already-placed blocks in the row.
+    plan = sorted(
+        enumerate(labels),
+        key=lambda p: (order.index(robot.arm_for(robot.object(p[1])[0][0])), abs(float(slots[p[0]][0]))),
+    )
+    for n, (i, label) in enumerate(plan):
+        grasp = yield from sd.atomic_pick(robot, label)
+        yield from sd.place_turned(robot, grasp, np.asarray(slots[i], dtype=float), table, label)
+        following = plan[n + 1][1] if n + 1 < len(plan) else None
+        if following is None or robot.arm_for(robot.object(following)[0][0]) is not grasp[0]:
+            x, y, up = sd.PATTERN_ASIDE
+            side = np.sign(robot.home[grasp[0].arm_key][0][0])
+            robot.send_aside(grasp[0], np.array([side * x, y, table + up]), sd.PATTERN_ASIDE_ACTIONS)
+    yield from robot.finish()
+
+
 def place_block_on_mark_actions(env: Any, *, expert_mode: str | None = None) -> Iterator[dict[str, Any]]:
     robot = WujiPinchRobot(env, expert_mode=expert_mode)
     yield from stream_limited(env, robot, _place_block_on_mark_raw(env, robot))
@@ -1526,6 +1717,21 @@ def sort_blocks_by_shape_actions(env: Any, *, expert_mode: str | None = None) ->
     yield from stream_limited(env, robot, _sort_blocks_raw(env, robot))
 
 
+def push_block_to_zone_actions(env: Any, *, expert_mode: str | None = None) -> Iterator[dict[str, Any]]:
+    robot = WujiPinchRobot(env, expert_mode=expert_mode)
+    yield from stream_limited(env, robot, _push_block_to_zone_raw(env, robot))
+
+
+def assemble_block_arch_actions(env: Any, *, expert_mode: str | None = None) -> Iterator[dict[str, Any]]:
+    robot = WujiPinchRobot(env, expert_mode=expert_mode)
+    yield from stream_limited(env, robot, _assemble_block_arch_raw(env, robot))
+
+
+def copy_block_row_by_card_actions(env: Any, *, expert_mode: str | None = None) -> Iterator[dict[str, Any]]:
+    robot = WujiPinchRobot(env, expert_mode=expert_mode)
+    yield from stream_limited(env, robot, _copy_block_row_by_card_raw(env, robot))
+
+
 DEMOS = {
     "g1d_place_block_on_mark": place_block_on_mark_actions,
     "g1d_build_block_tower": build_block_tower_actions,
@@ -1537,4 +1743,7 @@ DEMOS = {
     "g1d_put_block_in_tray": put_block_in_tray_actions,
     "g1d_sort_blocks_by_color": sort_blocks_by_color_actions,
     "g1d_sort_blocks_by_shape": sort_blocks_by_shape_actions,
+    "g1d_push_block_to_zone": push_block_to_zone_actions,
+    "g1d_assemble_block_arch": assemble_block_arch_actions,
+    "g1d_copy_block_row_by_card": copy_block_row_by_card_actions,
 }

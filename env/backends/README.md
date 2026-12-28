@@ -14,6 +14,7 @@ under them changes. The backend is chosen once per process (`env/sim_backend.py`
 | `isaacsim` (default) | Isaac Sim 5.1 + IsaacLab 2.3, PhysX | RTX | the reference: benchmark scores, datasets |
 | `isaaclab_newton` | Isaac Sim 6.2 + IsaacLab 3.0, Newton 1.6 with the MuJoCo-Warp solver | RTX | an Isaac Sim 6 environment |
 | `mujoco` | MuJoCo 4.0 (CPU), no Kit app | `mujoco.Renderer` (OpenGL) | any machine with Python 3.11+ |
+| `genesis` | Genesis (GPU/CPU), no Kit app (`env/backends/genesis/`) | Genesis Rasterizer | `ofw-genesis-v1.sif` / `genesis-world` |
 
 `env/environment/task_env.py` gives every task the backend's `TaskEnv`; the shared episode flow is
 `env/environment/task_common.py`. The Isaac code path of `isaacsim` is unchanged: a process that does not select another
@@ -93,14 +94,11 @@ builder in its manager instance and renamed the actuator limits; `env/backends/n
 `env/environment/isaaclab_compat.py` handle both. On the Slurm cluster that environment is the shared image
 `/shared/images/common/robodojo-newton-v1.sif`: the 3.0 environment plus `newton[sim]==1.8.0`, `mujoco-warp` 3.17,
 `ovstorage`, `newton-usd-schemas` and every `IsaacLab/source/*` package of that commit installed editable with
-`--no-deps`, under `/opt/openflywheel-newton` (definition `robodojo-newton-v1.def`, pip freeze
-in `/opt/openflywheel-newton/provenance/`). It sets the backend, the rendering presets and the Kit arguments below; run it with
-`SIM_SIF=/shared/images/common/robodojo-newton-v1.sif ROBODOJO_NEWTON_SOLVER=steel openflywheel-sim python ...` (cluster docs,
-`scripts/cluster/SKILL.md`). The original environment on <gpu-server> was deleted after the image was verified; the image backup is OBS
-`Employee/contributor/images/robodojo-newton-v1.sif`.
+`--no-deps`, under `/opt/ofw-newton` (definition `scripts/cluster/deploy/conf/isaac/robodojo-newton-v1.def`, pip freeze
+in `/opt/ofw-newton/provenance/`). It sets the backend, the rendering presets and the Kit arguments below; run it with
+`ROBODOJO_NEWTON_SOLVER=steel` inside your Isaac Sim / Newton container.
 
-Rigid beans (`g1d_pour_beans_plus`, 170–460 grains, scripted expert, 11-14; `RESULTS.md` in
-`<gpu-server>:/data/robodojo-runs/newton-beans-20261114` and OBS `Employee/contributor/raw/newton-beans-20261114/`): PhysX
+Rigid beans (`g1d_pour_beans_plus`, 170–460 grains, scripted expert): PhysX
 accepted 9 of 13 episodes, MuJoCo-Warp and Steel none. On MuJoCo-Warp (CG, pyramidal cones) grains pass through the
 cup walls once the gripper squeezes the cup (1634 wall leaks in 13 episodes). Steel leaks none, but the fingers knock
 or tip the cup and the grains spill from its mouth, and a control step takes 1.0–1.7 s against PhysX's 0.46 s. Steel's
@@ -115,7 +113,7 @@ objects (`env/scene_manager/objects/articulation.py`), whose PhysX articulation 
 Grasps are less reliable than on PhysX. MuJoCo-Warp has no noslip solver (`use_mujoco_cpu`, which has one, is not
 supported by IsaacLab's Newton manager), and its contacts are soft: a pinch across the curved side of the sorting
 task's 1.5 cm half-cylinders can squeeze the block out of the pads. The defaults (`impratio` 1000, `enable_multiccd`)
-are what held best on <gpu-server>, measured with the scripted sorting expert (`g1d_sort_blocks_by_color`, seed 0). Layout 0
+are what held best, measured with the scripted sorting expert (`g1d_sort_blocks_by_color`, seed 0). Layout 0
 succeeded twice with every block within 4 mm, as on PhysX. On layouts 1 and 2, 3 of 4 blocks were placed. In the
 layout 2 run the solver then diverged: a link pose came back as a zero quaternion, and the expert raised. The
 `isaacsim` backend succeeds on all three. Lower `impratio` (10, 100), torsional friction 0.05, extra drive damping and
@@ -129,6 +127,39 @@ An Isaac Sim 6.2 / IsaacLab 3.0 environment (Python 3.12): `pip install "isaacsi
 3.0 from source with `source/isaaclab`, `isaaclab_physx`, `isaaclab_newton`, `isaaclab_assets`, `isaaclab_tasks`
 (Newton 1.6.1, mujoco-warp 3.12, warp 1.17, torch 2.11). Our core prims still use Isaac Sim's deprecated extensions:
 pass `--kit_args "--ext-folder <site-packages>/isaacsim/extsDeprecated"`, and point `ROBODOJO_RENDERING_MODES_DIR` at
-IsaacLab 2.3's `apps/rendering_modes` (IsaacLab 3 dropped the presets the render config names). A working environment
-is `<runs-dir>/isaacsim6-spike-20261102/env`; `<runs-dir>/sim-backends-20261110/run.sh`
-runs the sorting expert with it.
+IsaacLab 2.3's `apps/rendering_modes` (IsaacLab 3 dropped the presets the render config names). Build this environment in a clean Python 3.12 virtualenv following the steps above.
+
+## genesis
+
+`env/backends/genesis/` implements the unified backend protocol (`env/backends/protocol.py`) and
+`SimBackend` / `BaseSceneManager` contracts (`env/backends/contracts.py`) with lazy `genesis` imports:
+
+- Selects `genesis` via `--sim-backend genesis` / `OFW_SIM_BACKEND=genesis` (fallback `ROBODOJO_SIM_BACKEND`).
+- Resolves and lazily compiles USD/USDZ assets through `env.assets.AssetResolver("genesis")` (content-addressed
+  cache + optional read-only mirror via `OFW_COMPILED_MIRROR_DIR`).
+- Tracks a deterministic `topology_signature()` in `GenesisWorld`: pose-only resets reuse the compiled static
+  `gs.Scene` (`soft_reuse_count`), rebuilding only when robots, item asset paths/scales/types, or cameras change.
+- Current capabilities (`env/sim_backend.py`): `rigid`, `articulation`, `batch_gpu`. Particle/cloth/deformable tasks
+  (`garment`, `fluid`, `deformable`, `granular`) raise `NotImplementedError` via `sim_backend.require_capabilities(...)`
+  by default; experimental SPH/PBD/FEM/MPM prototyping is isolated behind `env/backends/genesis/continuum.py`
+  (`OFW_GENESIS_EXPERIMENTAL_CONTINUUM=1`).
+- Cluster spike container definition: `scripts/cluster/deploy/conf/genesis/ofw-genesis-v1.def` (`OFW_KIT_DIR=none`),
+  5090 实机探针报告见 `docs/genesis-5090-spike-20261221.md`.
+
+## Unified Protocol, Thin Isaac Adapters & Cross-Backend Benchmarks (Phase 3)
+
+- `env/backends/isaacsim/` provides lazy, zero-Kit-import thin adapters (`IsaacRobotHandleAdapter`,
+  `IsaacSceneObjectAdapter`, `IsaacCameraHandleAdapter`, `IsaacContactSensorAdapter`, `IsaacWorldAdapter`,
+  `IsaacContinuumAdapter`) so `isaacsim` conforms to the exact `env/backends/protocol.py` runtime protocols alongside
+  `mujoco` and `genesis`, without changing the production Isaac execution path.
+- `env/backends/registry.py` centralizes `TaskEnv` resolution, headless runtime hooks (`prepare_backend_runtime()`),
+  and vertical continuum domain adapters (`get_continuum_adapter()`), replacing scattered `if sim_backend == ...` checks.
+- `scripts/benchmarks/backend_compare.py` compares backends on FPS, batched throughput, VRAM, expert success rate
+  (with 95% Wilson CI), grasp slip rate, and RGB/Depth visual diff (MAE / RMSE / PSNR / SSIM / depth overlap).
+  Example:
+
+  ```bash
+  python3 scripts/benchmarks/backend_compare.py --from-reports isaac_run.json spike_report.json \
+      --frames-dir isaacsim=out/isaac --frames-dir genesis=out/genesis --baseline isaacsim --out-dir out/matrix
+  python3 scripts/benchmarks/backend_compare.py --run --dry-run --backends isaacsim,genesis --use-ofw-sim
+  ```

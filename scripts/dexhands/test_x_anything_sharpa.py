@@ -248,7 +248,7 @@ class SharpaPrimitiveAndTactileTests(unittest.TestCase):
         locked_cap = gate_cap.update([0.0, 5.5, 0.0, 0.0, 0.0], q0)
         self.assertIsNotNone(locked_cap)
         self.assertEqual(gate_cap.trigger_reason, "force_cap")
-        np.testing.assert_allclose(locked_cap, q0)
+        np.testing.assert_allclose(locked_cap, pbs.clip_hand(q0, limits))
 
     def test_adaptive_waist_and_lift(self):
         w_center, l_center = xas.compute_wholebody_grasp_pose(0.75, (0.05, -0.40), np.array([0.0, 0.0]))

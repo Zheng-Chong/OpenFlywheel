@@ -981,7 +981,7 @@ def write_rigid(model, target, scale=1.0, stabilize=True, align_collider_bottom=
     stage.GetRootLayer().Save()
     package = target / "object.usdz"
     package.unlink(missing_ok=True)
-    zip_writer = getattr(Sdf, "ZipFileWriter", Usd.ZipFileWriter)
+    zip_writer = getattr(Sdf, "ZipFileWriter", None) or Usd.ZipFileWriter
     with zip_writer.CreateNew(str(package)) as archive:
         archive.AddFile(str(wrapper), "object.usda")
         for t in textures:
@@ -1409,12 +1409,15 @@ def convert_object(root, source, entry):
         "runtime_ready": False,
     }
     articulated.write_json(target / "metadata.json", meta)
+    model_name = Path(entry["src"]).name
+    is_lid = model_name.lower().endswith("_lid")
+    kind_desc = f"{entry['kind'].replace('_', ' ')} lid" if is_lid else entry["kind"].replace("_", " ")
     articulated.write_json(
         target / "description.json",
         {
             "uuid": meta["uuid"],
-            "caption": {"name": [Path(entry["src"]).name]},
-            "description": [f"A RoboCasa kitchen object, {entry['kind'].replace('_', ' ')} ({entry['src']})."],
+            "caption": {"name": [model_name]},
+            "description": [f"A RoboCasa kitchen object, {kind_desc} ({entry['src']})."],
         },
     )
     return {"id": entry["id"], "src": entry["src"], "size_m": meta["physics"]["size"], "mass_kg": mass}
@@ -1553,15 +1556,35 @@ OBJECT_COLOURS = {
 }
 
 
+SUBPART_NAMES = {
+    "lid": {
+        "jar": (("lid", "盖子"), ("jar lid", "罐盖")),
+        "saucepan": (("lid", "盖子"), ("saucepan lid", "奶锅盖")),
+        "tupperware": (("lid", "盖子"), ("container lid", "保鲜盒盖")),
+    },
+}
+
+
+def object_kind_names(kind, src_name=""):
+    """Return ((cat_en, cat_zh), (kind_en, kind_zh)) for a RoboCasa rigid object, detecting *_Lid subparts."""
+    if src_name.lower().endswith("_lid"):
+        if kind in SUBPART_NAMES["lid"]:
+            return SUBPART_NAMES["lid"][kind]
+        _, (base_en, base_zh) = OBJECT_NAMES[kind]
+        return (("lid", "盖子"), (f"{base_en} lid", f"{base_zh}盖"))
+    return OBJECT_NAMES[kind]
+
+
 def object_colour(png):
-    """Nearest OBJECT_COLOURS entry to the median of the pixels that differ from the floor (partnet colour_of)."""
+    """HSV-first colour classification of the median foreground pixel away from the floor."""
     import numpy as np
+    from partnet_mobility import classify_rgb
     from PIL import Image
 
     rgb = np.asarray(Image.open(png).convert("RGB")).reshape(-1, 3).astype(float)
     obj = rgb[np.abs(rgb - np.median(rgb, axis=0)).sum(1) > 60]
     c = np.median(obj if len(obj) >= 100 else rgb, axis=0)
-    return min(OBJECT_COLOURS, key=lambda k: float(((np.array(OBJECT_COLOURS[k][0]) - c) ** 2).sum()))
+    return classify_rgb(c)
 
 
 FEATURES = (("door", "door", "门"), ("drawer", "drawer", "抽屉"), ("knob", "knob", "旋钮"), ("rack", "rack", "烤架"))
@@ -1571,7 +1594,7 @@ def names(root, manifest, previews):
     """object_names.json entries: category, the kind, colour + the kind, and colour, doors / drawers / knobs / racks
     and size in cm; clashes add the height, then depth, then the upstream model name."""
     from object_names import TABLE, load
-    from partnet_mobility import COLOURS, COUNT_EN, COUNT_ZH, colour_of
+    from partnet_mobility import COUNT_EN, COUNT_ZH
 
     out = {}
     seen = {n for names in load(TABLE).values() for lang in ("en", "zh") for n in names[lang][-1:]}
@@ -1586,8 +1609,11 @@ def names(root, manifest, previews):
         if not png.is_file():
             continue
         rigid = entry.get("rigid")
-        colour = object_colour(png) if rigid else colour_of(png)
-        (cat_en, cat_zh), (kind_en, kind_zh) = (OBJECT_NAMES if rigid else KIND_NAMES)[entry["kind"]]
+        model = Path(entry["src"]).name
+        colour = object_colour(png)
+        (cat_en, cat_zh), (kind_en, kind_zh) = (
+            object_kind_names(entry["kind"], model) if rigid else KIND_NAMES[entry["kind"]]
+        )
         parts = [] if rigid else [j["part"] for j in meta["body_joints"]]
         bits_en, bits_zh = [], []
         for part, en, zh in FEATURES:
@@ -1596,7 +1622,7 @@ def names(root, manifest, previews):
                 bits_en.append(f"{COUNT_EN.get(n, n)} {en}{'s' if n > 1 else ''}")
                 bits_zh.append(f"{COUNT_ZH.get(n, n)}{zh}" if part == "door" else f"{n}个{zh}")
         w, d, h = (max(1, round(v * 100)) for v in meta["physics"]["size"])
-        c_en, c_zh = colour, (OBJECT_COLOURS if rigid else COLOURS)[colour][1]
+        c_en, c_zh = colour, OBJECT_COLOURS[colour][1]
         tail_en = f" with {' and '.join(bits_en)}" if bits_en else ""
         head_zh = "、".join(bits_zh) + "的" if bits_zh else ""
         model = Path(entry["src"]).name

@@ -1,4 +1,4 @@
-# G1-D with Wuji Hand 2.1 (with glove, 54D fixed-base) in the G1-D Blocks studio scene:
+# G1-D with Wuji Hand 2.1 (with glove, 54D fixed-base) in the OpenFlywheel-Blocks studio scene:
 # reuses g1d_blocks_studio's frozen layout namespace (seeds 2000-2009 / 2900-2903), stereo head cameras only.
 config_name: g1d_blocks_studio
 
@@ -17,7 +17,7 @@ observation:
   vision:
     cameras: [cam_head, cam_head_right]
     approximate_depth: false
-    depth: false
+    depth: true
     intrinsic_matrix: false
     extrinsic_matrix: false
     shape: true

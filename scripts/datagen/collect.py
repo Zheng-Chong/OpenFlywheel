@@ -25,8 +25,9 @@ HDF5, with a summary under the sidecar's "annotation" (scripts/datagen/annotate.
 """
 
 import argparse
+import atexit
 from collections.abc import Mapping
-import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import importlib
 import itertools
 import json
@@ -34,6 +35,11 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
+
+if __name__ == "__main__":
+    for _var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ[_var] = "1"
 
 import numpy as np
 
@@ -48,7 +54,7 @@ from env.observation_manager.vision_utils import (  # noqa: E402
     parse_camera_selection,
     resolve_affordance_target,
 )
-from scripts.datagen import annotate, dexhand_policy, early_abort, experts, motion  # noqa: E402
+from scripts.datagen import _common, annotate, depth_video, dexhand_policy, early_abort, experts, motion  # noqa: E402
 from scripts.datagen.export import valid_jpeg  # noqa: E402
 from scripts.datagen.layout_pool import LayoutPool  # noqa: E402
 
@@ -57,6 +63,15 @@ LEGACY_ENV_KEY = "ROBODOJO_DATAGEN"
 CAMERAS = ("cam_head", "cam_head_right", "cam_left_wrist", "cam_right_wrist")
 SECTIONS = ("Rigid", "Articulation", "Fluid", "Geometry", "Clutter", "Dynamic", "Garment")
 BODY_RECORD_KEYS = ("waist_joint_state", "lift_joint_state")
+MOBILE_BASE_ACTION_KEYS = ("base_velocity",)
+MOBILE_BASE_STATE_ONLY_KEYS = ("base_pose",)
+ALL_BODY_RECORD_KEYS = (*BODY_RECORD_KEYS, *MOBILE_BASE_ACTION_KEYS, *MOBILE_BASE_STATE_ONLY_KEYS)
+_BODY_JOINT_NAMES = {
+    "waist_joint_state": ["torso_Joint", "Yaw_Joint"],
+    "lift_joint_state": ["LZ_mt_Joint", "LZ_it_Joint"],
+    "base_velocity": ["base_vx", "base_vyaw"],
+    "base_pose": ["base_x", "base_y", "base_yaw"],
+}
 AFFORDANCE_2D_DEFAULT_CAMERAS = ("cam_head",)
 AFFORDANCE_2D_DEFAULT_HEATMAP_HW = DEFAULT_AFFORDANCE_HEATMAP_HW
 AFFORDANCE_2D_DEFAULT_TOP_K = DEFAULT_AFFORDANCE_TOP_K
@@ -81,11 +96,17 @@ def plugin_name(task):
 
 
 def sha256(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    return _common.sha256_file(path)
 
 
 def code_revision():
     """{commit, dirty} of the checkout; None outside a git checkout (an uploaded run dir)."""
+    overlay = ROOT / ".ofw-runtime.json"
+    if overlay.is_file():
+        return json.loads(overlay.read_text())["revision"]
+    packaged = ROOT / "REVISION"
+    if packaged.is_file():
+        return dict(commit=packaged.read_text().strip(), dirty=None)
     quiet = dict(cwd=ROOT, stderr=subprocess.DEVNULL)
     try:
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, **quiet).strip()
@@ -93,6 +114,72 @@ def code_revision():
     except (OSError, subprocess.CalledProcessError):
         return None
     return dict(commit=commit, dirty=dirty)
+
+
+def collector_runtime():
+    """Content identity, including backports to older task packages (not a synthetic Git SHA)."""
+    files = (
+        "scripts/datagen/collect.py",
+        "scripts/datagen/run_batch.py",
+        "scripts/datagen/layout_pool.py",
+        "src/eval_client/main.py",
+        "env/observation_manager/imaging.py",
+    )
+    return {"publisher": "async-claim-v1", "sha256": {p: sha256(ROOT / p) for p in files}}
+
+
+def pin_raw_output(output, revision, args):
+    """Independent collect.py invocations may share a seed folder. Publish the binding atomically."""
+    import tempfile
+
+    pin = output / ".ofw-collector.json"
+    fields = (
+        "task",
+        "env_cfg",
+        "seed",
+        "plugin",
+        "expert",
+        "record_depth",
+        "depth_cameras",
+        "annotate",
+        "no_trajectory",
+        "keep_rejected_hdf5",
+        "record_affordance_2d",
+        "affordance_2d_cameras",
+        "affordance_2d_heatmap_size",
+        "affordance_2d_top_k",
+        "record_tactile",
+    )
+    identity = {
+        "runtime": collector_runtime(),
+        "revision": revision,
+        "streams": {k: getattr(args, k, None) for k in fields},
+    }
+    if not pin.exists():
+        if any(output.glob("episode_*")) and not pin.exists():
+            raise ValueError(f"{output}: legacy episodes; use the original collector or a new output directory")
+        with tempfile.NamedTemporaryFile(dir=output, mode="w") as tmp:
+            json.dump(identity, tmp)
+            tmp.flush()
+            try:
+                os.link(tmp.name, pin)
+            except FileExistsError:
+                pass
+    if json.loads(pin.read_text()) != identity:
+        raise ValueError(f"{output}: runtime/revision differs from the original collector")
+
+
+def _env_cfg_is_sharpa_se(env_cfg):
+    """Return True if the resolved env YAML uses ``g1d_sharpa_wave_w01_se``."""
+    robot_name = str(((env_cfg or {}).get("sim") or {}).get("robot") or "")
+    if "sharpa_wave_w01_se" in robot_name:
+        return True
+    if not robot_name:
+        return False
+    robot_yml = ROOT / "env_cfg" / "robot" / f"{robot_name}.yml"
+    if robot_yml.is_file():
+        return "g1d_sharpa_wave_w01_se" in robot_yml.read_text()
+    return False
 
 
 def load_yaml(path):
@@ -139,17 +226,39 @@ def robot_model(env):
     return None
 
 
+def mobile_base_states_enabled(env) -> bool:
+    """True when observation.robot enables body_states + mobile_base_states and robot exposes base_velocity."""
+    om = getattr(env, "obs_manager", None)
+    rcfg = getattr(om, "robot_cfg", None) or {}
+    if not (rcfg.get("body_states", False) and rcfg.get("mobile_base_states", False)):
+        return False
+    rm = getattr(env, "robot_manager", None)
+    if rm is None:
+        return False
+    return any("base_velocity" in getattr(r, "body_dims", ()) for r in rm.robot_list if r.type == "target")
+
+
 def state_keys(env):
-    """obs['state'] / action keys of the target arms, in the converters' order: arm, gripper per arm, left first,
-    followed by fixed-base body keys (waist_joint_state, lift_joint_state) when observation.robot.body_states is on."""
+    """obs['state'] keys of the target arms, in the converters' order: arm, gripper per arm, left first,
+    followed by body keys (waist_joint_state, lift_joint_state) when observation.robot.body_states is on,
+    and mobile base keys (base_velocity, base_pose) when observation.robot.mobile_base_states is also on."""
     rm = env.robot_manager
     robots = sorted((r for r in rm.robot_list if r.type == "target"), key=lambda r: r.arm_name)
     keys = [rm.process_name(name) for r in robots for name in (r.arm_name, r.gripper_name)]
     om = getattr(env, "obs_manager", None)
-    if getattr(om, "robot_cfg", None) and om.robot_cfg.get("body_states", False):
+    rcfg = getattr(om, "robot_cfg", None) or {}
+    if rcfg.get("body_states", False):
         body_dims = {k for r in robots for k in getattr(r, "body_dims", ())}
         keys.extend(k for k in BODY_RECORD_KEYS if k in body_dims)
+        if rcfg.get("mobile_base_states", False) and "base_velocity" in body_dims:
+            keys.extend(MOBILE_BASE_ACTION_KEYS)
+            keys.extend(MOBILE_BASE_STATE_ONLY_KEYS)
     return keys
+
+
+def action_keys(env):
+    """action keys of the target arms + body commands (excludes state-only keys such as base_pose)."""
+    return [k for k in state_keys(env) if k not in MOBILE_BASE_STATE_ONLY_KEYS]
 
 
 def validate_images(images, path="trajectory"):
@@ -174,8 +283,17 @@ def write_privileged(path, privileged):
         tmp.unlink(missing_ok=True)
 
 
+DEPTH_SCALE_MM = _common.DEPTH_SCALE_MM
+DEPTH_MAX_MM = _common.DEPTH_MAX_MM
+
+
+def depth_m_to_uint16_mm(depth_m) -> np.ndarray:
+    """Quantize metric depth (m) to uint16 millimetres (0 = invalid/non-finite/non-positive, max 65535 mm)."""
+    return _common.depth_m_to_uint16_mm(depth_m)
+
+
 class DepthRecorder:
-    """Record per-camera metric depth (m) and optional camera matrices aligned 1:1 with RGB frames."""
+    """Record per-camera metric depth in uint16 mm (0.001 m/unit) and optional camera matrices aligned 1:1 with RGB."""
 
     def __init__(self, cameras, depth_cameras=None, *, strict: bool = False):
         self.all_cameras = tuple(cameras)
@@ -198,14 +316,18 @@ class DepthRecorder:
     @staticmethod
     def _extract_depth_array(cam_obs: Mapping) -> np.ndarray | None:
         raw = cam_obs.get("depth")
-        if raw is None and cam_obs.get("approximate_depth") is not None:
-            raw = np.asarray(cam_obs["approximate_depth"], dtype=np.float32) * 1e-3
-        if raw is None:
-            return None
-        arr = np.array(raw, dtype=np.float32, copy=True)
-        if arr.ndim == 3 and arr.shape[-1] == 1:
-            arr = arr[..., 0]
-        return arr
+        if raw is not None:
+            arr = np.asarray(raw)
+            if arr.ndim == 3 and arr.shape[-1] == 1:
+                arr = arr[..., 0]
+            return depth_m_to_uint16_mm(arr)
+        approx = cam_obs.get("approximate_depth")
+        if approx is not None:
+            arr = np.array(approx, dtype=np.uint16, copy=True)
+            if arr.ndim == 3 and arr.shape[-1] == 1:
+                arr = arr[..., 0]
+            return arr
+        return None
 
     def record(self, obs: Mapping) -> None:
         self._frames_seen += 1
@@ -269,7 +391,7 @@ class DepthRecorder:
         for cam, frames in self._depths.items():
             if len(frames) != expected_frames:
                 raise ValueError(f"{cam} depth has {len(frames)} frames, expected {expected_frames}")
-            stack = np.stack(frames, axis=0).astype(np.float32)
+            stack = np.stack(frames, axis=0).astype(np.uint16, copy=False)
             entry = {"depths": stack}
             shapes[cam] = [int(stack.shape[1]), int(stack.shape[2])]
             datasets.append(f"vision/{cam}/depths")
@@ -285,8 +407,13 @@ class DepthRecorder:
             data[cam] = entry
         meta = dict(
             cameras=list(data),
-            unit="m",
-            dtype="float32",
+            unit="mm",
+            dtype="uint16",
+            depth_scale=1.0 / DEPTH_SCALE_MM,
+            encoding=depth_video.DEPTH_ENCODING_FFV1_MKV,
+            codec=depth_video.DEPTH_CODEC_FFV1,
+            pix_fmt=depth_video.DEPTH_PIX_FMT_GRAY16LE,
+            container="matroska",
             shapes=shapes,
             has_intrinsics=has_k,
             has_extrinsics=has_ext,
@@ -295,20 +422,16 @@ class DepthRecorder:
         return data, meta
 
 
-def _write_depth_streams(h5file, depths: dict, expected_frames: int) -> None:
+def _write_depth_streams(h5file, depths: dict, expected_frames: int, *, fps: int | float = 30) -> None:
     for cam, entry in depths.items():
         if "depths" in entry:
-            arr = np.asarray(entry["depths"], dtype=np.float32)
-            if arr.ndim != 3 or arr.shape[0] != expected_frames:
-                raise ValueError(f"{cam} depths must be ({expected_frames}, H, W), got {arr.shape}")
-            ds = h5file.create_dataset(
-                f"vision/{cam}/depths",
-                data=arr,
-                chunks=(1, arr.shape[1], arr.shape[2]),
-                compression="gzip",
+            depth_video.write_hdf5_depth_dataset(
+                h5file,
+                cam,
+                entry["depths"],
+                expected_frames,
+                fps=entry.get("fps", fps),
             )
-            ds.attrs["unit"] = "m"
-            ds.attrs["source"] = "distance_to_image_plane"
         if "intrinsic_matrix" in entry:
             k_arr = np.asarray(entry["intrinsic_matrix"], dtype=np.float64)
             if k_arr.shape != (3, 3):
@@ -321,7 +444,7 @@ def _write_depth_streams(h5file, depths: dict, expected_frames: int) -> None:
             ext_ds = h5file.create_dataset(
                 f"vision/{cam}/extrinsic_matrices",
                 data=ext_arr,
-                compression="gzip",
+                compression="lzf",
             )
             ext_ds.attrs["convention"] = "usd"
 
@@ -729,7 +852,7 @@ def _write_affordance_2d_group(h5file, affordance_2d: Mapping, expected_frames: 
         cg.create_dataset("affordance_bbox_xyxy_norm", data=aff_bb)
         cg.create_dataset("keypoints_xy_score", data=kps)
         cg.create_dataset("selected_grasp_xy_norm", data=sel)
-        cg.create_dataset("heatmap_uint8", data=hm, compression="gzip")
+        cg.create_dataset("heatmap_uint8", data=hm, compression="lzf")
 
 
 class TactileRecorder:
@@ -968,12 +1091,12 @@ def _write_tactile_group(h5file, tactile, expected_frames):
             )
         if len(links) != world_n.shape[1]:
             raise ValueError(f"physx link_names length {len(links)} != channels {world_n.shape[1]}")
-        ds_w = h5file.create_dataset("tactile/physx_elastomer_force/force_world_n", data=world_n, compression="gzip")
+        ds_w = h5file.create_dataset("tactile/physx_elastomer_force/force_world_n", data=world_n, compression="lzf")
         ds_w.attrs["unit"] = "N"
         ds_w.attrs["source"] = "physx_native_normal_contact"
         ds_w.attrs["link_names"] = json.dumps(links)
         ds_w.attrs["scope"] = "aggregate normal contact, includes self-contact; not taxels or total friction force"
-        ds_n = h5file.create_dataset("tactile/physx_elastomer_force/force_norm_n", data=norm_n, compression="gzip")
+        ds_n = h5file.create_dataset("tactile/physx_elastomer_force/force_norm_n", data=norm_n, compression="lzf")
         ds_n.attrs["unit"] = "N"
         ds_n.attrs["source"] = "physx_native_normal_contact"
         ds_n.attrs["link_names"] = json.dumps(links)
@@ -997,7 +1120,7 @@ def _write_tactile_group(h5file, tactile, expected_frames):
             )
             if len(ch_links) != arr_m.shape[1]:
                 raise ValueError(f"tacmap link_names length {len(ch_links)} != channels {arr_m.shape[1]}")
-            ds_m = h5file.create_dataset("tactile/official_tacmap_depth/depth_m", data=arr_m, compression="gzip")
+            ds_m = h5file.create_dataset("tactile/official_tacmap_depth/depth_m", data=arr_m, compression="lzf")
             ds_m.attrs["unit"] = "m"
             ds_m.attrs["mode"] = "official_tacmap_depth"
             ds_m.attrs["link_names"] = json.dumps(ch_links)
@@ -1016,7 +1139,7 @@ def _write_tactile_group(h5file, tactile, expected_frames):
             )
             if len(ch_links) != arr_u8.shape[1]:
                 raise ValueError(f"tacmap link_names length {len(ch_links)} != channels {arr_u8.shape[1]}")
-            ds_u = h5file.create_dataset("tactile/official_tacmap_depth/depth_uint8", data=arr_u8, compression="gzip")
+            ds_u = h5file.create_dataset("tactile/official_tacmap_depth/depth_uint8", data=arr_u8, compression="lzf")
             ds_u.attrs["unit"] = "vendor_uint8"
             ds_u.attrs["mode"] = "official_tacmap_depth"
             ds_u.attrs["link_names"] = json.dumps(ch_links)
@@ -1063,7 +1186,7 @@ def write_trajectory(
             for camera, frames in images.items():
                 f[f"vision/{camera}/colors"] = np.asarray(frames, dtype=f"S{max(map(len, frames))}")
             if depths:
-                _write_depth_streams(f, depths, expected_frames)
+                _write_depth_streams(f, depths, expected_frames, fps=info.get("frequency", 30))
             for key, value in privileged.items():
                 value = np.asarray(value)
                 f.create_dataset(f"privileged/{key}", data=value, compression="gzip" if value.ndim else None)
@@ -1078,7 +1201,118 @@ def write_trajectory(
         tmp.unlink(missing_ok=True)
 
 
-def record_episode(env, plugin, output, cfg):
+class _AsyncEpisodeWriter:
+    """Single-slot background HDF5+sidecar writer so simulation can proceed to env.reset() during gzip compression.
+
+    Backpressure guarantees at most 1 episode is in-flight (capping RAM overhead), atomic HDF5 tmp.replace() always
+    completes before sidecar JSON is written, and flush() propagates any write error before process exit or stop.
+    """
+
+    def __init__(self):
+        self._pool: ThreadPoolExecutor | None = None
+        self._future = None
+
+    def submit(self, fn):
+        if self._future is not None:
+            # Keep a failed future observable at shutdown even if PhysX recovery
+            # intercepts the exception raised by this submission.
+            self._future.result()
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ofw-h5-writer")
+        self._future = self._pool.submit(fn)
+
+    def flush(self):
+        if self._future is not None:
+            fut = self._future
+            self._future = None
+            fut.result()
+
+    def close(self):
+        try:
+            self.flush()
+        finally:
+            if self._pool is not None:
+                self._pool.shutdown(wait=True)
+                self._pool = None
+
+
+_EPISODE_WRITER = _AsyncEpisodeWriter()
+atexit.register(_EPISODE_WRITER.close)
+
+
+def close_episode_writes():
+    """Drain any in-flight episode on a controlled interpreter exit, before Kit teardown."""
+    _EPISODE_WRITER.close()
+
+
+class _AsyncJpegEncoder:
+    """Bounded background JPEG encoder overlapping cv2.imencode (GIL-free) with env.take_action()."""
+
+    def __init__(self, cameras, encode_fn, *, max_workers: int = 2, max_pending: int | None = None):
+        self._cameras = list(cameras)
+        self._encode_fn = encode_fn
+        self._futures: dict[str, list] = {cam: [] for cam in self._cameras}
+        self._cancel = threading.Event()
+        cap = max_pending if max_pending is not None else max(8, 2 * max(1, len(self._cameras)))
+        self._sem = threading.BoundedSemaphore(cap)
+        self._pool = (
+            ThreadPoolExecutor(max_workers=max(1, int(max_workers)), thread_name_prefix="ofw-jpeg-enc")
+            if self._cameras
+            else None
+        )
+
+    def submit(self, camera: str, rgb_frame) -> None:
+        if self._pool is None:
+            return
+        buf = np.array(rgb_frame, dtype=np.uint8, copy=True)
+        self._sem.acquire()
+
+        def _work(arr=buf):
+            try:
+                if self._cancel.is_set():
+                    return None
+                return self._encode_fn(arr)
+            finally:
+                self._sem.release()
+
+        try:
+            fut = self._pool.submit(_work)
+        except Exception:
+            self._sem.release()
+            raise
+        self._futures[camera].append(fut)
+
+    def finish(self, *, keep: bool = True) -> dict[str, list]:
+        if not keep:
+            self._cancel.set()
+        out = {cam: [] for cam in self._cameras}
+        try:
+            for cam in self._cameras:
+                futs = self._futures[cam]
+                if keep:
+                    out[cam] = [fut.result() for fut in futs]
+                else:
+                    for fut in futs:
+                        try:
+                            fut.result()
+                        except Exception:
+                            pass
+        finally:
+            self.close()
+        return out
+
+    def close(self) -> None:
+        self._cancel.set()
+        if self._pool is not None:
+            self._pool.shutdown(wait=True)
+            self._pool = None
+
+
+def _write_sidecar_atomic(sidecar: Path, quality: dict) -> None:
+    _common.atomic_write_json(sidecar, quality, indent=2, ensure_ascii=True, trailing_newline=True)
+
+
+def record_episode(env, plugin, output, cfg, *, async_writer=None):
     if env.num_envs != 1 or env.task_name != plugin.TASK:
         raise ValueError(f"Collector needs one {plugin.TASK} environment")
     layout_id = env.current_env_seed_map[0]
@@ -1086,10 +1320,16 @@ def record_episode(env, plugin, output, cfg):
     sidecar = path.with_suffix(".json")
     if sidecar.exists():
         raise FileExistsError(sidecar)
+    # A previous attempt can die between payload and sidecar renames. A retry
+    # may reject a previously accepted layout (or vice versa).
+    path.unlink(missing_ok=True)
+    path.with_suffix(".npz").unlink(missing_ok=True)
     env.end_on_success = False  # acceptance is the plugin's, not the task's success check
-    env.step_lim = plugin.STEP_LIM
+    env.step_lim = plugin.STEP_LIM + (360 if mobile_base_states_enabled(env) else 0)
     layout_file = Path(env.seed_manager.seed_info[layout_id]["scene_layout"])
     model = robot_model(env) or cfg.get("robot_model")
+    from env import sim_backend
+
     quality = dict(
         task=plugin.TASK,
         plugin=plugin.__name__,
@@ -1099,6 +1339,8 @@ def record_episode(env, plugin, output, cfg):
         config_name=env.config_name,
         physics_dt=env.dt,
         fps=cfg["fps"],
+        sim_backend=cfg.get("sim_backend") or sim_backend.current(),
+        sim_solver=cfg.get("sim_solver") or sim_backend.current_solver(),
         layout_seed=int(env.eval_seed),
         layout_id=layout_id,
         layout_file=layout_file.name,
@@ -1110,17 +1352,19 @@ def record_episode(env, plugin, output, cfg):
     if model:
         quality["robot_model"] = model
     episode = plugin.Episode(env)
-    obs = env.get_obs()
+    read_obs = env.get_obs if cfg.get("render", True) else env.get_obs_state_only
+    obs = read_obs()
     quality["instruction"] = instruction = str(obs["instruction"])
     if episode.reject:
         summary = dict(episode.summary())
         if "grasp_type" not in summary and getattr(episode, "grasp_type", None) is not None:
             summary["grasp_type"] = episode.grasp_type
         quality.update(accepted=False, reason=episode.reject, **summary)
-        sidecar.write_text(json.dumps(quality, indent=2) + "\n")
+        _write_sidecar_atomic(sidecar, quality)
         env.success[0], env.end_flag[0] = False, True
         return
     keys = state_keys(env)
+    a_keys = action_keys(env)
     rm = env.robot_manager
     joints = {rm.process_name(r.arm_name): list(r.arm_joints_name) for r in rm.robot_list if r.type == "target"}
     hand_joints = {}
@@ -1132,14 +1376,16 @@ def record_episode(env, plugin, output, cfg):
         joint_names = list(getattr(r, "gripper_joints_name", ()))
         if ee_dim > 1 and len(joint_names) == ee_dim:
             hand_joints[ee_key] = joint_names
-    body_keys = [k for k in keys if k in BODY_RECORD_KEYS]
+    body_keys = [k for k in keys if k in ALL_BODY_RECORD_KEYS]
     init_body = {k: np.asarray(obs["state"][k], dtype=float).reshape(-1).tolist() for k in body_keys}
-    states, actions = {k: [] for k in keys}, {k: [] for k in keys}
+    states, actions = {k: [] for k in keys}, {k: [] for k in a_keys}
     trajectory = cfg.get("trajectory", True)
     if trajectory:
         from XPolicyLab.utils.process_data import encode_image_bit
     cameras = [c for c in CAMERAS if c in obs["vision"]]  # those the env cfg renders (observation.vision.cameras)
-    images = {camera: [] for camera in cameras if trajectory}
+    image_cameras = cameras if trajectory else []
+    images = {camera: [] for camera in image_cameras}
+    jpeg_encoder = _AsyncJpegEncoder(image_cameras, encode_image_bit) if image_cameras else None
     record_depth_cfg = cfg.get("record_depth", None)
     depth_cams_cfg = cfg.get("depth_cameras")
     if record_depth_cfg is None:
@@ -1182,46 +1428,56 @@ def record_episode(env, plugin, output, cfg):
     stable, last = 0, None
     to_end = getattr(plugin, "RECORD_TO_END", False)
     doomed = early_abort.for_episode(plugin, episode) if cfg.get("early_abort", True) else None
-    for action in itertools.chain(episode.actions(), itertools.repeat(None, plugin.TAIL)):
-        if action is None and last is None:
-            raise RuntimeError("Expert produced no actions")
-        action = last = action if action is not None else last
-        for key in keys:
-            if key not in action:
-                raise KeyError(f"Expert action missing required state key {key!r} (wholebody env requires body keys)")
-            s_vec = np.asarray(obs["state"][key], dtype=np.float32).reshape(-1)
-            a_vec = np.asarray(action[key], dtype=np.float32).reshape(-1)
-            if s_vec.shape != a_vec.shape:
-                raise ValueError(f"State/action shape mismatch for {key!r}: {s_vec.shape} vs {a_vec.shape}")
-            states[key].append(s_vec)
-            actions[key].append(a_vec)
-        probe(obs)
-        if depth_recorder is not None:
-            depth_recorder.record(obs)
-        if affordance_2d_recorder is not None:
-            affordance_2d_recorder.record(env, obs, episode)
-        if tactile_recorder is not None:
-            tactile_recorder.record(obs)
-        for camera in images:
-            images[camera].append(encode_image_bit(np.asarray(obs["vision"][camera]["color"], dtype=np.uint8)))
-        if recorder:
-            recorder.observe(obs)
-        env.take_action(action)
-        obs = env.get_obs()
-        stable = stable + 1 if episode.step() else 0
-        frames = len(states[keys[0]])
-        if (stable >= plugin.HOLD and not to_end) or not env.success[0] or frames >= env.step_lim:
-            break
-        if doomed and not stable and (reason := doomed(episode)):
-            quality["aborted"] = dict(reason=reason, frame=frames)
-            break
-    if not all(np.isfinite(np.concatenate(rows)).all() for rows in (*states.values(), *actions.values())):
-        raise ValueError("Non-finite state or action")
-    accepted = stable >= plugin.HOLD and bool(env.success[0])
-    probed, limits = probe.privileged(), probe.limits()
-    keep_rejected_hdf5 = bool(cfg.get("keep_rejected_hdf5", False))
-    save_rejected_privileged = bool(cfg.get("save_rejected_privileged", True))
-    write_hdf5 = bool(trajectory and (accepted or keep_rejected_hdf5))
+    try:
+        for action in itertools.chain(episode.actions(), itertools.repeat(None, plugin.TAIL)):
+            if action is None and last is None:
+                raise RuntimeError("Expert produced no actions")
+            action = last = action if action is not None else last
+            for key in keys:
+                s_vec = np.asarray(obs["state"][key], dtype=np.float32).reshape(-1)
+                states[key].append(s_vec)
+                if key in actions:
+                    if key not in action:
+                        raise KeyError(
+                            f"Expert action missing required action key {key!r} (wholebody env requires body keys)"
+                        )
+                    a_vec = np.asarray(action[key], dtype=np.float32).reshape(-1)
+                    if s_vec.shape != a_vec.shape:
+                        raise ValueError(f"State/action shape mismatch for {key!r}: {s_vec.shape} vs {a_vec.shape}")
+                    actions[key].append(a_vec)
+            probe(obs)
+            if depth_recorder is not None:
+                depth_recorder.record(obs)
+            if affordance_2d_recorder is not None:
+                affordance_2d_recorder.record(env, obs, episode)
+            if tactile_recorder is not None:
+                tactile_recorder.record(obs)
+            if jpeg_encoder is not None:
+                for camera in image_cameras:
+                    jpeg_encoder.submit(camera, obs["vision"][camera]["color"])
+            if recorder:
+                recorder.observe(obs)
+            env.take_action(action)
+            obs = read_obs()
+            stable = stable + 1 if episode.step() else 0
+            frames = len(states[keys[0]])
+            if (stable >= plugin.HOLD and not to_end) or not env.success[0] or frames >= env.step_lim:
+                break
+            if doomed and not stable and (reason := doomed(episode)):
+                quality["aborted"] = dict(reason=reason, frame=frames)
+                break
+        if not all(np.isfinite(np.concatenate(rows)).all() for rows in (*states.values(), *actions.values())):
+            raise ValueError("Non-finite state or action")
+        accepted = stable >= plugin.HOLD and bool(env.success[0])
+        probed, limits = probe.privileged(), probe.limits()
+        keep_rejected_hdf5 = bool(cfg.get("keep_rejected_hdf5", False))
+        save_rejected_privileged = bool(cfg.get("save_rejected_privileged", True))
+        write_hdf5 = bool(trajectory and (accepted or keep_rejected_hdf5))
+        if jpeg_encoder is not None:
+            images = jpeg_encoder.finish(keep=write_hdf5)
+    finally:
+        if jpeg_encoder is not None:
+            jpeg_encoder.close()
     depth_data, depth_meta = depth_recorder.payload(frames) if (write_hdf5 and depth_recorder is not None) else ({}, {})
     aff2d_data, aff2d_meta = (
         affordance_2d_recorder.payload(frames) if (write_hdf5 and affordance_2d_recorder is not None) else ({}, {})
@@ -1232,10 +1488,7 @@ def record_episode(env, plugin, output, cfg):
     body_meta = {}
     if body_keys:
         body_meta["init_body_state"] = init_body
-        body_meta["body_joint_names"] = {
-            k: (["torso_Joint", "Yaw_Joint"] if k == "waist_joint_state" else ["LZ_mt_Joint", "LZ_it_Joint"])
-            for k in body_keys
-        }
+        body_meta["body_joint_names"] = {k: list(_BODY_JOINT_NAMES[k]) for k in body_keys}
     if hand_joints:
         body_meta["hand_joint_names"] = hand_joints
     if depth_meta:
@@ -1248,6 +1501,10 @@ def record_episode(env, plugin, output, cfg):
     if "grasp_type" not in summary and getattr(episode, "grasp_type", None) is not None:
         summary["grasp_type"] = episode.grasp_type
     state_dims = {k: int(states[k][0].shape[0]) for k in keys}
+    action_meta = {}
+    if a_keys != keys:
+        action_meta["action_keys"] = a_keys
+        action_meta["action_dims"] = {k: int(actions[k][0].shape[0]) for k in a_keys}
     quality.update(
         accepted=accepted,
         frames=frames,
@@ -1256,6 +1513,7 @@ def record_episode(env, plugin, output, cfg):
         cameras=list(images),
         state_keys=keys,
         state_dims=state_dims,
+        **action_meta,
         joint_names=joints,
         joint_limits=limits,
         motion=motion.summarize(states, actions, cfg["fps"], joints, limits, probed),
@@ -1271,26 +1529,45 @@ def record_episode(env, plugin, output, cfg):
                 stream = depth_data.setdefault(cam, {})
                 for key, value in matrices.items():
                     stream.setdefault(key, value)
-    if write_hdf5:
-        info = dict(frequency=cfg["fps"], env_cfg=cfg["env_cfg"], physics_dt=env.dt, layout=layout_file.name)
-        if model:
-            info["robot_model"] = model
-        write_trajectory(
-            path,
-            instruction,
-            info,
-            states,
-            actions,
-            images,
-            episode.privileged() | probed,
-            depths=depth_data or None,
-            affordance_2d=aff2d_data or None,
-            tactile=tactile_data or None,
-            annotations=annotations,
-        )
-    elif trajectory and save_rejected_privileged:
-        write_privileged(path.with_suffix(".npz"), episode.privileged() | probed)
-    sidecar.write_text(json.dumps(quality, indent=2) + "\n")
+    priv_payload = episode.privileged() | probed
+
+    def _persist_episode():
+        if write_hdf5:
+            info = dict(
+                frequency=cfg["fps"],
+                env_cfg=cfg["env_cfg"],
+                physics_dt=quality["physics_dt"],
+                layout=layout_file.name,
+                sim_backend=quality["sim_backend"],
+                sim_solver=quality["sim_solver"],
+            )
+            if model:
+                info["robot_model"] = model
+            write_trajectory(
+                path,
+                instruction,
+                info,
+                states,
+                actions,
+                images,
+                priv_payload,
+                depths=depth_data or None,
+                affordance_2d=aff2d_data or None,
+                tactile=tactile_data or None,
+                annotations=annotations,
+            )
+        elif trajectory and save_rejected_privileged:
+            write_privileged(path.with_suffix(".npz"), priv_payload)
+        _write_sidecar_atomic(sidecar, quality)
+
+    if async_writer is not None:
+        submit_claimed = getattr(env.seed_manager, "submit_write", None)
+        if submit_claimed is None:
+            async_writer.submit(_persist_episode)
+        else:
+            submit_claimed(layout_id, _persist_episode, async_writer.submit)
+    else:
+        _persist_episode()
     env.success[0], env.end_flag[0] = accepted, True
     aborted = f" aborted={quality['aborted']['reason']}" if "aborted" in quality else ""
     print(f"[datagen] {path.name}: accepted={accepted} frames={frames} stable={stable}{aborted}", flush=True)
@@ -1299,8 +1576,13 @@ def record_episode(env, plugin, output, cfg):
 def eval_one_episode(TASK_ENV, model_client):
     """Policy entry for main.py --policy_module scripts.datagen.collect."""
     cfg = json.loads(os.environ.get(ENV_KEY) or os.environ[LEGACY_ENV_KEY])
-    record_episode(TASK_ENV, importlib.import_module(cfg["plugin"]), Path(cfg["output"]), cfg)
-    if cfg.get("stop_file") and Path(cfg["stop_file"]).exists():
+    use_async = os.environ.get("OFW_ASYNC_WRITE", "1").strip().lower() not in ("0", "false", "no", "off")
+    writer = _EPISODE_WRITER if use_async else None
+    if writer is not None:
+        TASK_ENV.finish_episode_writes = close_episode_writes
+    record_episode(TASK_ENV, importlib.import_module(cfg["plugin"]), Path(cfg["output"]), cfg, async_writer=writer)
+    stopping = bool(cfg.get("stop_file") and Path(cfg["stop_file"]).exists())
+    if stopping:
         TASK_ENV.seed_manager.idx = TASK_ENV.seed_manager.ed_idx
 
 
@@ -1313,6 +1595,12 @@ def main():
     parser.add_argument("--layout-ids", default="", help="comma-separated; default: every layout in the folder")
     parser.add_argument("--stop-file", type=Path, help="finish the current episode, then stop, once this exists")
     parser.add_argument("--no-trajectory", action="store_true", help="write only the sidecars")
+    parser.add_argument(
+        "--no-render",
+        action="store_true",
+        help="with --no-trajectory: read state-only observations, skipping the per-frame RTX camera render "
+        "(same physics and sidecars; for expert previews)",
+    )
     parser.add_argument(
         "--keep-rejected-hdf5",
         action="store_true",
@@ -1349,8 +1637,12 @@ def main():
     )
     parser.add_argument(
         "--record-depth",
-        action="store_true",
-        help="enable depth capture in obs['vision'] and record vision/<camera>/depths (+ camera matrices) to HDF5",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "enable depth capture in obs['vision'] and record vision/<camera>/depths (+ camera matrices) "
+            "to HDF5 (default: on; pass --no-record-depth to disable)"
+        ),
     )
     parser.add_argument(
         "--depth-cameras",
@@ -1383,13 +1675,27 @@ def main():
         help=f"max 2D grasp keypoints stored per frame (default: {AFFORDANCE_2D_DEFAULT_TOP_K})",
     )
     parser.add_argument(
+        "--sim-backend",
+        default=None,
+        help=(
+            "simulation backend (isaacsim, isaaclab_newton, mujoco, genesis); "
+            "defaults to OFW_SIM_BACKEND/ROBODOJO_SIM_BACKEND"
+        ),
+    )
+    parser.add_argument(
         "--record-tactile",
-        action="store_true",
-        help="record optional independent tactile streams (PhysX elastomer forces in N and/or official_tacmap_depth)",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "record independent tactile streams (PhysX elastomer forces in N and official_tacmap_depth); "
+            "defaults to on for g1d_sharpa_wave_w01_se (pass --no-record-tactile to disable)"
+        ),
     )
     args, remaining = parser.parse_known_args()
     if args.annotate and args.no_trajectory:
         sys.exit("[datagen] --annotate needs the trajectory (images); drop --no-trajectory")
+    if args.no_render and not args.no_trajectory:
+        sys.exit("[datagen] --no-render records no images; add --no-trajectory")
     try:
         if args.expert:
             args.plugin = experts.resolve(args.task, args.expert, args.plugin)["plugin"]
@@ -1410,6 +1716,10 @@ def main():
     files = layout_files(args.env_cfg, args.seed, args.task)
     wanted = [int(i) for i in args.layout_ids.split(",") if i.strip()] or list(range(len(files)))
     args.output.mkdir(parents=True, exist_ok=True)
+    revision = (
+        json.loads(os.environ.get("OFW_REVISION") or os.environ.get("ROBODOJO_REVISION", "null")) or code_revision()
+    )
+    pin_raw_output(args.output, revision, args)
     todo = [i for i in wanted if not (args.output / f"episode_{i:06d}.json").exists()]
     if not todo:
         print(f"[datagen] nothing left to record in {args.output}")
@@ -1435,10 +1745,8 @@ def main():
     depth_sel = parse_camera_selection(args.depth_cameras)
     depth_cams = [c.strip() for c in args.depth_cameras.split(",") if c.strip()] if isinstance(depth_sel, set) else []
     env_depth_sel = parse_camera_selection(os.environ.get("OFW_COLLECT_DEPTH", ""))
-    record_depth = True if (args.record_depth or env_depth_sel) else None
+    record_depth = True if args.record_depth else False
     labels = [s.strip() for s in (args.annotate or "").split(",") if s.strip()]
-    if labels and record_depth is None:
-        record_depth = False  # --annotate reads depth from obs; depth maps go to the HDF5 only with --record-depth
     if depth_sel is None and isinstance(env_depth_sel, set):
         depth_cams = sorted(env_depth_sel)
     aff_cli_sel = parse_camera_selection(args.affordance_2d_cameras)
@@ -1457,13 +1765,22 @@ def main():
         aff2d_cams = sorted(env_aff_sel)
     else:
         aff2d_cams = list(AFFORDANCE_2D_DEFAULT_CAMERAS)
+    from env import sim_backend
+
+    selected_backend = sim_backend.select(args.sim_backend)
+    selected_solver = sim_backend.current_solver(selected_backend)
+    if args.record_tactile is None:
+        args.record_tactile = _env_cfg_is_sharpa_se(env_cfg)
     cfg = dict(
         plugin=plugin.__name__,
         output=str(args.output.resolve()),
         env_cfg=args.env_cfg,
         fps=env_cfg["observation"]["collect_freq"],
+        sim_backend=selected_backend,
+        sim_solver=selected_solver,
         stop_file=str(args.stop_file.resolve()) if args.stop_file else None,
         trajectory=not args.no_trajectory,
+        render=not args.no_render,
         keep_rejected_hdf5=args.keep_rejected_hdf5,
         early_abort=not args.no_early_abort,
         record_depth=record_depth,
@@ -1472,9 +1789,8 @@ def main():
         affordance_2d_cameras=aff2d_cams,
         affordance_2d_heatmap_hw=[hm_h, hm_w],
         affordance_2d_top_k=args.affordance_2d_top_k,
-        record_tactile=args.record_tactile,
-        revision=json.loads(os.environ.get("OFW_REVISION") or os.environ.get("ROBODOJO_REVISION", "null"))
-        or code_revision(),
+        record_tactile=bool(args.record_tactile),
+        revision=revision,
         expert=expert,
         dexhand=dexhand.record(),
         annotate=labels,
@@ -1490,6 +1806,7 @@ def main():
             os.environ["OFW_AFFORDANCE_TOP_K"] = str(args.affordance_2d_top_k)
             os.environ.setdefault("OFW_COLLECT_CAMERA_MATRICES", "1")
         if labels:
+            os.environ.pop("OFW_COLLECT_DEPTH_OVERRIDE", None)
             depth = parse_camera_selection(os.environ.get("OFW_COLLECT_DEPTH", ""))
             depth = merge_camera_selections(depth, set(CAMERAS))
             os.environ["OFW_COLLECT_DEPTH"] = "1" if depth is True else ",".join(sorted(depth))
@@ -1500,7 +1817,17 @@ def main():
         os.environ["OFW_CLAIM_POOL"] = str(pool_path)
     from scripts.g1d import scripted_demo
 
-    sys.argv = [sys.argv[0], "--env_cfg_type", args.env_cfg, "--task_name", args.task, "--seed", str(args.seed)]
+    sys.argv = [
+        sys.argv[0],
+        "--env_cfg_type",
+        args.env_cfg,
+        "--task_name",
+        args.task,
+        "--seed",
+        str(args.seed),
+        "--sim_backend",
+        selected_backend,
+    ]
     sys.argv += ["--layout_ids", ",".join(map(str, todo)), "--allow_train_layouts"]
     if pool_path is not None:
         sys.argv += ["--claim_pool", str(pool_path)]

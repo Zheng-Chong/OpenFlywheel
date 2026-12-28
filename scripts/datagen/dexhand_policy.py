@@ -15,6 +15,7 @@ collect.py and run_batch.py call `evaluate()` before any simulation starts. On a
 Adding a hand or a plugin: register the hand spec in scripts/dexhands/hand_registry.py, put an optimized plugin
 (one that calls `resolve_expert_mode()`) in OPTIMIZED_PLUGINS below, and move superseded plugins to
 LEGACY_PLUGINS. scripts/datagen/test_dexhand_policy.py fails when a dexhand plugin is left unclassified.
+See .agents/skills/ofw-dexhand-expert/SKILL.md.
 """
 
 from __future__ import annotations
@@ -40,6 +41,12 @@ OPTIMIZED_PLUGINS: dict[str, tuple[str, ...]] = {
     "g1d_place_anything_sharpa_wave": ("sharpa_wave",),
     "g1d_put_anything_in_sharpa_wave": ("sharpa_wave",),
     "g1d_handover_anything_sharpa_wave": ("sharpa_wave",),
+    "g1d_pick_beverage_row_sharpa": ("sharpa_wave",),
+    "g1d_place_beverage_sharpa": ("sharpa_wave",),
+    "g1d_pour_beans_plus_sharpa_wave": ("sharpa_wave",),
+    "g1d_pour_water_bottle_cup_sharpa": ("sharpa_wave",),
+    "g1d_place_water_cup_sharpa": ("sharpa_wave",),
+    "g1d_pick_pyramid_bottle_sharpa": ("sharpa_wave",),
     "g1d_pick_anything_wuji_hand2_1": ("wuji_hand2_1", "wuji_hand2_2"),
     "g1d_place_anything_wuji_hand2_1": ("wuji_hand2_1", "wuji_hand2_2"),
     "g1d_put_anything_in_wuji_hand2_1": ("wuji_hand2_1", "wuji_hand2_2"),
@@ -54,9 +61,26 @@ OPTIMIZED_PLUGINS: dict[str, tuple[str, ...]] = {
     "g1d_put_block_in_tray_wuji_hand2_1": ("wuji_hand2_1", "wuji_hand2_2"),
     "g1d_sort_blocks_by_color_wuji_hand2_1": ("wuji_hand2_1", "wuji_hand2_2"),
     "g1d_sort_blocks_by_shape_wuji_hand2_1": ("wuji_hand2_1", "wuji_hand2_2"),
+    "g1d_push_block_to_zone_wuji_hand2_1": ("wuji_hand2_1", "wuji_hand2_2"),
+    "g1d_assemble_block_arch_wuji_hand2_1": ("wuji_hand2_1", "wuji_hand2_2"),
+    "g1d_copy_block_row_by_card_wuji_hand2_1": ("wuji_hand2_1", "wuji_hand2_2"),
+    "g1d_pick_named_block_sharpa_wave": ("sharpa_wave",),
+    "g1d_place_block_on_mark_sharpa_wave": ("sharpa_wave",),
+    "g1d_put_block_in_tray_sharpa_wave": ("sharpa_wave",),
+    "g1d_rotate_block_parallel_sharpa_wave": ("sharpa_wave",),
+    "g1d_stack_block_on_block_sharpa_wave": ("sharpa_wave",),
+    "g1d_line_up_blocks_sharpa_wave": ("sharpa_wave",),
+    "g1d_sort_blocks_by_color_sharpa_wave": ("sharpa_wave",),
+    "g1d_sort_blocks_by_shape_sharpa_wave": ("sharpa_wave",),
+    "g1d_build_block_tower_sharpa_wave": ("sharpa_wave",),
+    "g1d_build_block_pattern_sharpa_wave": ("sharpa_wave",),
+    "g1d_push_block_to_zone_sharpa_wave": ("sharpa_wave",),
+    "g1d_assemble_block_arch_sharpa_wave": ("sharpa_wave",),
+    "g1d_copy_block_row_by_card_sharpa_wave": ("sharpa_wave",),
 }
 
 # Optimized experts whose scene changed under them: refused (like legacy) until re-adapted and re-validated on GPU.
+PENDING_ADAPTATION = "scene geometry changed; task expert pending re-adaptation"
 PENDING_PLUGINS: dict[str, str] = {}
 
 # legacy plugin -> optimized replacement (None: no optimized expert for that task yet, runs with a warning).
@@ -65,7 +89,7 @@ LEGACY_PLUGINS: dict[str, str | None] = {
     "g1d_place_anything_sharpa": "g1d_place_anything_sharpa_wave",
     "g1d_put_anything_in_sharpa": "g1d_put_anything_in_sharpa_wave",
     "g1d_handover_anything_sharpa": "g1d_handover_anything_sharpa_wave",
-    "g1d_pour_beans_plus_sharpa": None,
+    "g1d_pour_beans_plus_sharpa": "g1d_pour_beans_plus_sharpa_wave",
 }
 
 

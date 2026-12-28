@@ -48,6 +48,7 @@ CAPTURE_KEYS = (
     "colorize_depth",
     "default_frequency",
     "annotator",
+    "resolution_scale",
 )
 
 

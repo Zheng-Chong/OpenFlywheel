@@ -126,9 +126,22 @@ def test_revisions_keep_distinct_tactile_capabilities():
     b = json.loads((ROOT / "Assets/Robots/g1d_wuji_hand2_2/model_contract.json").read_text())
     assert all(not h["frames"] for h in a["tactile"].values())
     assert all(len(h["frames"]) == 5 for h in b["tactile"].values())
+    expected_21_mcp_abd = {
+        "index_finger_mcp_abd": (-0.51, 0.26),
+        "middle_finger_mcp_abd": (-0.30, 0.28),
+        "ring_finger_mcp_abd": (-0.23, 0.23),
+        "pinky_mcp_abd": (-0.14, 0.46),
+    }
     for side in ("left", "right"):
         assert a["hands"][side]["joints"] == b["hands"][side]["joints"]
-        assert a["hands"][side]["limits"] == b["hands"][side]["limits"]
+        prefix = "l_" if side == "left" else "r_"
+        for jn in a["hands"][side]["joints"]:
+            if jn.endswith("_mcp_abd"):
+                lo, hi = expected_21_mcp_abd[jn[len(prefix) :]]
+                assert a["hands"][side]["limits"][jn]["lower"] == pytest.approx(lo)
+                assert a["hands"][side]["limits"][jn]["upper"] == pytest.approx(hi)
+            else:
+                assert a["hands"][side]["limits"][jn] == b["hands"][side]["limits"][jn]
 
 
 @pytest.mark.parametrize(
@@ -172,14 +185,21 @@ def test_wuji_glove_variants_preserve_joints_and_add_cover_geometry(bare, glove,
     cover_links = [link.get("name") for link in u_glove.findall("link") if link.get("name").endswith("_cover")]
     assert len(cover_links) == 42
     assert len(u_glove.findall("link")) == len(u_bare.findall("link")) + 42
+    expected_spacer = 0.003 if bare == "g1d_wuji_hand2_1" else 0.0
     for u_model, c_model in ((u_bare, c_bare), (u_glove, c_glove)):
         flange_links = [
             link.get("name") for link in u_model.findall("link") if link.get("name").endswith("_wuji_bridge_flange")
         ]
         assert len(flange_links) == 2
+        spacer_links = [
+            link.get("name") for link in u_model.findall("link") if link.get("name").endswith("_wuji_black_spacer")
+        ]
+        assert len(spacer_links) == (2 if expected_spacer > 0 else 0)
         for side in ("left", "right"):
             assert c_model["hands"][side]["bridge_flange_thickness_m"] == pytest.approx(0.013)
-            assert c_model["hands"][side]["mount_xyz_m"][0] == pytest.approx(0.0415 + 0.013)
+            if expected_spacer > 0:
+                assert c_model["hands"][side]["black_spacer_thickness_m"] == pytest.approx(expected_spacer)
+            assert c_model["hands"][side]["mount_xyz_m"][0] == pytest.approx(0.0415 + 0.013 + expected_spacer)
     assert len(c_glove["collision_exclusions"]) > len(c_bare["collision_exclusions"])
 
 

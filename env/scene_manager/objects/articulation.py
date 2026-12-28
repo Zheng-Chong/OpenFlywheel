@@ -49,6 +49,7 @@ class ArticulationObject(SingleArticulation):
             raise RuntimeError(error_message)
         self.stage = get_current_stage()
         self._current_color = None
+        self._link_prim_path_cache: dict[str, str] = {}
         self._prim_path = prim_path
         prim_path_parts = prim_path.split("/")
         self.category_name = prim_path_parts[-2]
@@ -373,9 +374,17 @@ class ArticulationObject(SingleArticulation):
             np.ndarray:
                 shape (7,), format [x, y, z, qw, qx, qy, qz]
         """
-        link_prim = self._find_link_prim_by_name(link_name)
-        if link_prim is None:
-            raise ValueError(f"Cannot find link '{link_name}' under articulation root {self._prim_path}")
+        cache = getattr(self, "_link_prim_path_cache", None)
+        if cache is None:
+            cache = {}
+            self._link_prim_path_cache = cache
+        cached_path = cache.get(link_name)
+        link_prim = get_prim_at_path(cached_path) if cached_path is not None else None
+        if link_prim is None or not link_prim.IsValid():
+            link_prim = self._find_link_prim_by_name(link_name)
+            if link_prim is None:
+                raise ValueError(f"Cannot find link '{link_name}' under articulation root {self._prim_path}")
+            cache[link_name] = link_prim.GetPath().pathString
         world_tf = UsdGeom.Xformable(link_prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
         pos_world = np.array(world_tf.ExtractTranslation(), dtype=np.float32)
         quat = world_tf.ExtractRotationQuat()
@@ -495,17 +504,26 @@ class ArticulationObject(SingleArticulation):
             "upper": upper.item() if hasattr(upper, "item") else upper,
         }
 
+    @staticmethod
+    def _to_numpy_1d(arr):
+        if hasattr(arr, "detach"):
+            arr = arr.detach()
+        if hasattr(arr, "cpu"):
+            arr = arr.cpu()
+        if hasattr(arr, "numpy"):
+            return arr.numpy()
+        return np.asarray(arr)
+
     def get_all_joints_info(self):
-        joint_info = {}
-        joint_positions = self.get_joint_positions()
-        for idx, joint_name in enumerate(self.dof_names):
-            pos = joint_positions[idx]
-            lower = self.lower_joint_positions[idx]
-            upper = self.upper_joint_positions[idx]
-            joint_info[joint_name] = {
+        positions = self._to_numpy_1d(self.get_joint_positions()).tolist()
+        lowers = self._to_numpy_1d(self.lower_joint_positions).tolist()
+        uppers = self._to_numpy_1d(self.upper_joint_positions).tolist()
+        return {
+            joint_name: {
                 "index": idx,
-                "position": pos.item() if hasattr(pos, "item") else pos,
-                "lower": lower.item() if hasattr(lower, "item") else lower,
-                "upper": upper.item() if hasattr(upper, "item") else upper,
+                "position": positions[idx],
+                "lower": lowers[idx],
+                "upper": uppers[idx],
             }
-        return joint_info
+            for idx, joint_name in enumerate(self.dof_names)
+        }

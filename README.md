@@ -2,12 +2,13 @@
 
 **OpenFlywheel** is an open-source Real2Sim robot simulation, scripted data generation, and policy evaluation framework built for academic research and teaching.
 
-Built on top of [RoboDojo](https://github.com/RoboDojo-Benchmark/RoboDojo) and NVIDIA Isaac Sim (with optional CPU MuJoCo backend), OpenFlywheel provides:
+Built on top of [RoboDojo](https://github.com/RoboDojo-Benchmark/RoboDojo) and NVIDIA Isaac Sim (with optional Genesis, IsaacLab Newton, and CPU MuJoCo backends), OpenFlywheel provides:
 
-- **Unitree G1-D** bimanual manipulation setup (`env_cfg/g1d_school.yml`, `env_cfg/g1d_wb.yml`) with ChArUco-calibrated Dex1-1 wrist cameras, sysid-calibrated waist/lift/chassis dynamics, parallel grippers (16-DoF tabletop & 19-DoF fixed-base wholebody), and optional dexterous hand embodiments (61-DoF Sharpa Wave & matte-black W01 SE, 57-DoF Wuji Hand 2.1/2.2 including real-time knit `_with_glove` variants, and Inspire RH56DFTP), plus single-hand URDF auto-assembly (`scripts/embodiments/`).
+- **Unitree G1-D** bimanual manipulation setup (`env_cfg/g1d_school.yml`, `env_cfg/g1d_wb.yml`) with ChArUco-calibrated Dex1-1 wrist cameras, Mid-360 head LiDAR (`env/lidar_manager/`), sysid-calibrated waist/lift/chassis dynamics, parallel grippers (16-DoF tabletop & 19-DoF fixed-base wholebody), and optional dexterous hand embodiments (61-DoF Sharpa Wave & matte-black W01 SE, 57-DoF Wuji Hand 2.1/2.2 including real-time knit `_with_glove` variants, and Inspire RH56DFTP), plus single-hand URDF auto-assembly (`scripts/embodiments/`).
+- **Multi-Backend & Native C++17 Acceleration** (`env/backends/`, `env/assets/`, `src/ofw_native/`): unified simulation backend protocol across Isaac Sim, Genesis, IsaacLab Newton, and MuJoCo, lazy USD-to-URDF/MJCF compilation, and optional C++17 zero-GIL FK/DLS-IK/BVH-SDF and multi-threaded hashing extensions (`scripts/build_native.sh`).
 - **School Laboratory & Procedural Studio Scenes** (`real2sim/scenes/real_scene4_school/`, `blocks_studio{,_alt}/`): calibrated tabletop workspaces plus 3DGS tomography and BVH collider audit tools (`scripts/scenes/`).
-- **Object Affordance, Fluid/Dynamic Assets & Public Adapters** (`scripts/objects/`, `env/water/`, `env/cola/`): automated Stage 1–3 multi-hand affordance annotation (`affordance*.py`, `dexhand_spec.py`), Isaac Sim physical grasp verification, Sculta-Pipe B-Rep-to-USD conversion, experimental pourable water/cola simulation, and adapters for public datasets (RoboCasa, SimReady, GSO, Poly Haven, MolmoSpaces THOR/Objaverse, Palatial, USDCraft-10K, ProjectSim, ArtVIP, PartNet-Mobility, FMB).
-- **Scripted Data Generation & Evaluation**: reproducible layout generation, closed-loop & affordance-guided experts (`scripts/g1d/`, `scripts/dexhands/`), dexterous-hand policy gating (`dexhand_policy.py`), opt-in depth/intrinsics/extrinsics & 2D affordance recording (`env/observation_manager/vision_utils.py`, `scripts/datagen/collect.py`), offline imaging quality scanning (`imaging_quality.py`), multi-embodiment twitch filtering (`twitch.py`), dynamic layout pooling, HDF5/LeRobot v3 export (`scripts/datagen/export.py`), and closed-loop policy evaluation with demo cameras (`src/eval_client/`).
+- **Object Affordance, Fluid/Cloth Assets & Asset QA** (`scripts/objects/`, `env/water/`, `env/cola/`): automated Stage 1–3 multi-hand affordance annotation (`affordance*.py`, `dexhand_spec.py`), Isaac Sim physical grasp verification, 6-rule asset library audit & UV-safe mesh optimization (`audit_asset_library.py`, `optimize_assets.py`), Sculta-Pipe B-Rep-to-USD conversion, experimental pourable water/cola and GPU cloth towel folding/wiping tasks, and adapters for public datasets (RoboCasa, SimReady, GSO, Poly Haven, MolmoSpaces THOR/Objaverse, Palatial, USDCraft-10K, ProjectSim, ArtVIP, PartNet-Mobility, FMB).
+- **Scripted Data Generation & Evaluation**: reproducible layout generation, human-limit-enforced closed-loop & affordance-guided experts (`scripts/g1d/`, `scripts/dexhands/`), dexterous-hand policy gating (`dexhand_policy.py`), default lossless 16-bit FFV1 depth video & 2D affordance recording (`scripts/datagen/{collect,depth_video,export}.py`), offline imaging quality scanning (`imaging_quality.py`), multi-embodiment twitch filtering (`twitch.py`), dynamic layout pooling, HDF5/LeRobot v3 export, and closed-loop policy evaluation (`src/eval_client/`, `scripts/g1d/serve_ewam_g1d_dex61.py`).
 
 ---
 
@@ -28,6 +29,7 @@ OpenFlywheel/
 ├── task/RoboDojo/         # Task implementations & reward definitions
 ├── src/
 │   ├── eval_client/       # Policy evaluation client & server interface
+│   ├── ofw_native/        # Optional C++17 zero-GIL FK/IK/BVH & hashing extensions
 │   └── real2sim_deformables/     # Deformable object runtime helpers
 ├── scripts/
 │   ├── datagen/           # Scripted expert collection, replay, and LeRobot export

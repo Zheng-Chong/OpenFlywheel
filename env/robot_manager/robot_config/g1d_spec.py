@@ -15,13 +15,18 @@ from env.global_configs import ROBOTS_PATH
 from env.robot_manager.robot_class.g1d_sysid import body_sysid_profile, resolve_body_sysid
 from env.robot_manager.robot_spec import ActuatorGroup, RobotSpec
 
-# Real G1-D finish (product photo + head/wrist recordings). URDF colours are diffuse-only, so links matching these names
-# get these PBR finishes; patterns are disjoint. g1d.add_black_trim adds the parts the meshes do not separate.
+# Real G1-D finish (product photo + head/wrist recordings). Baked into every G1-D URDF via
+# `env.robot_manager.robot_config._g1d_bake.bake_g1d_body_appearance` so URDF viewers, MuJoCo, and Isaac Sim share the
+# exact same fixed body appearance; patterns in LINK_FINISHES are disjoint.
 FINISHES = {
     "metal": {"diffuse_color": (0.62, 0.63, 0.65), "metallic": 1.0, "roughness": 0.5},  # matte
     "black": {"diffuse_color": (0.02, 0.02, 0.02), "roughness": 0.3},  # smooth plastic
-    "rubber": {"diffuse_color": (0.02, 0.02, 0.02), "roughness": 0.85},
+    "gloss_black": {"diffuse_color": (0.008, 0.008, 0.01), "roughness": 0.12},  # lidar, front panel
+    "rubber": {"diffuse_color": (0.02, 0.02, 0.02), "roughness": 0.85},  # wheels, bumper, sensor windows, screw holes
+    "screw_steel": {"diffuse_color": (0.55, 0.56, 0.58), "metallic": 1.0, "roughness": 0.2},  # wrist screw heads
 }
+URDF_MATERIAL_PREFIX = "g1d_"
+URDF_MATERIAL_FINISHES = {f"{URDF_MATERIAL_PREFIX}{name}": name for name in FINISHES}
 LINK_FINISHES = {
     r"torso_link|AGV_link|LZ_.*_Link|.*_(shoulder_.*|elbow|wrist_.*)_link": "metal",
     r".*_dex1_.*|Yaw_Link|Pitching_Link|head_link|logo_link": "black",
@@ -165,12 +170,15 @@ def resolve_variant(
     """Resolve (asset_name, mobile_flag, calibration) for the unified G1-D embodiment.
 
     Default `g1d` unifies tabletop + Flagship mobile (virtual planar base joints; chassis holds still when
-    `base_velocity` is omitted). Real-robot unit calibration `calibration: calibrated` loads `Assets/Robots/g1d_calib` and defaults to `mobile=False` unless
+    `base_velocity` is omitted). Real-robot unit calibration `calibration: calibrated` (or legacy
+    `robot_name: g1_d_calibrated`) loads `Assets/Robots/g1d_calib` and defaults to `mobile=False` unless
     overridden.
     """
     raw_calib = calibration
     if raw_calib is None and isinstance(cfg, Mapping):
         raw_calib = cfg.get("calibration")
+        if raw_calib is None and cfg.get("robot_name") == "g1_d_calibrated":
+            raw_calib = "calibrated"
     eff_calib = str(raw_calib).strip().lower() if raw_calib else None
     asset_name = "g1d_calib" if eff_calib == "calibrated" else "g1d"
 
@@ -417,15 +425,23 @@ def filtered_pairs():
     return pairs + [tuple(p) for p in contract["additional_internal_slider_carrier_pairs"]]
 
 
+_UNSET: Any = object()
+
+
 def get_robot_spec(
     mobile=None,
     cfg: Mapping[str, Any] | None = None,
     calibration: str | None = None,
     body_sysid: bool | None = None,
+    *,
+    robot_yml_cfg: Any = _UNSET,
     **arm_overrides,
 ):
-    if cfg is None and not arm_overrides:
-        cfg, _ = caller_robot_yml_cfg()
+    if cfg is None:
+        if robot_yml_cfg is not _UNSET:
+            cfg = robot_yml_cfg
+        elif not arm_overrides:
+            cfg, _ = caller_robot_yml_cfg()
     asset_name, eff_mobile, _ = resolve_variant(cfg, mobile=mobile, calibration=calibration)
     return RobotSpec(
         urdf_path=f"{ROBOTS_PATH}/{asset_name}/{urdf_name(eff_mobile)}.urdf",

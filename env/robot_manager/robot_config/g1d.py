@@ -5,6 +5,7 @@ import re
 import tempfile
 from typing import Any
 from weakref import WeakKeyDictionary
+import xml.etree.ElementTree as ET
 
 from isaaclab.assets.articulation import ArticulationCfg
 import isaaclab.sim as sim_utils
@@ -20,6 +21,7 @@ except ImportError:  # standalone CPU pxr without omni.usd.schema.physx loaded
 from env.environment.isaaclab_compat import implicit_actuator_cfg
 from env.global_configs import ROBOTS_PATH
 from env.robot_manager.robot_config import g1d_spec
+from env.robot_manager.robot_config._g1d_bake import is_baked_g1d_appearance
 from env.robot_manager.robot_config._g1d_common import apply_filtered_pairs, bind_g1d_body_material
 from env.robot_manager.robot_config._g1d_trim import (
     BLACK_FACES,
@@ -37,8 +39,8 @@ _SPAWN_FINGER_CONTACT: WeakKeyDictionary[object, dict[str, Any]] = WeakKeyDictio
 _ROBOT_IDX_FINGER_CONTACT: dict[int, dict[str, Any]] = {}
 
 MATERIALS = {name: sim_utils.PreviewSurfaceCfg(**finish) for name, finish in g1d_spec.FINISHES.items()}
-GLOSS_BLACK = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.008, 0.008, 0.01), roughness=0.12)  # lidar, front panel
-SCREW_STEEL = sim_utils.PreviewSurfaceCfg(diffuse_color=(0.55, 0.56, 0.58), metallic=1.0, roughness=0.2)
+GLOSS_BLACK = MATERIALS["gloss_black"]
+SCREW_STEEL = MATERIALS["screw_steel"]
 LINK_MATERIALS = g1d_spec.LINK_FINISHES
 
 
@@ -101,10 +103,13 @@ def _add_mesh(stage, path, mesh_data, material):
     UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(material)
 
 
-def add_black_trim(prim):
-    """Parts of the G1-D articulation `prim` that its meshes do not separate (_g1d_trim.py): the arm faces in
-    BLACK_FACES, the wrist SCREWS, and the chassis front panel with its windows, bumper and lidar. Call after binding
-    the link materials."""
+def add_black_trim(prim, urdf_root: ET.Element | None = None):
+    """Legacy fallback for unbaked G1-D URDFs that do not yet carry baked trim visuals (`_g1d_bake.py`).
+
+    When `urdf_root` already has baked G1-D trim visuals, this is a no-op so baked static meshes are never duplicated.
+    """
+    if urdf_root is not None and is_baked_g1d_appearance(urdf_root):
+        return
     stage = prim.GetStage()
     path = prim.GetPath().AppendPath("Looks/trim_black")
     MATERIALS["black"].func(str(path), MATERIALS["black"])
@@ -355,21 +360,26 @@ def _spawn_g1d(prim_path, cfg, *args, **kwargs):
         prim = from_files.spawn_from_usd_file(prim_path, usd, cfg, *args, **kwargs)
     else:
         prim = from_files.spawn_from_urdf.__wrapped__(prim_path, cfg, *args, **kwargs)
+    source = ET.parse(cfg.asset_path).getroot()
+    urdf_links = {el.get("name"): el for el in source.findall("link") if el.get("name")}
     materials: dict[str, str] = {}
     for link in prim.GetChildren():
         visuals = link.GetChild("visuals")
         if not visuals:
             continue
+        lname = link.GetName()
         bind_g1d_body_material(
             prim_path,
             visuals,
-            link.GetName(),
+            lname,
             materials_cfg=MATERIALS,
             link_materials=LINK_MATERIALS,
             cache=materials,
             sim_utils_mod=sim_utils,
+            urdf_link=urdf_links.get(lname),
         )
-    add_black_trim(prim)
+    if not is_baked_g1d_appearance(source):
+        add_black_trim(prim)
     apply_filtered_pairs(prim, g1d_spec.filtered_pairs(), validate=False)
     # The wrist camera's lens bezel is a solid shell 10-12 mm in front of the lens (the real one has the aperture),
     # so it blacked out the view unless the near plane sat at 3 cm, and a 3 cm near plane cut away a held cup's wall.
@@ -396,16 +406,31 @@ def _g1d_usd_dir(asset_name: str, eff_mobile: bool) -> str:
     return str(Path(tempfile.gettempdir()) / f"ofw_robot_usd_{asset_name}_{subdir}_{os.getpid()}")
 
 
-def get_robot_config(mobile=None, cfg: Mapping[str, Any] | None = None, calibration: str | None = None, **overrides):
-    caller_cfg, robot_idx = g1d_spec.caller_robot_yml_cfg()
-    eff_cfg = cfg if cfg is not None else caller_cfg
+def get_robot_config(
+    mobile=None,
+    cfg: Mapping[str, Any] | None = None,
+    calibration: str | None = None,
+    *,
+    robot_yml_cfg: Any = g1d_spec._UNSET,
+    robot_idx: int | None = None,
+    **overrides,
+):
+    if cfg is not None:
+        eff_cfg = cfg
+        eff_idx = 0 if robot_idx is None else int(robot_idx)
+    elif robot_yml_cfg is not g1d_spec._UNSET:
+        eff_cfg = robot_yml_cfg
+        eff_idx = 0 if robot_idx is None else int(robot_idx)
+    else:
+        eff_cfg, fallback_idx = g1d_spec.caller_robot_yml_cfg()
+        eff_idx = fallback_idx if robot_idx is None else int(robot_idx)
     finger_contact_raw = overrides.pop("finger_contact", None)
     if finger_contact_raw is None and isinstance(eff_cfg, Mapping):
         finger_contact_raw = eff_cfg.get("finger_contact")
     fc = g1d_spec.resolve_finger_contact(finger_contact_raw)
 
     asset_name, eff_mobile, eff_calib = g1d_spec.resolve_variant(eff_cfg, mobile=mobile, calibration=calibration)
-    spec = g1d_spec.get_robot_spec(eff_mobile, cfg=eff_cfg, calibration=eff_calib, **overrides)
+    spec = g1d_spec.get_robot_spec(eff_mobile, cfg=eff_cfg, calibration=eff_calib, robot_yml_cfg=eff_cfg, **overrides)
     art_cfg = ArticulationCfg(
         spawn=sim_utils.UrdfFileCfg(
             func=_spawn_g1d,
@@ -436,7 +461,7 @@ def get_robot_config(mobile=None, cfg: Mapping[str, Any] | None = None, calibrat
             _SPAWN_FINGER_CONTACT[art_cfg.spawn] = fc
         except TypeError:
             pass
-        _ROBOT_IDX_FINGER_CONTACT[robot_idx] = fc
+        _ROBOT_IDX_FINGER_CONTACT[eff_idx] = fc
     else:
-        _ROBOT_IDX_FINGER_CONTACT.pop(robot_idx, None)
+        _ROBOT_IDX_FINGER_CONTACT.pop(eff_idx, None)
     return art_cfg

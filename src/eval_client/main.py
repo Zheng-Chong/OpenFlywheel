@@ -115,8 +115,8 @@ parser.add_argument(
     choices=sim_backend.BACKENDS,
     default=None,
     help=(
-        f"Simulator: isaacsim (default), isaaclab_newton or mujoco. Falls back to ${sim_backend.ENV_VAR}, "
-        "then `backend:` of the sim config."
+        f"Simulator: {', '.join(sim_backend.BACKENDS)} (default: isaacsim). "
+        f"Falls back to ${sim_backend.OFW_ENV_VAR} / ${sim_backend.ENV_VAR}, then `backend:` of the sim config."
     ),
 )
 
@@ -152,11 +152,11 @@ if sim_backend.uses_kit(SIM_BACKEND):
         if _flag not in _known_flags:
             parser.add_argument(_flag, action="store_true")
 else:
-    # The launch scripts pass Kit's flags whatever the backend; MuJoCo has no app, so they are accepted and unused.
+    # The launch scripts pass Kit's flags whatever the backend; non-Kit backends accept and ignore Kit-only flags.
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--enable_cameras", action="store_true")
     parser.add_argument("--kit_args", type=str, default="")
-    parser.add_argument("--device", type=str, default="cpu")
+    parser.add_argument("--device", type=str, default=sim_backend.default_device(SIM_BACKEND))
 args_cli = parser.parse_args()
 
 task_registry = importlib.import_module(f"task.{BENCHMARK}.task_registry")
@@ -200,7 +200,7 @@ def _physx_monitor_needed(task_name) -> bool:
 if not os.environ.get("ROBODOJO_RUN_ID"):
     os.environ["ROBODOJO_RUN_ID"] = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 
-enable_monitor = SIM_BACKEND == sim_backend.ISAACSIM and _physx_monitor_needed(args_cli.task_name)
+enable_monitor = sim_backend.supports("physx_monitor", SIM_BACKEND) and _physx_monitor_needed(args_cli.task_name)
 print(f"[main] PhysX monitor enabled={enable_monitor} (task={args_cli.task_name})")
 if enable_monitor:
     # Start before AppLauncher so Kit inherits the redirected stdout/stderr fds.
@@ -250,9 +250,9 @@ if sim_backend.uses_kit(SIM_BACKEND):
     app_launcher = AppLauncher(args_cli)
     simulation_app = app_launcher.app
 else:
-    from env.backends.mujoco.cameras import default_gl_backend
+    from env.backends import registry as backend_registry
 
-    default_gl_backend()
+    backend_registry.prepare_backend_runtime(SIM_BACKEND)
     simulation_app = _NoApp()
 
 from omegaconf import OmegaConf
@@ -358,7 +358,11 @@ def _restart_or_exit(env, simulation_app, fatal_msg):
     failure cannot put us in an infinite loop. The bash retry loop in
     eval_policy.sh provides a second layer of bounded restarts.
     """
-    _release_claimed_seeds(env)
+    if _is_datagen_worker():
+        # run_batch supervises these workers. Kit shutdown can terminate the
+        # process with status 0 before an in-process execv/retry is reached.
+        _exit_for_shell_restart(env, fatal_msg)
+    _finish_worker_output(env)
     restart_count = int(os.environ.get("ROBODOJO_FATAL_RESTART_COUNT", "0")) + 1
     try:
         env.persist_resume_manifest(restart_count=restart_count)
@@ -387,9 +391,23 @@ def _restart_or_exit(env, simulation_app, fatal_msg):
     sys.exit(99)
 
 
+def _is_datagen_worker():
+    return bool(os.environ.get("OFW_DATAGEN") or os.environ.get("ROBODOJO_DATAGEN"))
+
+
+def _finish_worker_output(env):
+    """Kit shutdown/_exit/execv need not run Python atexit; surface late I/O failures here."""
+    try:
+        finish = getattr(env, "finish_episode_writes", None)
+        if finish is not None:
+            finish()
+    finally:
+        _release_claimed_seeds(env)
+
+
 def _exit_for_shell_restart(env, fatal_msg):
     """Persist progress, then let eval_policy.sh restart a fresh process."""
-    _release_claimed_seeds(env)
+    _finish_worker_output(env)
     restart_count = int(os.environ.get("ROBODOJO_FATAL_RESTART_COUNT", "0"))
     try:
         env.persist_resume_manifest(restart_count=restart_count)
@@ -512,11 +530,12 @@ def main():
         env.env_seeds = None
     else:
         env.env_seeds = env.seed_manager.get_seeds(max_count=eval_num - eval_time)
-    strict_datagen = bool(os.environ.get("OFW_DATAGEN") or os.environ.get("ROBODOJO_DATAGEN"))
+    strict_datagen = _is_datagen_worker()
     unhandled_errors = 0
     consecutive_errors = 0
     while env.env_seeds is not None:
         retry_round = False
+        episode_had_error = False
         if enable_monitor:
             get_monitor().reset()
         bad_envs = None
@@ -537,12 +556,15 @@ def main():
 
         except PhysXBrokenError as e:
             # Monitor caught the warning in time.
+            episode_had_error = True
             bad_envs = sorted(e.broken_envs)
 
         except UnStableError:
+            episode_had_error = True
             getattr(env.seed_manager, "mark_unstable", env.seed_manager.eval_step)()
             consecutive_errors = 0
         except Exception as e:
+            episode_had_error = True
             import traceback
 
             print(
@@ -637,16 +659,45 @@ def main():
             print("No more seeds to run, exiting.")
             break
 
-        env.close()
+        can_soft = (
+            not episode_had_error
+            and callable(getattr(env, "can_soft_reset", None))
+            and env.can_soft_reset(env.env_seeds)
+        )
+        if not can_soft:
+            env.close()
 
-    _release_claimed_seeds(env)
+    _finish_worker_output(env)
     _delete_resume_manifest(env)
     _close_model_client(env)
     env.close()
+    if strict_datagen and unhandled_errors:
+        raise RuntimeError(f"Datagen worker had {unhandled_errors} unhandled error(s)")
     simulation_app.close()
-    if (strict_datagen and unhandled_errors) or (uses_eval_queue and consecutive_errors >= MAX_INPROC_RESTARTS):
+    if uses_eval_queue and consecutive_errors >= MAX_INPROC_RESTARTS:
         sys.exit(1)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        if not _is_datagen_worker():
+            raise
+        # Both a final writer exception and a foreground error must survive Kit's
+        # exit handlers. Claims left by an unexpected crash are dead-PID reaped.
+        import traceback
+
+        traceback.print_exc()
+        try:
+            # A failure outside the guarded rollout (e.g. getting the next
+            # claim) may still have the *previous* episode in its write slot.
+            collector = sys.modules.get("scripts.datagen.collect")
+            if collector is not None:
+                collector.close_episode_writes()
+        except Exception:
+            traceback.print_exc()
+        finally:
+            sys.stderr.flush()
+            sys.stdout.flush()
+            os._exit(1)

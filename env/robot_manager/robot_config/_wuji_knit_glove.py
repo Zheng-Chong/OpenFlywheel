@@ -10,7 +10,8 @@ decals track live PhysX poses automatically in any Isaac Sim / Isaac Lab environ
 - Cloth and decal meshes live under `/World/_WujiKnitGloves/...` (outside the PhysX
   articulation hierarchy) for zero articulation-sync overhead.
 - Pure `numpy` + `PIL` + `pxr` at runtime (zero dependency on `trimesh`, `scipy`, `skimage`).
-- Set `OFW_WUJI_KNIT_GLOVE=0` to disable the overlay and inspect raw URDF cover meshes.
+- Fixed appearance: glove embodiments (`*_with_glove`) always render the baked knit glove
+  overlay without runtime opt-out toggles.
 """
 
 from __future__ import annotations
@@ -328,16 +329,23 @@ def _skin_world_points(
     return out
 
 
-def attach_wuji_knit_glove(prim, directory: Path) -> bool:
+def attach_wuji_knit_glove(prim, directory: Path, *, required: bool = False) -> bool:
     """Register continuous knit cloth glove overlay + dorsal mount QR decals for `prim`.
 
     Overlay USD prims are created lazily on the first `Articulation.update` call (after
     `sim.reset()`), matching the exact post-reset stage lifecycle required by Isaac Sim 5.1.
+    Glove rendering is fixed on (no env-var opt-out); when `required=True` (`*_with_glove`),
+    missing or unpulled `glove_skin.npz` raises immediately instead of falling back to bare shells.
     """
-    if os.environ.get("OFW_WUJI_KNIT_GLOVE", "1").strip().lower() in ("0", "false", "no", "off"):
+    skin_path = directory / "glove_skin.npz"
+    if not skin_path.is_file():
+        if required:
+            raise FileNotFoundError(
+                f"Glove embodiment requires baked knit skin {skin_path}; cannot fall back to ungloved shells."
+            )
         return False
-    if not (directory / "glove_skin.npz").is_file():
-        return False
+    if skin_path.read_bytes().startswith(b"version https://git-lfs"):
+        raise RuntimeError(f"Glove skin asset is an unpulled Git LFS pointer: {skin_path}")
     prim_path = str(prim.GetPath())
     _PENDING_SPECS[prim_path] = (prim, directory)
     _install_hooks()

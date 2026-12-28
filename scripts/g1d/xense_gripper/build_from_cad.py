@@ -401,6 +401,13 @@ def build(out, repo=ROOT):
         tcp = side + "_aurora_tcp_link"
         full.append(frame_link(tcp))
         full.append(fixed_joint(side + "_aurora_tcp_fixed", mount, tcp, xyz=(tcp_z, 0, 0)))
+    import sys
+
+    if str(repo) not in sys.path:
+        sys.path.insert(0, str(repo))
+    from env.robot_manager.robot_config._g1d_bake import bake_g1d_body_appearance
+
+    bake_g1d_body_appearance(full, out, fallback_mesh_dir=source.parent / "meshes")
     save_urdf(full, out / "g1d_aurora_lite_ws.urdf")
     source_contract = json.loads((source.parent / "physics_contract.json").read_text())
     names = {link.get("name") for link in full.findall("link")}

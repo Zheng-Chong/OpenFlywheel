@@ -311,7 +311,8 @@ def test_sharpa_wb_env_cfgs_resolve_in_robot_info():
         assert cfg["observation"]["vision"]["cameras"] == ["cam_head", "cam_head_right"]
         info = robot_info[expected_robot]
         assert info == {"arm_dim": [7, 7], "ee_dim": [22, 22]}
-        total_dim = sum(info["arm_dim"]) + sum(info["ee_dim"]) + sum(export.BODY_STATE_DIMS.values())
+        fixed_body_dim = sum(export.BODY_STATE_DIMS[k] for k in ("waist_joint_state", "lift_joint_state"))
+        total_dim = sum(info["arm_dim"]) + sum(info["ee_dim"]) + fixed_body_dim
         assert total_dim == 61
 
 
@@ -426,8 +427,8 @@ def test_export_patch_converter_stereo_and_wholebody_61d():
     assert conv_native._build_motor_names_from_dims([29, 29], body_dim=3) == ([29, 29], 3)
 
     # Unknown extra state key fails fast
-    with pytest.raises(ValueError, match="Unsupported extra state_keys"):
-        export.patch_converter(_fake_converter_module(), state_keys=[*export.STANDARD_STATE_KEYS, "base_velocity"])
+    with pytest.raises(ValueError, match="Unsupported extra state"):
+        export.patch_converter(_fake_converter_module(), state_keys=[*export.STANDARD_STATE_KEYS, "unknown_body_key"])
 
 
 def test_export_verify_and_card_stereo_61d_hdf5(tmp_path):

@@ -265,8 +265,37 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
 
         def close(self):
             self._abort_video_writers()
+            self._reset_settle_steps = 200
+            self._reset_warmup_renders = 5
+            if getattr(self, "demo_cameras", None) is not None:
+                self.demo_cameras.reset()
             self.obs_manager.reset()
             super().close()
+
+        def can_soft_reset(self, next_seeds) -> bool:
+            """Return True when the next seed batch can reuse the running stage/PhysX/RTX context without env.close()."""
+            if os.environ.get("OFW_EVAL_HARD_RESET", "").strip().lower() in ("1", "true", "yes", "on"):
+                return False
+            if self.sim is None or not next_seeds:
+                return False
+            checker = getattr(getattr(self, "scene_manager", None), "can_soft_reset_layouts", None)
+            if not callable(checker):
+                return False
+            seeds = list(next_seeds)
+            if len(seeds) < self.num_envs:
+                seeds = seeds + [None] * (self.num_envs - len(seeds))
+            real = [s for s in seeds if s is not None]
+            if not real:
+                return False
+            safe_seed = real[0]
+            try:
+                next_layouts = [
+                    self.seed_manager.get_seed_scene_info(s if s is not None else safe_seed)
+                    for s in seeds[: self.num_envs]
+                ]
+            except Exception:
+                return False
+            return bool(checker(next_layouts))
 
         def _post_setup_scene(self, sim):
             super()._post_setup_scene(sim)
@@ -336,7 +365,24 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 else:
                     self.current_env_seed_map[idx] = seed[idx]
 
+            was_warm = self.sim is not None
             super().reset(seed=self.env_seeds, options=options)
+            has_dynamic_particles = any(
+                bool(d)
+                for coll in (
+                    getattr(self.scene_manager, "_fluid_objects", ()),
+                    getattr(self.scene_manager, "_garment_objects", ()),
+                )
+                for d in coll
+            )
+            if was_warm and not has_dynamic_particles:
+                self._reset_settle_steps = int(os.environ.get("OFW_SOFT_RESET_SETTLE_STEPS", "20"))
+                self._reset_warmup_renders = int(os.environ.get("OFW_SOFT_RESET_WARMUP_RENDERS", "1"))
+            else:
+                self._reset_settle_steps = 200
+                self._reset_warmup_renders = 5
+            if was_warm and getattr(self, "demo_cameras", None) is not None:
+                self.demo_cameras.track.clear()
             self.obs_manager.desc_manager.refresh_templates()
             self.obs_manager.reset()  # Reset observation manager for the next episode
             self.setup_scene()
@@ -356,9 +402,11 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
             self.episode_nums -= len(unstable_envs)
             if not success or self.episode_nums <= 0:
                 raise UnStableError("All scene Unstable Error!")
-            for _ in range(200):
+            settle_steps = int(getattr(self, "_reset_settle_steps", 200))
+            warmup_renders = int(getattr(self, "_reset_warmup_renders", 5))
+            for _ in range(settle_steps):
                 self.sim_step(render=False)
-            for _ in range(5):
+            for _ in range(warmup_renders):
                 self.render()
             if self.physx_monitor_enabled:
                 self._check_physx_broken_envs()
@@ -461,9 +509,9 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
 
         def take_action(self, action):
             self.validate_action_dict(action)
-            self.take_action_batch([action], env_idx_list=[0])
+            self.take_action_batch([action], env_idx_list=[0], _validated=True)
 
-        def take_action_batch(self, actions_list, env_idx_list=None):
+        def take_action_batch(self, actions_list, env_idx_list=None, *, _validated=False):
             if self.physx_monitor_enabled:
                 self._check_physx_broken_envs()
             control_info_list = []
@@ -471,7 +519,8 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                 env_idx_list = list(range(self.num_envs))
             for idx, env_idx in enumerate(env_idx_list):
                 action = actions_list[idx]
-                self.validate_action_dict(action)
+                if not _validated:
+                    self.validate_action_dict(action)
                 action_type = self.get_action_type(action)
                 if self.take_action_cnt[env_idx] == self.step_lim or self.end_flag[env_idx]:
                     continue
@@ -566,8 +615,9 @@ def create_eval_env(config, app, resume_state=None, **kwargs):
                     self.step(env_idx_list=env_idx_list)
                     if self.physx_monitor_enabled:
                         self._check_physx_broken_envs()
-                        self._check_endpose_finite(env_idx_list)
-                if sim_backend.current() != sim_backend.ISAACSIM:
+                if self.physx_monitor_enabled:
+                    self._check_endpose_finite(env_idx_list)
+                if not sim_backend.supports("physx_monitor"):
                     self._end_diverged_envs(env_idx_list)
 
             self.reward_manager.step(env_idx_list=env_idx_list)

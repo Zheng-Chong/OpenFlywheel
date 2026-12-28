@@ -265,7 +265,7 @@ def save(rigid_dir, idx, c):
     faces = [f for _, fs in parts.values() for f in fs]
     contact_r = float(np.hypot(*CHAIR["LEGS"][0]))  # front leg feet
     meta = pc.metadata(uid, dict(pts=every + shift, faces=faces, contact_r=contact_r), CHAIR["MASS"], shift)
-    del meta["physics"]["friction"]
+    meta["physics"].pop("friction", None)
     meta["physics"]["static_friction"], meta["physics"]["dynamic_friction"] = CHAIR["FRICTION"]
     (d / "metadata.json").write_text(json.dumps(meta, indent=4, ensure_ascii=False))
     (d / "description.json").write_text(json.dumps(description(uid, colour), indent=4))

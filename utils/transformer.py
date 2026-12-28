@@ -272,15 +272,17 @@ def safe_deepcopy_keep_callable(obj):
             return obj
 
 
+_USD_LINK_MATRIX_CACHE: dict[tuple[str, str], np.ndarray] = {}
+
+
 def _get_link_matrix_from_usd(usd_path: str, link_name: str) -> np.ndarray:
     """Return the 4x4 transform of `link_name` relative to the asset root
     at default joint positions, read directly from the USD file.
     Results are cached to avoid repeated file I/O.
     """
-    usd_link_matrix_cache = {}
     cache_key = (usd_path, link_name)
-    if cache_key in usd_link_matrix_cache:
-        return usd_link_matrix_cache[cache_key]
+    if cache_key in _USD_LINK_MATRIX_CACHE:
+        return _USD_LINK_MATRIX_CACHE[cache_key]
 
     fallback = np.eye(4, dtype=np.float32)
     try:
@@ -315,14 +317,14 @@ def _get_link_matrix_from_usd(usd_path: str, link_name: str) -> np.ndarray:
             if prim.GetName() == link_name:
                 link_matrix = _extract_matrix(UsdGeom.Xformable(prim))
                 result = (np.linalg.inv(root_matrix) @ link_matrix).astype(np.float32)
-                usd_link_matrix_cache[cache_key] = result
+                _USD_LINK_MATRIX_CACHE[cache_key] = result
                 return result
 
         print(f"Warning: link '{link_name}' not found in {usd_path}, using identity")
     except Exception as e:
         print(f"Warning: could not read link transform from {usd_path}: {e}")
 
-    usd_link_matrix_cache[cache_key] = fallback
+    _USD_LINK_MATRIX_CACHE[cache_key] = fallback
     return fallback
 
 

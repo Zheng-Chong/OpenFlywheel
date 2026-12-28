@@ -1217,8 +1217,17 @@ def test_dimmed_whiteout_detection_standard_vs_conservative_and_uint8_percentile
         rng.integers(0, 256, size=(120, 160), dtype=np.uint8),
     ):
         fast = imaging_quality._uint8_percentiles(arr, (5.0, 50.0, 95.0, 99.0))
+        fast_disp = imaging_quality._fast_percentiles(arr, (5.0, 50.0, 95.0, 99.0))
         ref = tuple(float(x) for x in np.percentile(arr, (5.0, 50.0, 95.0, 99.0)))
         assert fast == pytest.approx(ref, abs=1e-9)
+        assert fast_disp == fast
+
+    # Bit-exact parity of O(N) partition _diag_noise_sigma vs np.median on even and odd shapes
+    for shape in ((120, 160), (119, 159), (2, 2), (3, 3)):
+        gray = rng.uniform(0.0, 255.0, size=shape).astype(np.float32)
+        diag = (gray[:-1, :-1] - gray[:-1, 1:] - gray[1:, :-1] + gray[1:, 1:]) * 0.5
+        ref_sigma = float(np.median(np.abs(diag)) / imaging_quality._MAD_GAUSS_SCALE)
+        assert imaging_quality._diag_noise_sigma(gray) == ref_sigma
 
     # All-zero frame has zero uint8 underflow in ceil_clip_6
     m_zero = imaging_quality.frame_imaging_metrics(np.zeros((32, 32, 3), dtype=np.uint8))

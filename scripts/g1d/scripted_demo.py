@@ -34,7 +34,9 @@ Usage (sim env, repo root):
         --env_cfg_type g1d --task_name g1d_stack_blocks [--seed 0]
 """
 
+import functools
 import itertools
+import json
 import os
 from pathlib import Path
 import runpy
@@ -61,6 +63,8 @@ from scripts.objects import (
     place_anything,  # noqa: E402
     plastic_mug_shape as mug_shape,  # noqa: E402
     round_cup_shape,  # noqa: E402
+    towel_fold,  # noqa: E402
+    towel_wipe,  # noqa: E402
 )
 
 POLICY = "scripted_demo"
@@ -86,6 +90,16 @@ STEP_MARGIN = 12  # actions kept free after the jug is back upright, for the ris
 # fastest arm joint speed in the real replays (elbow ~0.8 rad/s, calib toolkit docs/05); the Dex1-1's 0.2 m/s finger
 # speed over its 44.5 mm stroke, per 30 Hz action (real2sim/robot/g1d_v4/assemble.json)
 REAL_JOINT_MARGIN, REAL_ARM_VMAX, REAL_GRIP_RATE = 0.05, 0.8, 0.2 / 0.0445 / 30
+# Wholebody (waist + lift, fixed base) motion limits: conservative waist speed pending real-robot sysid; lift matches
+# AgvClient.HeightAdjust (76.5 mm/s across the 0..0.42 m two-stage stroke); safe pitch keeps cam_head (47.6 deg down)
+# seeing the table ahead without colliding torso/shoulders with the table edge.
+BODY_KEYS = ("waist_joint_state", "lift_joint_state")
+REAL_WAIST_VMAX = 0.5  # rad/s (WaistYaw, WaistPitch)
+REAL_LIFT_VMAX = 0.0765  # m/s (2.55 mm per 30 Hz action)
+REAL_WAIST_PITCH_MAX = float(np.deg2rad(35.0))  # rad, default safe active-vision / table-clearance bend limit
+REAL_LIFT_MARGIN = 0.005  # m inside [0, 0.42] when soft-limited
+WAIST_URDF_LIMITS = np.array([[-2.7053, 2.7053], [-0.04363, 2.3562]])  # [yaw, pitch] rad
+LIFT_URDF_LIMITS = np.array([[0.0, 0.42]])  # [height] m
 # Water in the jug (g1d_pour_water_deliver_to_lounge): it runs from ~45 deg; a third of the ~300 ml fill
 WATER_DRY, WATER_POUR = np.deg2rad(40), 0.3
 # tilt speeds scaled to stay under REAL_ARM_VMAX: the dry tilt's 4 deg/action is ~2 rad/s at the wrist, and clipped
@@ -305,6 +319,54 @@ TABLE_STAND, PLACE_AHEAD, APPROACH = 0.20, 0.38, 0.5
 CHAIR_GAP = np.deg2rad(70)  # narrowest gap between the chairs round the table to stand in
 LOUNGE_LIFT = 0.07  # lift column at the 0.75 m table: 0.07 m above 0.68 m, as the counter's 0.153
 CARRY_UP = 0.08  # m the side-grasped cup is lifted off the counter for the drive (clears the chair backs, 0.8 m)
+# g1d_fold_towel (scripts/objects/towel_fold.py): fingers 75 deg down, closing along the near edge, sweep their tips
+# over the cloth near each near corner and close on it, gathering a fold of it between the pads, then squeeze it
+# lightly (a full squeeze pushes the particles out from between the pads); carried over a flattened half ellipse onto
+# the far edge, set down and let go. The fingers flatten to 30 deg on the way: steeper, the far edge is out of reach.
+# Reach (reach probe on the office desk, 2026-11-02): at 75 deg the grip point is within 6 mm of targets at table
+# height for y -0.50 .. -0.38, |x| 0.10 .. 0.18 (90 deg only -0.42 .. -0.38; near the body it misses by 15-30 cm); at
+# 30 deg, 4 cm up, within 1.2 cm at y -0.30, 2.8 cm at -0.26, 5 cm at -0.22. At 60 deg only a corner of each fingertip
+# reaches the table: it sweeps between the nodes (1 cm apart) and gathers nothing, or, pressed on the table, its
+# friction keeps the fingers from closing.
+TOWEL_PRESS_ROT = Rotation.from_euler("x", -75, degrees=True) * GRASP_ROT
+# m: grip points about this far in from the side edges (at 4 cm the hands, 22 cm apart, let the corners fold in and
+# the towel bunch up between them; at 2.5 cm the corners still land 5 cm in) and from the near edge: on its outermost
+# row of nodes (a strip beyond the grip folds under when set down, or over the fingers as the wrist flattens in the
+# carry, and the rising hand lifts the towel away with it)
+TOWEL_IN_X, TOWEL_IN_Y = 0.008, 0.0
+# m: the edge set down this much short of the mirror image of its grip (the hands set down from 4 cm up: laid exactly
+# onto the far edge, the flap is too short and pulls it back)
+TOWEL_SHORT = 0.01
+TOWEL_REACH_X = 0.19  # m: grip points at most this far off the robot's midline (the hands' reach on the table)
+TOWEL_OPEN = 0.32  # gripper command when pressing down: ~35 mm between the pads
+# At 75 deg the fingertips' lowest points (their end faces' edges, 28 mm wide, rising 15 deg forward) are 25.4 mm below
+# and 7.9 mm behind the grip point (dex1_1 meshes); the hand settles 3.6 mm above its target (reach probe). Aimed at
+# TOWEL_GRIP_Z above the table they close ~3 mm up, on the top of the cloth's 3 mm contact shell, over a row of nodes
+# placed TOWEL_ROW_AHEAD in front of them; the closing gripper takes hold of the nodes between its pads
+# (env/scene_manager/objects/garment_grasp.py). Pressed into the shell, the fingers stall on particles held to the
+# table and may not close at all.
+TOWEL_GRIP_Z, TOWEL_TIP_BACK, TOWEL_ROW_AHEAD = 0.0245, 0.0079, 0.001
+TOWEL_CLOSE_RISE = 0.002  # m the hand rises while the fingers close
+# Joint-space start of the approach (rad, shoulder pitch/roll/yaw, elbow, wrist roll/pitch/yaw): where the left arm
+# settles at 75 deg over the grip point at x -0.10, y -0.50; the right arm takes its mirror image (roll and yaw joints
+# negated). Straight from the start pose the right arm's IK ends in another solution with its wrist pitch at the limit
+# (1.46 of 1.61 rad) and stays 10-25 cm off.
+TOWEL_READY_Q = np.array([0.04, 0.43, -0.56, -0.09, -1.18, 0.92, 0.84])
+MIRROR_Q = np.array([1, -1, -1, 1, -1, 1, -1])
+# g1d_wipe_table_towel (scripts/objects/towel_wipe.py): the folded towel pinched in its middle as in the fold, slid
+# over the stain in WIPE_SLIDE actions, then WIPE_STROKES times back and forth WIPE_STROKE either side of it
+WIPE_SLIDE, WIPE_STROKES, WIPE_STROKE, WIPE_STROKE_ACTIONS = 120, 2, 0.04, 40
+TOWEL_SQUEEZE = 0.0015  # m: finger joints this much further closed than where they stopped on the cloth
+# m lifted before the carry; the arc's top this far below taut (at 4 cm the far edge was dragged 6 cm)
+TOWEL_LIFT, TOWEL_SLACK = 0.04, 0.06
+# m: fingertips above the tabletop when letting go (at 1.5 cm the near corners hung off them and fell 2-7 cm away)
+TOWEL_PLACE_UP = 0.005
+TOWEL_CLEAR = 0.04  # m the open hand rises at 30 deg after letting go, before its fingers turn down
+# m: the carry ends this far above the set-down point, then goes straight down (moving on forward low over the towel,
+# the hands pushed its lower half 4-6 cm away)
+TOWEL_SET_DOWN = 0.04
+TOWEL_CARRY = 150  # actions: 5 s (in 3 s the arms, at the real joint speed limit, lag 10 cm behind and drag the cloth)
+TOWEL_PLACE_ROT = Rotation.from_euler("x", -30, degrees=True) * GRASP_ROT
 
 
 def pad_open(width):
@@ -406,16 +468,31 @@ class Arm:
         jac = as_np(link_jacobians(self.key)[0, self.body - 1][:, self.cols]).reshape(6, -1)
         jac = np.r_[jac[:3] - np.cross(r, jac[3:].T).T, 0.3 * jac[3:]]
         q = self.q()
-        lim = as_np(self.key.data.soft_joint_pos_limits[0, self.cols]).reshape(-1, 2) + [0.025, -0.025]
+        from scripts.dexhands import human_limits as _hl
+
+        raw_lim = as_np(self.key.data.soft_joint_pos_limits[0, self.cols]).reshape(-1, 2)
+        lim = _hl.intersect_arm_limits(
+            raw_lim,
+            joint_names=_hl.arm_joint_names_from_arm(self),
+            arm_key=self.arm_key,
+            margin=0.025,
+        )
+        jnames = _hl.arm_joint_names_from_arm(self)
+        side = _hl.infer_arm_side(joint_names=jnames, arm_key=self.arm_key)
         if smooth:
-            return np.clip(q + plus_dls(jac, err, q, lim), lim[:, 0], lim[:, 1])
-        dq = jac.T @ np.linalg.solve(jac @ jac.T + 0.02**2 * np.eye(6), err)
-        jac[:, (q + dq <= lim[:, 0]) & (dq < 0) | (q + dq >= lim[:, 1]) & (dq > 0)] = 0.0
-        pinv = jac.T @ np.linalg.inv(jac @ jac.T + 0.02**2 * np.eye(6))
-        step = pinv @ err
-        if self.rest is not None:
-            step += (np.eye(len(q)) - pinv @ jac) @ (self.REST_GAIN * (self.rest - q))
-        return np.clip(q + step, lim[:, 0], lim[:, 1])
+            q_out = np.clip(q + plus_dls(jac, err, q, lim), lim[:, 0], lim[:, 1])
+        else:
+            dq = jac.T @ np.linalg.solve(jac @ jac.T + 0.02**2 * np.eye(6), err)
+            jac[:, (q + dq <= lim[:, 0]) & (dq < 0) | (q + dq >= lim[:, 1]) & (dq > 0)] = 0.0
+            pinv = jac.T @ np.linalg.inv(jac @ jac.T + 0.02**2 * np.eye(6))
+            step = pinv @ err
+            if self.rest is not None:
+                step += (np.eye(len(q)) - pinv @ jac) @ (self.REST_GAIN * (self.rest - q))
+            q_out = np.clip(q + step, lim[:, 0], lim[:, 1])
+        if side is not None and len(q_out) == 7:
+            q_out = np.clip(q_out + _hl.torso_repulsion_dq(q_out, side), lim[:, 0], lim[:, 1])
+            q_out = _hl.project_arm_clear_of_torso(q_out, side, lim)
+        return q_out
 
 
 def plus_landing(pts, vel, mouth):
@@ -448,6 +525,123 @@ def plus_dls(jac, err, q, lim):
     low = np.linalg.svd(jw, compute_uv=False)[-1]
     damp = np.hypot(0.02, PLUS_DAMP_MAX * np.sqrt(max(0.0, 1.0 - (low / PLUS_SINGULAR) ** 2)))
     return w * (jw.T @ np.linalg.solve(jw @ jw.T + damp**2 * np.eye(len(err)), err))
+
+
+def body_robot(env):
+    """The target robot entry carrying body_dims (waist + lift), or None if absent."""
+    rm = getattr(env, "robot_manager", None)
+    if rm is None:
+        return None
+    for r in rm.robot_list:
+        if r.type == "target" and getattr(r, "body_dims", None):
+            return r
+    return None
+
+
+def body_states_enabled(env):
+    """Whether the env config enables body_states observation (19D g1d_wb19 fixed-base wholebody)."""
+    om = getattr(env, "obs_manager", None)
+    rcfg = getattr(om, "robot_cfg", None)
+    return bool(rcfg and rcfg.get("body_states", False))
+
+
+def current_body_state(env):
+    """Current {waist_joint_state, lift_joint_state} of env 0 from robot_manager.get_body_state(robot, [0])[0]."""
+    rb = body_robot(env)
+    if rb is None:
+        return {}
+    raw = env.robot_manager.get_body_state(robot=rb, env_idx_list=[0])[0]
+    return {k: list(raw[k]) for k in BODY_KEYS if k in raw}
+
+
+def plan_body_posture(
+    target_y,
+    target_z,
+    table_top_z,
+    *,
+    base_y=-0.73,
+    max_pitch=REAL_WAIST_PITCH_MAX,
+    lift_ref_offset=0.68,
+    comfort_reach_y=0.45,
+    torso_len=0.45,
+    table_clear=0.05,
+):
+    """Macro wholebody posture planner for fixed-base G1-D (waist_yaw locked at 0):
+    1. Prefer lift_joint_state [0..0.42 m] to match table_top_z (keeps cam_head 47.6 deg forward tilt unchanged).
+    2. Allocate waist_pitch only when lift bottoms out on low targets or target depth exceeds comfortable arm reach,
+       clamped to [0, max_pitch] and checked for torso-vs-table vertical clearance."""
+    lift = float(np.clip(table_top_z - lift_ref_offset, LIFT_URDF_LIMITS[0, 0], LIFT_URDF_LIMITS[0, 1]))
+    # Residual depth beyond comfortable arm reach and residual vertical reach below comfortable desk height
+    depth_excess = max(0.0, (target_y - base_y) - comfort_reach_y)
+    z_comfort = lift_ref_offset + lift - 0.05
+    z_deficit = max(0.0, z_comfort - target_z)
+    pitch_for_depth = float(np.arcsin(np.clip(depth_excess / torso_len, 0.0, 0.85))) if depth_excess > 0 else 0.0
+    pitch_for_z = float(np.arccos(np.clip(1.0 - z_deficit / torso_len, 0.25, 1.0))) if z_deficit > 0 else 0.0
+    pitch = min(float(max_pitch), max(pitch_for_depth, pitch_for_z))
+    # Table-edge clearance: shoulder/torso height = (0.5355 + lift) + torso_len * cos(pitch)
+    hip_z = 0.5355 + lift
+    min_shoulder_z = table_top_z + table_clear
+    if hip_z + torso_len * np.cos(pitch) < min_shoulder_z:
+        cos_need = np.clip((min_shoulder_z - hip_z) / torso_len, -1.0, 1.0)
+        pitch = min(pitch, float(np.arccos(cos_need)))
+    pitch = float(np.clip(pitch, 0.0, min(max_pitch, WAIST_URDF_LIMITS[1, 1])))
+    return {"waist_joint_state": [0.0, pitch], "lift_joint_state": [lift]}
+
+
+def wholebody_wdls_step(
+    jac_arm,
+    jac_waist_pitch,
+    jac_lift,
+    err,
+    q_arm,
+    q_pitch,
+    q_lift,
+    lim_arm,
+    lim_pitch=(0.0, REAL_WAIST_PITCH_MAX),
+    lim_lift=(0.0, 0.42),
+    *,
+    w_pitch=0.25,
+    w_lift=0.15,
+    rest_arm=None,
+    rest_pitch=0.0,
+    rest_gain=0.05,
+    fps=30.0,
+):
+    """Coupled wholebody weighted damped least-squares IK step for [waist_pitch, lift, arm].
+    Arm joints have base weight 1.0; body columns carry smaller weights (w_pitch, w_lift) so the arm handles local
+    motions while waist bend and lift engage smoothly near arm limits or singularity. Returns (q_arm_next, q_pitch_next,
+    q_lift_next) clipped to joint limits and real-robot per-step speed caps."""
+    jac_arm = np.asarray(jac_arm, dtype=float)
+    jac_p = np.asarray(jac_waist_pitch, dtype=float).reshape(-1, 1)
+    jac_l = np.asarray(jac_lift, dtype=float).reshape(-1, 1)
+    err = np.asarray(err, dtype=float).reshape(-1)
+    q_arm = np.asarray(q_arm, dtype=float).reshape(-1)
+    lim_arm = np.asarray(lim_arm, dtype=float).reshape(-1, 2)
+    q_all = np.concatenate([[float(q_pitch), float(q_lift)], q_arm])
+    lim_all = np.vstack([[lim_pitch[0], lim_pitch[1]], [lim_lift[0], lim_lift[1]], lim_arm])
+    jac_all = np.hstack([jac_p, jac_l, jac_arm])
+
+    base_w = np.concatenate([[w_pitch, w_lift], np.ones(len(q_arm))])
+    room = np.minimum(q_all - lim_all[:, 0], lim_all[:, 1] - q_all)
+    zone = np.concatenate([[PLUS_LIMIT_ZONE, 0.03], np.full(len(q_arm), PLUS_LIMIT_ZONE)])
+    w = base_w * np.clip(room / zone, PLUS_LIMIT_FLOOR, 1.0)
+    jw = jac_all * w
+    low = np.linalg.svd(jw, compute_uv=False)[-1]
+    damp = np.hypot(0.02, PLUS_DAMP_MAX * np.sqrt(max(0.0, 1.0 - (low / PLUS_SINGULAR) ** 2)))
+    pinv_w = jw.T @ np.linalg.solve(jw @ jw.T + damp**2 * np.eye(len(err)), np.eye(len(err)))
+    dq = w * (pinv_w @ err)
+    if rest_arm is not None:
+        q_rest = np.concatenate([[float(rest_pitch), float(q_lift)], np.asarray(rest_arm, dtype=float)])
+        # Nullspace posture bias toward rest_arm / upright waist (lift left neutral)
+        null_proj = np.eye(len(q_all)) - (w[:, None] * pinv_w) @ jac_all
+        bias = rest_gain * (q_rest - q_all)
+        bias[1] = 0.0
+        dq = dq + null_proj @ bias
+
+    step_cap = np.concatenate([[REAL_WAIST_VMAX / fps, REAL_LIFT_VMAX / fps], np.full(len(q_arm), REAL_ARM_VMAX / fps)])
+    dq = np.clip(dq, -step_cap, step_cap)
+    q_next = np.clip(q_all + dq, lim_all[:, 0], lim_all[:, 1])
+    return q_next[2:], float(q_next[0]), float(q_next[1])
 
 
 def plus_joint_step(q, last):
@@ -773,6 +967,7 @@ def cup_to_cup_actions(
     arrive_above=0.0,
     profiles=None,
     grips=None,
+    target_fill=None,
 ):
     """Each arm side-grasps the cup on its side and lifts it; the target cup is held up in front of the chest and the
     source cup rolls about its rim lip over the target's mouth until `pour_share` (default C2C_POUR) of the beans have
@@ -940,6 +1135,49 @@ def cup_to_cup_actions(
     check = env.pour_check()
     step = 0
     last = {}  # each arm's last joint command
+    body = current_body_state(env) if body_states_enabled(env) else {}
+
+    def move_body_hold(dst_waist, dst_lift, q_arms, g_arms, fps=30.0):
+        nonlocal step
+        if not body:
+            return
+        cur_w = np.asarray(body.get("waist_joint_state", [0.0, 0.0]), dtype=float)
+        cur_l = np.asarray(body.get("lift_joint_state", [0.035]), dtype=float)
+        tgt_w = (
+            np.clip(np.asarray(dst_waist, dtype=float), WAIST_URDF_LIMITS[:, 0], WAIST_URDF_LIMITS[:, 1])
+            if dst_waist is not None
+            else cur_w.copy()
+        )
+        tgt_l = (
+            np.clip(
+                np.asarray([dst_lift] if np.ndim(dst_lift) == 0 else dst_lift, dtype=float),
+                LIFT_URDF_LIMITS[:, 0],
+                LIFT_URDF_LIMITS[:, 1],
+            )
+            if dst_lift is not None
+            else cur_l.copy()
+        )
+        dw = float(np.abs(tgt_w - cur_w).max()) / (REAL_WAIST_VMAX / fps)
+        dl = float(np.abs(tgt_l - cur_l).max()) / (REAL_LIFT_VMAX / fps)
+        if max(dw, dl) < 1e-4:
+            return
+        steps = max(1, int(np.ceil(1.875 * max(dw, dl))))
+        for k in range(1, steps + 1):
+            t = k / steps
+            s_u = t * t * t * (t * (6 * t - 15) + 10)
+            if "waist_joint_state" in body:
+                body["waist_joint_state"] = (cur_w + s_u * (tgt_w - cur_w)).tolist()
+            if "lift_joint_state" in body:
+                body["lift_joint_state"] = (cur_l + s_u * (tgt_l - cur_l)).tolist()
+            step += 1
+            cmd = {
+                src_arm.arm_key: q_arms[src_arm.arm_key],
+                src_arm.grip_key: [float(g_arms[src_arm.grip_key])],
+                tgt_arm.arm_key: q_arms[tgt_arm.arm_key],
+                tgt_arm.grip_key: [float(g_arms[tgt_arm.grip_key])],
+                **body,
+            }
+            yield cmd
 
     def joints(arm, target):
         q = arm.ik(*target[:2], smooth=bool(profiles))
@@ -966,6 +1204,7 @@ def cup_to_cup_actions(
             src_arm.grip_key: [float(src_target[2])],
             tgt_arm.arm_key: joints(tgt_arm, tgt_target),
             tgt_arm.grip_key: [float(tgt_target[2])],
+            **body,
         }
 
     print(
@@ -974,6 +1213,46 @@ def cup_to_cup_actions(
         f" target {as_np(lm.get_instance_pose(0, label='target_cup')[0]).round(3)} with {tgt_arm.arm_key}"
         f" grip {t_grip.round(3)} open {t_open:.2f} turn {turns['target_cup']:.0f}"
     )
+    if body:
+        saved_lay = (getattr(lm, "saved_layouts", None) or [None])[0] or {}
+        if "Room" in saved_lay and "table_height" in saved_lay["Room"]:
+            table_top_z = float(saved_lay["Room"]["table_height"])
+        elif profiles:
+            table_top_z = float(
+                min(
+                    src0[2] + profiles["source_cup"][0]["bottom"] * profiles["source_cup"][1],
+                    tgt0[2] + profiles["target_cup"][0]["bottom"] * profiles["target_cup"][1],
+                )
+            )
+        else:
+            table_top_z = float(min(src0[2] - heights["source_cup"] / 2, tgt0[2] - heights["target_cup"] / 2))
+        avg_y = 0.5 * float(src0[1] + tgt0[1])
+        posture = plan_body_posture(
+            target_y=avg_y,
+            target_z=table_top_z + 0.05,
+            table_top_z=table_top_z,
+            max_pitch=float(np.deg2rad(16.0)),
+            comfort_reach_y=0.32,
+        )
+        print(
+            f"[scripted_demo] wholebody adapt: table_z={table_top_z:.3f} avg_y={avg_y:.3f}"
+            f" init={body} -> target={posture}",
+            flush=True,
+        )
+        q_init = {a.arm_key: a.q() for a in (src_arm, tgt_arm)}
+        g_open = {a.grip_key: 1.0 for a in (src_arm, tgt_arm)}
+        yield from move_body_hold(posture["waist_joint_state"], posture["lift_joint_state"], q_init, g_open)
+        for _ in range(5):
+            step += 1
+            yield {
+                src_arm.arm_key: q_init[src_arm.arm_key],
+                src_arm.grip_key: [1.0],
+                tgt_arm.arm_key: q_init[tgt_arm.arm_key],
+                tgt_arm.grip_key: [1.0],
+                **body,
+            }
+        for a in (src_arm, tgt_arm):
+            last[a.arm_key] = a.q()
     s_path = list(waypoints(src_arm.grasp_point(), src_arm.pose()[1], keys[0], bool(profiles)))
     t_path = list(waypoints(tgt_arm.grasp_point(), tgt_arm.pose()[1], keys[1], bool(profiles)))
     pickup_q = {}
@@ -1039,9 +1318,12 @@ def cup_to_cup_actions(
         sections = (2 * t_in / (6 * grain["volume"] / np.pi) ** (1 / 3)) ** 2
         surge_grains = float(np.clip(PLUS_SURGE_MOUTH * sections, *PLUS_SURGE_GRAINS))
         flow, surge = PLUS_WEAK * surge_grains / total, surge_grains / total
+        target_cap = cup_profile.capacity(t_cavity, t_scale, grain) if target_fill else None
+        target_need = cup_profile.fill_need(target_fill, target_cap, total) if target_fill else None
         print(f"[scripted_demo] target mouth takes {surge_grains:.1f} grains an action")
     else:  # a few large grains: a weak stream is no grain an action, a surge three
         flow, surge = max(C2C_FLOW, 0.5 / total), max(PLUS_SURGE, 2.5 / total)
+        target_cap = target_need = None
 
     def fallen():
         """Per bean: spilled (out of both cups, under the target rim, off its mouth); its offset along the pour from
@@ -1126,6 +1408,12 @@ def cup_to_cup_actions(
     if profiles:
         flagged |= spilled
     while (now := 1 - inside("source_cup").mean()) < pour_share and step < end:
+        if target_need and (in_tgt := int(inside("target_cup").sum())) >= target_need:
+            print(
+                f"[scripted_demo] target holds {in_tgt} beans, {in_tgt / target_cap:.0%} of its capacity"
+                f" ({in_tgt / total:.0%} of the beans); the source cup goes back"
+            )
+            break
         if profiles:
             onset = step if onset is None and now - gone >= PLUS_PACE_ONSET else onset
             if not late and onset is not None:
@@ -1208,7 +1496,7 @@ def cup_to_cup_actions(
         for i in range(1, unwind_steps + 1):
             u = i / unwind_steps
             s_u = u**3 * (10 - 15 * u + 6 * u * u)
-            cmd = {}
+            cmd = dict(body)
             for a in (src_arm, tgt_arm):
                 q0 = q_starts[a.arm_key]
                 q1 = pickup_q.get(a.arm_key, q0)
@@ -1270,6 +1558,10 @@ def cup_to_cup_actions(
         paths.append(list(waypoints(now, arm.pose()[1], keys, bool(profiles))))
     for s, t in itertools.zip_longest(*paths):
         yield act(s or paths[0][-1], t or paths[1][-1])
+    if body and "waist_joint_state" in body and abs(body["waist_joint_state"][1]) > 0.01:
+        q_done = {a.arm_key: last.get(a.arm_key, a.q()) for a in (src_arm, tgt_arm)}
+        g_done = {src_arm.grip_key: 1.0 if profiles else s_open, tgt_arm.grip_key: 1.0 if profiles else t_open}
+        yield from move_body_hold([0.0, 0.0], None, q_done, g_done)
 
 
 def role_grip(grasp, role):
@@ -1283,7 +1575,8 @@ def role_grip(grasp, role):
 def plus_actions(env, place=True):
     """g1d_pour_beans_plus: the cup-to-cup pour of all the beans between cups of any shape, by their layout "cavity"
     profiles and "grasp" entries; both cups put back on the desk (without `place`: the script ends with both held
-    after the pour)."""
+    after the pour). When Generalization.pour.target_fill is set, stops tilting once the target holds that share of
+    its own capacity (or of the beans when fewer) instead of emptying the source."""
     lm = env.scene_manager.layout_manager
     profiles, grips = {}, {}
     for label in ("source_cup", "target_cup"):
@@ -1291,7 +1584,9 @@ def plus_actions(env, place=True):
         scale = float(np.asarray(getattr(cup, "scale", (1.0, 1.0, 1.0)), float).reshape(-1)[0])
         profiles[label] = (cup.instance_config["cavity"], scale)
         grips[label] = role_grip(cup.instance_config.get("grasp"), label.split("_")[0])
-    return cup_to_cup_actions(env, pour_share=1.0, place=place, profiles=profiles, grips=grips)
+    gen = (env.layout_entries("Generalization") or [None])[0] or {}
+    target_fill = (gen.get("pour") or {}).get("target_fill")
+    return cup_to_cup_actions(env, pour_share=1.0, place=place, profiles=profiles, grips=grips, target_fill=target_fill)
 
 
 def half_cup_actions(env):
@@ -1323,6 +1618,8 @@ class Robot:
         self.arms = [self.make_arm(env, r) for r in env.robot_manager.robot_list if r.type == "target"]
         self.hold = {a.arm_key: a.q() for a in self.arms}
         self.grip = {a.grip_key: [1.0] for a in self.arms}
+        self.body = current_body_state(env) if body_states_enabled(env) else {}
+        self.body_home = {k: list(v) for k, v in self.body.items()}
         self.home = {a.arm_key: (a.grasp_point(), a.pose()[1]) for a in self.arms}
         self.home_q = {a.arm_key: a.q() for a in self.arms}
         self.background = {}  # arm key -> iterator of joint targets, advanced while another arm moves
@@ -1380,7 +1677,43 @@ class Robot:
             err = np.linalg.norm(arm.grasp_point() - point)
             print(f"[scripted_demo] {self.step:3d} {arm.arm_key} err {err:.3f}", flush=True)
         self.step += 1
-        return dict(self.hold) | self.grip
+        return dict(self.hold) | self.grip | self.body
+
+    def move_body(self, waist=None, lift=None, steps=None, fps=30.0):
+        """Smoothly interpolate waist_joint_state ([yaw, pitch] rad) and/or lift_joint_state ([height] m) using
+        smootherstep at real-robot speed limits while holding arm joints fixed (prevents held-object slip)."""
+        if not self.body:
+            return
+        cur_w = np.asarray(self.body.get("waist_joint_state", [0.0, 0.0]), dtype=float)
+        cur_l = np.asarray(self.body.get("lift_joint_state", [0.035]), dtype=float)
+        dst_w = (
+            np.clip(np.asarray(waist, dtype=float), WAIST_URDF_LIMITS[:, 0], WAIST_URDF_LIMITS[:, 1])
+            if waist is not None
+            else cur_w.copy()
+        )
+        dst_l = (
+            np.clip(
+                np.asarray([lift] if np.ndim(lift) == 0 else lift, dtype=float),
+                LIFT_URDF_LIMITS[:, 0],
+                LIFT_URDF_LIMITS[:, 1],
+            )
+            if lift is not None
+            else cur_l.copy()
+        )
+        if steps is None:
+            dw = float(np.abs(dst_w - cur_w).max()) / (REAL_WAIST_VMAX / fps)
+            dl = float(np.abs(dst_l - cur_l).max()) / (REAL_LIFT_VMAX / fps)
+            # Peak slope of smootherstep 6t^5 - 15t^4 + 10t^3 is 1.875 at t=0.5
+            steps = max(1, int(np.ceil(1.875 * max(dw, dl))))
+        for k in range(1, steps + 1):
+            t = k / steps
+            s = t * t * t * (t * (6 * t - 15) + 10)
+            if "waist_joint_state" in self.body:
+                self.body["waist_joint_state"] = (cur_w + s * (dst_w - cur_w)).tolist()
+            if "lift_joint_state" in self.body:
+                self.body["lift_joint_state"] = (cur_l + s * (dst_l - cur_l)).tolist()
+            self.step += 1
+            yield dict(self.hold) | self.grip | self.body
 
     def object(self, label):
         """World centre, rotation, local bbox extents and world z bounds of an object."""
@@ -1457,6 +1790,19 @@ class Robot:
         fix = np.asarray(xy) - self.object(label)[0][:2]
         print(f"[scripted_demo] {label} {np.linalg.norm(fix) * 1000:.0f} mm off over the spot, corrected")
         yield from self.move(arm, [(p + [*fix, 0.0], r, g, n) for p, r, g, n in keys[1:]])
+
+    def move_paths(self, paths):
+        """Both (all) arms at once, one step of each path per action: {arm: iterable of (grip point, rotation,
+        gripper)}; ends with the shortest path."""
+        for steps in zip(*paths.values()):
+            for arm, (point, rot, grip) in zip(paths, steps):
+                self.hold[arm.arm_key] = arm.ik(point, rot)
+                self.grip[arm.grip_key] = [float(grip)]
+            if self.step % 20 == 0:
+                errs = [np.linalg.norm(a.grasp_point() - p) for a, (p, _, _) in zip(paths, steps)]
+                print(f"[scripted_demo] {self.step:3d} both err {np.round(errs, 3)}", flush=True)
+            self.step += 1
+            yield dict(self.hold) | self.grip
 
     def go_home(self):
         for arm in self.arms:
@@ -1886,7 +2232,7 @@ def pick_named_actions(env):
 
 PICK_ANYTHING_LIFT = 0.13  # m above the grasp
 # m of a tall object above the grip point: at Robot's 3 cm the knuckles behind the 60 deg pads pressed 10 cm pegs and
-# bottles over on the way down (gpu-node, 11-11)
+# bottles over on the way down
 PICK_ANYTHING_DEPTH = 0.012
 
 
@@ -1911,31 +2257,74 @@ def pick_anything_actions(env, robot_class=None):
     yield from robot.move(arm, [(arm.grasp_point(), hand, close_cmd, PICK_HOLD)])
 
 
-def urdf_chain(urdf, ee_link, arm, values):
-    """The URDF's joints from the first of `arm` (joint names) to `ee_link`: (origin 4x4, axis or None, index in `arm`
-    or the joint's fixed value from `values`)."""
+@functools.lru_cache(maxsize=64)
+def _urdf_parsed_joints(urdf_abs, mtime_ns):
+    """Cached parsed URDF joint records keyed by (abspath, mtime_ns)."""
     import xml.etree.ElementTree as ET
 
-    joints = ET.parse(urdf).getroot().findall("joint")
-    parent = {j.find("child").get("link"): j for j in joints}
-    chain, link = [], ee_link
-    while link in parent:
-        chain.insert(0, parent[link])
-        link = parent[link].find("parent").get("link")
-    chain = chain[next(i for i, j in enumerate(chain) if j.get("name") in arm) :]
+    joints = ET.parse(urdf_abs).getroot().findall("joint")
 
     def vec(text):
-        return np.array([float(v) for v in text.split()]) if text else np.zeros(3)
+        return np.array([float(v) for v in text.split()], dtype=np.float64) if text else np.zeros(3, dtype=np.float64)
 
-    out = []
-    for j in chain:
-        o, t = j.find("origin"), np.eye(4)
+    by_child = {}
+    for j in joints:
+        o, t = j.find("origin"), np.eye(4, dtype=np.float64)
         if o is not None:
             t[:3, :3] = Rotation.from_euler("xyz", vec(o.get("rpy"))).as_matrix()
             t[:3, 3] = vec(o.get("xyz"))
         name = j.get("name")
-        axis = None if j.get("type") == "fixed" else vec(j.find("axis").get("xyz"))
-        out.append((t, axis, arm.index(name) if name in arm else float(values.get(name, 0.0))))
+        jtype = j.get("type")
+        axis = None if jtype == "fixed" else vec(j.find("axis").get("xyz"))
+        parent_link = j.find("parent").get("link")
+        child_link = j.find("child").get("link")
+        by_child[child_link] = (name, parent_link, t, axis)
+    return by_child
+
+
+def _pack_native_chain(chain):
+    """Pack ``urdf_chain`` output into contiguous arrays for ``ofw_native.solve_dls_ik_batch``."""
+    s = len(chain)
+    origins = np.empty((s, 4, 4), dtype=np.float64)
+    axes = np.zeros((s, 3), dtype=np.float64)
+    seg_q_idx = np.full(s, -1, dtype=np.int32)
+    fixed_angles = np.zeros(s, dtype=np.float64)
+    for i, (origin, axis, v) in enumerate(chain):
+        origins[i] = origin
+        if axis is not None:
+            axes[i] = axis
+            if isinstance(v, (int, np.integer)):
+                seg_q_idx[i] = int(v)
+            else:
+                seg_q_idx[i] = -2
+                fixed_angles[i] = float(v)
+    return origins, axes, seg_q_idx, fixed_angles
+
+
+def urdf_chain(urdf, ee_link, arm, values):
+    """The URDF's joints from the first of `arm` (joint names) to `ee_link`: (origin 4x4, axis or None, index in `arm`
+    or the joint's fixed value from `values`)."""
+    urdf_abs = os.path.abspath(str(urdf))
+    mtime_ns = os.stat(urdf_abs).st_mtime_ns
+    by_child = _urdf_parsed_joints(urdf_abs, mtime_ns)
+    chain, link = [], ee_link
+    while link in by_child:
+        rec = by_child[link]
+        chain.insert(0, rec)
+        link = rec[1]
+    arm_list = list(arm)
+    arm_idx = {n: i for i, n in enumerate(arm_list)}
+    chain = chain[next(i for i, rec in enumerate(chain) if rec[0] in arm_idx) :]
+
+    out = []
+    for name, _parent, origin_t, axis in chain:
+        out.append(
+            (
+                origin_t.copy(),
+                None if axis is None else axis.copy(),
+                arm_idx[name] if name in arm_idx else float(values.get(name, 0.0)),
+            )
+        )
     return out
 
 
@@ -1949,15 +2338,28 @@ class Reach:
         names = list(arm.key.joint_names)
         values = dict(zip(names, as_np(arm.key.data.joint_pos[0])))
         self.chain = urdf_chain(arm.robot.urdf_path, arm.robot.ee_link_name, [names[c] for c in arm.cols], values)
-        self.lim = as_np(arm.key.data.soft_joint_pos_limits[0, arm.cols]).reshape(-1, 2) + [
-            REAL_JOINT_MARGIN,
-            -REAL_JOINT_MARGIN,
-        ]
+        self._native_chain = _pack_native_chain(self.chain)
+        from scripts.dexhands import human_limits as _hl
+
+        raw_lim = as_np(arm.key.data.soft_joint_pos_limits[0, arm.cols]).reshape(-1, 2)
+        self.lim = _hl.intersect_arm_limits(
+            raw_lim,
+            joint_names=[names[c] for c in arm.cols],
+            arm_key=arm.arm_key,
+            margin=REAL_JOINT_MARGIN,
+        )
         self.reach = arm.REACH
         pos, rot = arm.pose()
         now = np.eye(4)
         now[:3, :3], now[:3, 3] = rot.as_matrix(), pos
         self.base = now @ np.linalg.inv(self.fk(arm.q()))
+
+    def _get_native_chain(self):
+        nc = getattr(self, "_native_chain", None)
+        if nc is None or len(nc[0]) != len(self.chain):
+            nc = _pack_native_chain(self.chain)
+            self._native_chain = nc
+        return nc
 
     def fk(self, q, axes=None):
         """ee link pose (4x4) in the chain's root frame at arm joints `q`; with a list `axes`, each arm joint's (point,
@@ -1975,9 +2377,78 @@ class Reach:
                 t = t @ m
         return t
 
+    def solve_batch(self, points, rots_mat, seeds, iters=200):
+        """Zero-GIL batch DLS-IK returning ``(q_sol [B, D], pos_err [B], rot_err_deg [B])``."""
+        from src import ofw_native as _ofw_native
+
+        pts = np.ascontiguousarray(points, dtype=np.float64).reshape(-1, 3)
+        rots = np.ascontiguousarray(rots_mat, dtype=np.float64).reshape(-1, 3, 3)
+        q_seeds = np.ascontiguousarray(seeds, dtype=np.float64).reshape(len(pts), -1)
+        if _ofw_native.HAS_NATIVE_KIN_GEOM:
+            origins, axes, seg_q_idx, fixed_angles = self._get_native_chain()
+            return _ofw_native.solve_dls_ik_batch(
+                origins,
+                axes,
+                seg_q_idx,
+                fixed_angles,
+                self.lim[:, 0],
+                self.lim[:, 1],
+                self.base,
+                pts,
+                rots,
+                q_seeds,
+                np.asarray(self.reach, dtype=np.float64).reshape(3),
+                0,
+                int(iters),
+                0.3,
+                0.01,
+                0.2,
+                2e-4,
+                2e-3,
+                0.0,
+            )
+        B = len(pts)
+        qs = np.empty_like(q_seeds)
+        perrs = np.empty(B, dtype=np.float64)
+        rerrs = np.empty(B, dtype=np.float64)
+        for i in range(B):
+            q, pe, re = self.solve(pts[i], Rotation.from_matrix(rots[i]), q_seeds[i], iters=iters)
+            qs[i], perrs[i], rerrs[i] = q, pe, re
+        return qs, perrs, rerrs
+
     def solve(self, point, rot_t, seed, iters=200):
         """(joints, m, deg): the arm joints nearest `seed` putting the grasp point at `point` with the hand at `rot_t`
         (damped least squares within the joint range), and how far that misses."""
+        try:
+            from src import ofw_native as _ofw_native
+
+            if _ofw_native.HAS_NATIVE_KIN_GEOM:
+                origins, axes, seg_q_idx, fixed_angles = self._get_native_chain()
+                qs, perrs, rerrs = _ofw_native.solve_dls_ik_batch(
+                    origins,
+                    axes,
+                    seg_q_idx,
+                    fixed_angles,
+                    self.lim[:, 0],
+                    self.lim[:, 1],
+                    self.base,
+                    np.asarray(point, dtype=np.float64).reshape(1, 3),
+                    rot_t.as_matrix().reshape(1, 3, 3),
+                    np.asarray(seed, dtype=np.float64).reshape(1, -1),
+                    np.asarray(self.reach, dtype=np.float64).reshape(3),
+                    0,
+                    int(iters),
+                    0.3,
+                    0.01,
+                    0.2,
+                    2e-4,
+                    2e-3,
+                    0.0,
+                )
+                return qs[0], float(perrs[0]), float(rerrs[0])
+        except Exception:
+            pass
+
         target, q = rot_t.as_matrix(), np.clip(np.asarray(seed, dtype=float), *self.lim.T)
         for _ in range(iters):
             axes = []
@@ -2783,7 +3254,217 @@ LIMITED = {
     handover_anything.TASK,
     "g1d_open_anything",
     *block_atomic.TASKS,
+    "g1d_fold_towel",
+    "g1d_wipe_table_towel",
 }
+
+
+def table_top(env):
+    """The tabletop height (env frame) of env 0's real scene (its build_params.json)."""
+    room = env.scene_manager.config["env0"]["Room"]
+    params = json.loads((Path(room["usd_path"]).parent / "usd" / "build_params.json").read_text())
+    return params["table"]["top_z"] + room["default_pos"][2]
+
+
+def towel_layout(robot):
+    """(layout record, position, wxyz) of env 0's towel (label "towel")."""
+    record = next(r for r in robot.lm.get_layout_records(0, "Garment") if r.get("label") == "towel")
+    return record, np.asarray(record["default_pos"], dtype=float), record["default_ori"]
+
+
+def towel_ready(robot, arms):
+    """`arms` in joint space to TOWEL_READY_Q (the right arm its mirror image), grippers opening to TOWEL_OPEN."""
+    ready = {a: TOWEL_READY_Q * (MIRROR_Q if a.arm_key.startswith("right") else 1) for a in arms}
+    q0 = {a: a.q() for a in arms}
+    for i in range(1, 61):
+        s = (i / 60) ** 2 * (3 - 2 * i / 60)
+        for a in arms:
+            robot.hold[a.arm_key] = q0[a] + (ready[a] - q0[a]) * s
+            robot.grip[a.grip_key] = [TOWEL_OPEN]
+        robot.step += 1
+        yield dict(robot.hold) | robot.grip
+
+
+def fold_towel_actions(env):
+    """g1d_fold_towel: both hands pinch the towel's near edge near its corners and lay it over onto the far edge."""
+    robot = Robot(env)
+    record, pos, quat = towel_layout(robot)
+    length, width = towel_fold.TOWELS[record["category_idx"]]
+    table = table_top(env)
+    yaw = from_wxyz(quat).as_euler("zyx")[0]
+    press, place = Rotation.from_euler("z", yaw) * TOWEL_PRESS_ROT, Rotation.from_euler("z", yaw) * TOWEL_PLACE_ROT
+
+    def tips_at(rot, height):
+        """Grip point z that puts the fingertips at `height`."""
+        return height - rot.apply([FINGER_TIPS, 0.0, 0.0])[2]
+
+    starts, ends = {}, {}
+    rest = np.load(Path(record["usd_path"]).parent / "mesh.npz")["points"]
+    rows = np.unique(rest[:, 1].round(4))
+    row = rows[np.argmin(np.abs(rows + width / 2 - TOWEL_IN_Y))]  # the node row about TOWEL_IN_Y in from the near edge
+    near_y = row - TOWEL_ROW_AHEAD + TOWEL_TIP_BACK  # grip point (towel frame) putting the fingertips' edge on it
+    for side in (-1, 1):
+        # along the near edge, as far out as the corner inset and the hand's reach allow
+        x_reach = (side * TOWEL_REACH_X - pos[0] + np.sin(yaw) * near_y) / np.cos(yaw)
+        x = side * min(length / 2 - TOWEL_IN_X, abs(x_reach))
+        grip, target = towel_fold.to_world([[x, near_y, 0.0], [x, -near_y - TOWEL_SHORT, 0.0]], pos, quat)
+        arm = robot.arm_for(grip[0])
+        starts[arm] = np.r_[grip[:2], table + TOWEL_GRIP_Z]
+        ends[arm] = np.r_[target[:2], tips_at(place, table + TOWEL_PLACE_UP)]
+        target_xy = towel_fold.to_local(ends[arm][None], pos, quat)[0][:2].round(3)
+        print(f"[scripted_demo] towel {arm.arm_key} {starts[arm].round(3)} -> {ends[arm].round(3)} (towel {target_xy})")
+
+    def keyed(keys):
+        return {arm: waypoints(arm.grasp_point(), arm.pose()[1], keys(arm)) for arm in starts}
+
+    ids = towel_fold.corners(rest)
+    origin = as_np(env.scene_manager.env_origins[0])
+    rest_world = towel_fold.to_world(rest, pos, quat)
+    grip_node = {a: int(np.argmin(np.linalg.norm(rest_world[:, :2] - p[:2], axis=1))) for a, p in starts.items()}
+
+    def report(tag):
+        now = towel_fold.to_local(env.grasp.nodes(0).cpu().numpy() - origin, pos, quat)
+        corner_xyz = {k: now[i].round(3).tolist() for k, i in ids.items()}
+        world = towel_fold.to_world(now, pos, quat)
+        hands = {}
+        for a in starts:
+            nearest = world[grip_node[a]]
+            fingers = as_np(a.key.data.joint_pos[0, list(a.robot.gripper_joint_indices)]).round(4)
+            grip_z = round(float(a.grasp_point()[2] - table), 4)
+            grip_xy = towel_fold.to_local(a.grasp_point()[None], pos, quat)[0][:2].round(3).tolist()
+            hands[a.arm_key[:5]] = (grip_z, grip_xy, fingers.tolist(), round(float(nearest[2] - table), 4))
+        print(f"[scripted_demo] towel {tag}: corners {corner_xyz}", flush=True)
+        print(f"[scripted_demo] towel {tag}: grip height, grip xy (towel), fingers, cloth at grip {hands}", flush=True)
+        views = ["usd" if v is None else "tensor" for v in env.grasp.views.values()]
+        held = [len(h) for h in env.grasp.held_nodes(0)]
+        print(f"[scripted_demo] towel {tag}: held nodes {held} via {views}", flush=True)
+
+    hover = [0.0, 0.0, 0.06]
+    report("start")
+    yield from towel_ready(robot, list(starts))
+    yield from robot.move_paths(
+        keyed(
+            lambda a: [
+                (starts[a] + [0.0, 0.0, 0.10], press, TOWEL_OPEN, 40),
+                (starts[a] + hover, press, TOWEL_OPEN, 20),
+                (starts[a], press, TOWEL_OPEN, 30),
+                (starts[a], press, TOWEL_OPEN, 15),
+            ]
+        )
+    )
+    report("pressed")
+    # close rising TOWEL_CLOSE_RISE: the gathered fold goes up between the pads instead of being held on the table
+    yield from robot.move_paths(keyed(lambda a: [(starts[a] + [0.0, 0.0, TOWEL_CLOSE_RISE], press, 0.0, 18)]))
+    squeeze = {}
+    for a in starts:  # gripper command (0 closed .. 1 open over the finger stroke) to just past where it stopped
+        fingers = as_np(a.key.data.joint_pos[0, list(a.robot.gripper_joint_indices)])
+        squeeze[a] = float(np.clip((0.0245 - fingers.mean() - TOWEL_SQUEEZE) / 0.0445, 0.0, 1.0))
+    yield from robot.move_paths(keyed(lambda a: [(starts[a] + [0.0, 0.0, TOWEL_CLOSE_RISE], press, squeeze[a], 12)]))
+    report("closed")
+    lifted = {a: starts[a] + [0.0, 0.0, TOWEL_LIFT] for a in starts}
+    yield from robot.move_paths(keyed(lambda a: [(lifted[a], press, squeeze[a], 20)]))
+    report("lifted")
+
+    def carry(arm):
+        a, b = lifted[arm], ends[arm] + [0.0, 0.0, TOWEL_SET_DOWN]  # then straight down
+        h = max(np.linalg.norm((b - a)[:2]) / 2 - TOWEL_SLACK, 0.03)
+        turn = Slerp([0, 1], Rotation.concatenate([press, place]))
+        for i in range(1, TOWEL_CARRY + 1):
+            s = 0.5 - 0.5 * np.cos(np.pi * i / TOWEL_CARRY)
+            yield (
+                np.r_[a[:2] + (b - a)[:2] * s, a[2] + (b[2] - a[2]) * s + h * np.sin(np.pi * s)],
+                turn(s),
+                squeeze[arm],
+            )
+
+    yield from robot.move_paths({arm: carry(arm) for arm in starts})
+    yield from robot.move_paths(keyed(lambda a: [(ends[a], place, squeeze[a], 30)]))
+    # fingers turned straight down about their tips, which stay put: the way up and home (at 30 deg the right arm, far
+    # out, could not rise and slid back low over the towel)
+    down = Rotation.from_euler("z", yaw) * Rotation.from_euler("x", -90, degrees=True) * GRASP_ROT
+    tips_down = {
+        a: ends[a] + place.apply([FINGER_TIPS, 0.0, 0.0]) - down.apply([FINGER_TIPS, 0.0, 0.0]) for a in starts
+    }
+    report("carried")
+    yield from robot.move_paths(
+        keyed(
+            lambda a: [
+                (ends[a], place, squeeze[a], 20),  # the arms catch up with the end of the carry
+                (ends[a], place, 1.0, 20),  # wide open before moving: a hand half open lifts the cloth with it
+                (ends[a], place, 1.0, 30),  # the cloth settles off the fingertips (rising at once, they lifted it)
+                # slowly up clear of the cloth before turning (turned at the cloth, the fingertips flicked the near edge
+                # 10 cm forward)
+                (ends[a] + [0.0, 0.0, TOWEL_CLEAR], place, 1.0, 40),
+                (tips_down[a] + [0.0, 0.0, 0.12], down, 1.0, 60),
+            ]
+        )
+    )
+    report("released")
+    # home over the table, well up: low, the right hand's way home swept the towel along
+    up = {a: np.r_[tips_down[a][:2], table + 0.25] for a in starts}
+    back = {a: np.r_[starts[a][0], -0.45, table + 0.25] for a in starts}
+    yield from robot.move_paths(
+        keyed(
+            lambda a: [
+                (up[a], down, 1.0, 30),
+                (back[a], down, 1.0, 30),
+                (*robot.home[a.arm_key], 1.0, 45),
+                (*robot.home[a.arm_key], 1.0, 12),
+            ]
+        )
+    )
+    report("home")
+
+
+def wipe_towel_actions(env):
+    """g1d_wipe_table_towel: the hand on the towel's side pinches the folded towel in its middle, slides it on the table
+    onto the stain, rubs it back and forth across it and lets go of it there; the other arm stays."""
+    robot = Robot(env)
+    _, pos, quat = towel_layout(robot)
+    table = table_top(env)
+    yaw = from_wxyz(quat).as_euler("zyx")[0]
+    press = Rotation.from_euler("z", yaw) * TOWEL_PRESS_ROT
+    centre = towel_fold.to_world([[*np.array(towel_wipe.FOLDED) / 2, 0.0]], pos, quat)[0]
+    stain = np.asarray(env.scene_manager.config["env0"]["Task"]["stain"]["centre"], dtype=float)
+    arm = robot.arm_for(centre[0])
+    # on the folded towel's top layer: TOWEL_GRIP_Z puts the fingertips on the top of a single layer's contact shell
+    grip = np.r_[centre[:2], table + TOWEL_GRIP_Z + (towel_wipe.LAYERS - 1) * towel_wipe.FOLD_GAP]
+    over = np.r_[stain, grip[2]]
+    print(f"[scripted_demo] wipe with {arm.arm_key}: towel at {grip.round(3)}, stain at {stain.round(3)}")
+    yield from towel_ready(robot, [arm])
+    yield from robot.move(
+        arm,
+        [
+            (grip + [0.0, 0.0, 0.10], press, TOWEL_OPEN, 40),
+            (grip + [0.0, 0.0, 0.06], press, TOWEL_OPEN, 20),
+            (grip, press, TOWEL_OPEN, 30),
+            (grip, press, TOWEL_OPEN, 15),
+            (grip, press, 0.0, 18),  # closes: the grasp holds the nodes between the pads
+            (over, press, 0.0, WIPE_SLIDE),
+        ],
+    )
+    print(f"[scripted_demo] wipe slid: {env.wiped(0)[1]}", flush=True)
+    strokes = []
+    for _ in range(WIPE_STROKES):
+        for dx in (-WIPE_STROKE, WIPE_STROKE):
+            strokes.append((over + [dx, 0.0, 0.0], press, 0.0, WIPE_STROKE_ACTIONS))
+    strokes.append((over, press, 0.0, WIPE_STROKE_ACTIONS // 2))
+    yield from robot.move(arm, strokes)
+    print(f"[scripted_demo] wipe rubbed: {env.wiped(0)[1]}", flush=True)
+    up = over + [0.0, 0.0, 0.12]
+    yield from robot.move(
+        arm,
+        [
+            (over, press, 1.0, 20),
+            (over, press, 1.0, 30),  # the cloth settles off the fingertips
+            (up, press, 1.0, 60),
+            (np.r_[up[0], -0.45, table + 0.25], press, 1.0, 30),
+            (*robot.home[arm.arm_key], 1.0, 45),
+            (*robot.home[arm.arm_key], 1.0, 12),
+        ],
+    )
+    print(f"[scripted_demo] wipe done: {env.wiped(0)}", flush=True)
+
 
 DEMOS = {
     "g1d_pour_water_into_cup": pour_actions,
@@ -2811,12 +3492,15 @@ DEMOS = {
     "pick_bucket": lambda env: __import__("scripts.g1d.pick_bucket_demo", fromlist=["actions"]).actions(env),
     "g1d_rotate_block_parallel": rotate_parallel_actions,
     "g1d_line_up_blocks": line_up_actions,
+    "g1d_fold_towel": fold_towel_actions,
+    "g1d_wipe_table_towel": wipe_towel_actions,
 }
 
 
 class Limiter:
     """Real-robot motion limits on every command: arm joints REAL_JOINT_MARGIN inside their limits and at most
-    REAL_ARM_VMAX, the gripper command at most REAL_GRIP_RATE per action. Logs the fastest requested move."""
+    REAL_ARM_VMAX, the gripper command at most REAL_GRIP_RATE per action, and (when body commands are present)
+    waist_joint_state / lift_joint_state within URDF/safe limits at REAL_WAIST_VMAX / REAL_LIFT_VMAX."""
 
     def __init__(self, env):
         self.arms = [Arm(env, r) for r in env.robot_manager.robot_list if r.type == "target"]
@@ -2827,8 +3511,21 @@ class Limiter:
             + [REAL_JOINT_MARGIN, -REAL_JOINT_MARGIN]
             for a in self.arms
         }
+        self.body = {}
+        self.body_dq_max = {
+            "waist_joint_state": REAL_WAIST_VMAX / 30,
+            "lift_joint_state": REAL_LIFT_VMAX / 30,
+        }
+        if body_robot(env) is not None:
+            self.lim["waist_joint_state"] = WAIST_URDF_LIMITS + np.array(
+                [[REAL_JOINT_MARGIN, -REAL_JOINT_MARGIN], [0.0, 0.0]]
+            )
+            self.lim["lift_joint_state"] = LIFT_URDF_LIMITS.copy()
+            if body_states_enabled(env):
+                raw_body = current_body_state(env)
+                self.body = {k: np.asarray(raw_body[k], dtype=float) for k in BODY_KEYS if k in raw_body}
         self.dq_max = REAL_ARM_VMAX / 30  # rad per 30 Hz action
-        self.asked = self.asked_grip = 0.0
+        self.asked = self.asked_grip = self.asked_waist = self.asked_lift = 0.0
 
     def __call__(self, action):
         out = dict(action)
@@ -2845,6 +3542,19 @@ class Limiter:
                 self.asked_grip = max(self.asked_grip, abs(g - prev))
                 self.grip[a.grip_key] = prev + float(np.clip(g - prev, -REAL_GRIP_RATE, REAL_GRIP_RATE))
                 out[a.grip_key] = [self.grip[a.grip_key]]
+        for key in BODY_KEYS:
+            if key in out:
+                lim = self.lim.get(key, WAIST_URDF_LIMITS if key == "waist_joint_state" else LIFT_URDF_LIMITS)
+                target = np.clip(np.asarray(out[key], dtype=float).reshape(-1), *lim.T)
+                prev = self.body.get(key, target.copy())
+                step = target - prev
+                dq = self.body_dq_max[key]
+                if key == "waist_joint_state":
+                    self.asked_waist = max(self.asked_waist, float(np.abs(step).max()))
+                else:
+                    self.asked_lift = max(self.asked_lift, float(np.abs(step).max()))
+                self.body[key] = prev + np.clip(step, -dq, dq)
+                out[key] = self.body[key].tolist()
         return out
 
 

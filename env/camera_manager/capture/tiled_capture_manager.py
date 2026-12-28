@@ -3,6 +3,7 @@ Tiled capture manager: initializes tiled render products and annotators for eval
 """
 
 from copy import deepcopy
+import os
 from typing import List
 
 from isaacsim.sensors.camera import Camera
@@ -13,7 +14,7 @@ import torch
 from env.camera_manager.camera_manager import CameraManager
 from env.camera_manager.capture.camera_view import CameraView
 from env.environment.isaac.isaac_rl_env import IsaacRLEnv
-from env.observation_manager.vision_utils import requested_depth_cameras
+from env.observation_manager.vision_utils import parse_camera_selection, requested_depth_cameras
 
 try:  # IsaacLab 3: SimulationContext.render() no longer runs Kit's app loop; cameras pump it when they read
     from isaaclab_physx.renderers.isaac_rtx_renderer_utils import ensure_isaac_rtx_render_update
@@ -70,7 +71,12 @@ class TiledCaptureManager:
         2. Get all render_product control
         3. Attach Annotator
         """
+        if self.tiled_cameras or self.tiled_render_products:
+            self._release_tiled_sensors()
         self.camera_prim_paths.clear()
+        self.annotator.clear()
+        self.annotator_type.clear()
+        self.annotator_device.clear()
         for env_id in range(self.num_envs):
             self.camera_prim_paths.append([])
             for camera in self.cameras[env_id]:
@@ -89,7 +95,12 @@ class TiledCaptureManager:
             config.pop("default_frequency")
 
         self.config = OmegaConf.create(config)
-        depth_sel = requested_depth_cameras(getattr(self, "_requested_depth_cameras", None))
+        depth_override_raw = os.environ.get("OFW_COLLECT_DEPTH_OVERRIDE")
+        has_depth_override = depth_override_raw is not None and depth_override_raw.strip() != ""
+        if has_depth_override:
+            depth_sel = parse_camera_selection(depth_override_raw)
+        else:
+            depth_sel = requested_depth_cameras(getattr(self, "_requested_depth_cameras", None))
         annotator_config = (
             OmegaConf.to_container(self.config.annotator, resolve=True) if "annotator" in self.config else None
         )
@@ -103,14 +114,20 @@ class TiledCaptureManager:
             else:
                 capture_config = annotator_config.get("common", None)  # check if there is common annotator config
 
+            wants_depth = depth_sel is True or (isinstance(depth_sel, set) and camera_name in depth_sel)
             if capture_config and capture_config.get("enabled", False):
                 annotators = deepcopy(capture_config)
                 annotators.pop("enabled")
                 for annotator_name, annotator_setting in annotators.items():
                     type_annotator = annotator_setting["type"]
+                    if (
+                        has_depth_override
+                        and not wants_depth
+                        and type_annotator in ("depth", "distance_to_image_plane")
+                    ):
+                        continue
                     if type_annotator not in self.annotator_type[cam_id]:
                         self.annotator_type[cam_id].append(type_annotator)
-            wants_depth = depth_sel is True or (isinstance(depth_sel, set) and camera_name in depth_sel)
             if wants_depth and not any(t in ("depth", "distance_to_image_plane") for t in self.annotator_type[cam_id]):
                 self.annotator_type[cam_id].append("distance_to_image_plane")
             prim_paths_by_cam_id = [row[cam_id] for row in self.camera_prim_paths]
@@ -135,7 +152,7 @@ class TiledCaptureManager:
                 if spec is None:
                     continue
 
-                channels = spec["channels"]
+                channels = spec.get("output_channels", spec["channels"])
                 shape = (self.num_envs, height, width, channels)
 
                 # Pre-allocate warp array on CUDA to reuse memory
@@ -200,14 +217,53 @@ class TiledCaptureManager:
             data.append(cam_data)
         return data
 
+    def _camera_prim_paths_snapshot(self) -> List[List[str]]:
+        return [[camera.prim_path for camera in self.cameras[env_id]] for env_id in range(self.num_envs)]
+
+    def _release_tiled_sensors(self):
+        """Detach annotators, destroy Hydra render products, and release pre-allocated GPU buffers."""
+        destroyed_rps = set()
+        for tc in self.tiled_cameras:
+            rp = getattr(tc, "_render_product", None)
+            if rp is not None:
+                destroyed_rps.add(id(rp))
+            cleanup = getattr(tc, "_clean_up_tiled_sensor", None)
+            if callable(cleanup):
+                cleanup()
+        for rp in self.tiled_render_products:
+            if rp is not None and id(rp) not in destroyed_rps:
+                try:
+                    rp.destroy()
+                except Exception:
+                    pass
+        self.annotator.clear()
+        self.annotator_type.clear()
+        self.annotator_device.clear()
+        self.tiled_cameras.clear()
+        self.tiled_render_products.clear()
+        self._output_buffers.clear()
+        self.camera_prim_paths.clear()
+
     def reset(
         self,
     ):
         """
-        Soft Reset do not need to reset the replicator writer and camera.
-        Only Hard Reset need which means if we reset simulation backend we need to initialize camera again
-        Since Render product change, we also need to attch a new writer maybe
+        Soft Reset reuses existing tiled render products, annotators, and GPU buffers when camera prims are unchanged.
+        Hard Reset (or rebuilt camera prims) releases any prior render products and re-initializes cleanly.
         """
+        if not self.cameras:
+            self.cameras = self.camera_manager.cameras
+            self.camera_names = self.camera_manager.camera_names
+            if self.cameras:
+                self.num_cams = len(self.cameras[0])
+        current_paths = self._camera_prim_paths_snapshot() if self.cameras else []
+        if (
+            self.tiled_cameras
+            and len(self.tiled_cameras) == getattr(self, "num_cams", len(self.tiled_cameras))
+            and current_paths == self.camera_prim_paths
+            and all(getattr(tc, "_render_product", None) is not None for tc in self.tiled_cameras)
+        ):
+            return
         self.init_cameras()
 
     def destroy(self):
@@ -215,14 +271,7 @@ class TiledCaptureManager:
         Destroy the capture manager.
         This function will be called when we close the environment.
         """
-
-        self.annotator.clear()
-        self.annotator_type.clear()
-        self.annotator_device.clear()
-        self.tiled_cameras.clear()
+        self._release_tiled_sensors()
         self.cameras.clear()
         self.camera_names.clear()
         self.sim = None
-        for rp in self.tiled_render_products:
-            rp.destroy()
-        self.camera_prim_paths.clear()

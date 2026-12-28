@@ -12,11 +12,17 @@ import ast
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 import uuid
+
+try:
+    from scripts.objects import usd_import_common as _uic
+except ImportError:  # direct script execution from scripts/objects/
+    import usd_import_common as _uic  # type: ignore[no-redef]
 
 LICENSE = "CC-BY-NC-SA-4.0"
 URL = "https://modelscope.cn/datasets/agibot_world/GenieSimAssets"
@@ -77,22 +83,7 @@ def choose_mass(authored, parameters):
 
 def placement_metadata(size):
     """Conservative box geometry and a bottom placement frame, without invented grasp/contact frames."""
-    corners = [
-        [x, y, z]
-        for x in (-size[0] / 2, size[0] / 2)
-        for y in (-size[1] / 2, size[1] / 2)
-        for z in (-size[2] / 2, size[2] / 2)
-    ]
-    radius = math.hypot(size[0], size[1]) / 2
-    box = {"extents": list(size), "vertices": corners}
-    return {"aligned_bbox": box, "oriented_bbox": box, "radius": radius}, {
-        "place": {
-            "up": {
-                "orientation": [1, 0, 0, 0],
-                "projection_circle": {"center": [0, 0, -size[2] / 2, 1, 0, 0, 0], "radius": radius},
-            }
-        }
-    }
+    return _uic.box_placement_metadata(size, round_4=False)
 
 
 def missing_dependencies(path):
@@ -104,14 +95,22 @@ def missing_dependencies(path):
     return [str(p) for p in unresolved if str(p) not in builtins]
 
 
+def _logical_source_paths(source, rel_src):
+    """Preserve logical mount prefixes (e.g. /data/robodojo-assets -> NAS symlink) while still rejecting escapes."""
+    source_logical = Path(os.path.normpath(os.path.abspath(str(source))))
+    folder_logical = Path(os.path.normpath(os.path.abspath(str(source_logical / rel_src))))
+    source_real = source_logical.resolve()
+    folder_real = folder_logical.resolve()
+    if not folder_logical.is_relative_to(source_logical) or not folder_real.is_relative_to(source_real):
+        raise ValueError("source path escapes checkout")
+    return source_logical, folder_logical
+
+
 def convert_one(source, entry, out, revision):
     import numpy as np
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
-    source = Path(source).resolve()
-    folder = (source / entry["src"]).resolve()
-    if not folder.is_relative_to(source):
-        raise ValueError("source path escapes checkout")
+    source, folder = _logical_source_paths(source, entry["src"])
     native = folder / "Aligned.usda"
     if missing := missing_dependencies(native):
         raise ValueError(f"unresolved dependencies: {missing}")
@@ -187,10 +186,7 @@ def convert_one(source, entry, out, revision):
         contact.CreateDynamicFrictionAttr(physics["dynamic_friction"])
         UsdShade.MaterialBindingAPI.Apply(world.GetPrim()).Bind(material, materialPurpose="physics")
         stage.GetRootLayer().Save()
-        package = target / "object.usdz"
-        with Sdf.ZipFileWriter.CreateNew(str(package)) as archive:
-            if not archive.AddFile(str(wrapper), "object.usda"):
-                raise ValueError("USDZ wrapper packaging failed")
+        package = _uic.pack_usdz(target / "object.usdz", [(wrapper, "object.usda")], Sdf=Sdf, Usd=Usd)
     if missing := missing_dependencies(package):
         raise ValueError(f"packaged dependency missing: {missing}")
     packaged = Usd.Stage.Open(str(package))

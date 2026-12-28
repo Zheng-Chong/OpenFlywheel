@@ -323,3 +323,36 @@ def test_modifier_extraction_prioritizes_primary_color_over_accents():
     )
     assert e5["en"][1] == "white coffee mug"
     assert e5["zh"][1] == "白色马克杯"
+
+
+def test_objaverse_rejects_all_black_source_textures_in_survey_and_adapt(tmp_path: Path, monkeypatch):
+    import numpy as np
+    from PIL import Image
+
+    # Set up fake extracted asset dir with a literal [0, 0, 0] texture PNG
+    aid = "obja_deadbeef"
+    src_dir = tmp_path / "sources"
+    asset_dir = src_dir / "assets" / aid
+    tex_dir = asset_dir / "Textures"
+    tex_dir.mkdir(parents=True)
+    (asset_dir / f"{aid}.usda").write_text("#usda 1.0\n", encoding="utf-8")
+    Image.fromarray(np.zeros((32, 32, 3), dtype=np.uint8), mode="RGB").save(tex_dir / "visual_0.png")
+
+    class _FakeUsd:
+        class Stage:
+            @staticmethod
+            def Open(path):
+                return object()
+
+    monkeypatch.setattr(obja.thor, "pxr_modules", lambda: (None, None, _FakeUsd, None, None, None, None))
+    monkeypatch.setattr(
+        obja.articulated,
+        "inspect",
+        lambda stage: {"up_axis": "Z", "colliders": 2, "meters_per_unit": 1.0},
+    )
+
+    sel = {"chosen": [{"id": "Rigid/obja_apple/00000", "asset_id": aid, "uid": "deadbeef"}]}
+    res = obja.survey(src_dir, selection=sel)
+    assert res["chosen"] == []
+    assert len(res["dropped"]) == 1
+    assert res["dropped"][0]["reason"] == "all_black_texture"

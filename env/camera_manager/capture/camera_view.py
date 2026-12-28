@@ -15,8 +15,8 @@ import torch
 import warp as wp
 
 ANNOTATOR_SPEC = {
-    "rgb": {"name": "rgba", "channels": 4, "dtype": wp.uint8},
-    "rgba": {"name": "rgba", "channels": 4, "dtype": wp.uint8},
+    "rgb": {"name": "rgba", "channels": 4, "output_channels": 3, "dtype": wp.uint8},
+    "rgba": {"name": "rgba", "channels": 4, "output_channels": 4, "dtype": wp.uint8},
     "depth": {"name": "distance_to_image_plane", "channels": 1, "dtype": wp.float32},
     "distance_to_image_plane": {
         "name": "distance_to_image_plane",
@@ -195,20 +195,37 @@ class CameraView(XFormPrim):
         self._output_annotators = output_annotators
         self._annotators = dict()
         self.camera_resolution = camera_resolution
-        self._tiled_render_product = None
+        self._render_product = None
+        self._render_product_path = None
         self._setup_tiled_sensor()
 
     def __del__(self):
-        XFormPrim.__del__(self)
+        try:
+            XFormPrim.__del__(self)
+        except Exception:
+            pass
         self._clean_up_tiled_sensor()
 
     def _clean_up_tiled_sensor(self):
-        """Clean up the sensor by detaching annotators and destroying render products, and removing related prims."""
-        if self._tiled_render_product is not None:
-            # detach annotators from render product
-            self._tiled_annotator.detach([self._tiled_render_product.path])
-            # delete tiled render products
-            self._tiled_render_product.destroy()
+        """Clean up the sensor by detaching annotators and destroying render products."""
+        rp = getattr(self, "_render_product", None)
+        rp_path = getattr(self, "_render_product_path", None)
+        annotators = getattr(self, "_annotators", None)
+        if annotators and rp_path is not None:
+            for annotator in list(annotators.values()):
+                try:
+                    annotator.detach([rp_path])
+                except Exception:
+                    pass
+        if annotators is not None:
+            annotators.clear()
+        if rp is not None:
+            try:
+                rp.destroy()
+            except Exception:
+                pass
+        self._render_product = None
+        self._render_product_path = None
 
     def _get_tiled_resolution(self, num_cameras, resolution) -> Tuple[int, int]:
         """Calculate the resolution for the tiled sensor based on the number of cameras and individual camera resolution.
@@ -313,20 +330,25 @@ class CameraView(XFormPrim):
             return out, info
         # tiled image
         if tiled:
-            shape = (*self.tiled_resolution, spec["channels"])
+            out_channels = spec.get("output_channels", spec["channels"])
+            shape = (*self.tiled_resolution, out_channels)
             if out is None:
-                out = wp.clone(tiled_data[:, :, :3]) if annotator_type == "rgb" else tiled_data.reshape(shape)
+                out = (
+                    wp.clone(tiled_data[:, :, :out_channels])
+                    if out_channels != spec["channels"]
+                    else tiled_data.reshape(shape)
+                )
             else:
                 wp.copy(
                     out,
-                    tiled_data[:, :, :3] if annotator_type == "rgb" else tiled_data.reshape(shape),
+                    tiled_data[:, :, :out_channels] if out_channels != spec["channels"] else tiled_data.reshape(shape),
                 )
         # batched images
         else:
             # define internal variables
             channels = spec["channels"]
-            # rgb uses rgba (4 channels), not 3
-            output_channels = channels  # Use channels directly (rgb has 4 channels from rgba)
+            # For "rgb", the Warp kernel strips the alpha channel on GPU and writes contiguous 3-channel RGB directly.
+            output_channels = spec.get("output_channels", channels)
             width, height = self.camera_resolution
             num_cameras = len(self.prims)
 

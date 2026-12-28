@@ -101,6 +101,26 @@ def settled(counts, poses, start_z, rest=REST_M, in_b=IN_B):
     )
 
 
+def upright_home(poses, start_z, rest=REST_M):
+    return bool(
+        all(tilt_deg(p) <= UPRIGHT_DEG for p in poses) and np.all(np.abs(np.asarray(poses)[:, 2] - start_z) <= rest)
+    )
+
+
+def target_filled(counts, need, poses, start_z, rest=REST_M):
+    """The target cup holds at least `need` beans (cup_profile.fill_need), both cups upright and set down."""
+    return bool(need > 0 and counts["target"] >= need and upright_home(poses, start_z, rest))
+
+
+def target_need(summary):
+    """Beans B must hold by a summary or sidecar: its target_need, the target fill of B's capacity for sidecars
+    before target_need was recorded, or None (every bean)."""
+    if summary.get("target_fill") is None:
+        return None
+    need = summary.get("target_need")
+    return float(need) if need is not None else summary["target_fill"] * summary["target_capacity"]
+
+
 class Episode:
     IN_B = IN_B
 
@@ -114,7 +134,14 @@ class Episode:
             scale = float(np.asarray(getattr(cup, "scale", (1.0, 1.0, 1.0)), float).reshape(-1)[0])
             self.cups[label] = (plain(cup.instance_config["cavity"]), scale)
         self.distractors = sorted(lm.get_labels_by_prefix(0, "distractor_"))
+        pour = ((env.layout_entries("Generalization") or [None])[0] or {}).get("pour") or {}
+        self.target_fill = pour.get("target_fill")
+        self.target_capacity = self.target_need = None
         self.initial = self.particles()
+        if self.target_fill is not None:
+            cup, scale = self.cups["target_cup"]
+            self.target_capacity = float(cup_profile.capacity(cup, scale, getattr(self.fluid, "grain", None)))
+            self.target_need = float(cup_profile.fill_need(self.target_fill, self.target_capacity, len(self.initial)))
         self.start = self.poses()
         self.start_z = self.start[:, 2]
         self.start_distractors = self.distractor_poses()
@@ -159,11 +186,12 @@ class Episode:
         self.history["counts"].append([self.final_counts[k] for k in COUNT_KEYS])
         self.history["distractor_poses"].append(others.astype(np.float32))
         self.track_exits(points, poses)
-        return (
-            settled(self.final_counts, poses, self.start_z, in_b=self.IN_B)
-            and not self.touched
-            and self.moved <= MOVED_M
+        ok = (
+            target_filled(self.final_counts, self.target_need, poses, self.start_z)
+            if self.target_fill is not None
+            else settled(self.final_counts, poses, self.start_z, in_b=self.IN_B)
         )
+        return ok and not self.touched and self.moved <= MOVED_M
 
     def track_exits(self, points, poses):
         """Count the beans that left a cup since the last frame by how they left it (EXITS)."""
@@ -201,13 +229,23 @@ class Episode:
             upright_limit_degrees=UPRIGHT_DEG,
             rest_limit_m=REST_M,
             moved_limit_m=MOVED_M,
+            **(
+                {
+                    "target_fill": self.target_fill,
+                    "target_capacity": round(self.target_capacity, 2),
+                    "target_need": round(self.target_need, 2),
+                }
+                if self.target_fill is not None
+                else {}
+            ),
         )
 
 
 def audit(privileged, quality, in_b=IN_B):
     """Recompute the acceptance from the recorded beans, cups and distractors: all beans in A at the start; `in_b` of
-    the beans in B and both cups upright back on the desk in each of the last HOLD frames; in no frame the cups
-    touching or a distractor moved. Raises AssertionError on a violation; returns metrics for the report."""
+    the beans in B (or `target_need` when `target_fill` is set) and both cups upright back on the desk in each of the
+    last HOLD frames; in no frame the cups touching or a distractor moved. Raises AssertionError on a violation;
+    returns metrics for the report."""
     total, frames = quality["initial_counts"]["total"], quality["frames"]
     particles, poses = privileged["particles"], privileged["cup_poses"].astype(float)
     assert particles.shape == (frames, total, 3) and poses.shape == (frames, 2, 7)
@@ -216,9 +254,13 @@ def audit(privileged, quality, in_b=IN_B):
     assert start["source"] == total, start
     # Sidecars before 2026-11-05 round start_z to 0.1 mm; the online check used the exact value.
     start_z, rest = np.asarray(quality["start_z"]), REST_M + 5e-5
+    need = target_need(quality)
     for points, frame in zip(particles[-HOLD:], poses[-HOLD:]):
         result = count(points.astype(float), frame, cups)
-        assert settled(result, frame, start_z, rest, in_b=in_b), result
+        if need is not None:
+            assert target_filled(result, need, frame, start_z, rest), result
+        else:
+            assert settled(result, frame, start_z, rest, in_b=in_b), result
     assert not any(touching(frame, cups) for frame in poses), "the cups touched"
     others, first = privileged["distractor_poses"].astype(float), privileged["distractor_poses_start"].astype(float)
     shift = max((moved(frame, first) for frame in others), default=0.0)

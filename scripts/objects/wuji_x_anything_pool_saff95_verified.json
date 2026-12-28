@@ -1,5 +1,5 @@
 {
-  "about": "Stage-2 physics-verified commercial Wuji Hand 2.1 SAff-95 pool (842 objects / 2942 verified grasps from sharpa_x_anything_pool_saff95.json)",
+  "about": "Stage-2 physics-verified commercial Wuji Hand 2.1 SAff-95 pool (839 objects / 2937 verified grasps from sharpa_x_anything_pool_saff95.json)",
   "source_pool": "sharpa_x_anything_pool_saff95.json",
   "commercial_only": true,
   "dedup_sand3d_simready": true,
@@ -54,16 +54,15 @@
   },
   "receptacles": "place_anything_receptacles_r96.json",
   "release": 121,
-  "affordance_tar": "wuji_hand2_1_commercial_saff95_r121_20261206.tar.gz",
+  "affordance_tar": "affordance/wuji_hand2_1_commercial_saff95_r121_20261206.tar.gz",
   "affordance_tar_sha256": "91f748ec4900aff3cd9abd30423c23984a0d680beec65954b2a92c71c4039e9e",
   "candidate_count": 1564,
   "count": 839,
   "verified_grasps": 2937,
   "verified_by_type": {
-    "tripod_pinch": 1031,
-    "power_spherical": 106,
-    "power_cylindrical": 1782,
-    "handle_hook": 18
+    "tripod_pinch": 915,
+    "power_cylindrical": 2014,
+    "power_spherical": 8
   },
   "objects": [
     {

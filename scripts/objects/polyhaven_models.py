@@ -3,7 +3,7 @@
 Poly Haven publishes ~522 CC0-1.0 3D models as native Z-up, metric `.usdc` files (with MaterialX +
 UsdPreviewSurface shaders and zero physics/collision/joints authored). Filtering to tabletop scale
 (`<= 0.65 m`), excluding outdoor/nature/architecture/plant categories and multi-piece sets, and
-skipping models already imported from scene sources leaves ~180-190 clean tabletop props.
+skipping already-imported scene props leaves ~180-190 clean tabletop props.
 
 Output layout per object:
     <out>/Assets/Object/<namespace>/Rigid/<category>/<index>/
@@ -22,7 +22,7 @@ Pipeline subcommands (pure-stdlib except `convert`, which lazy-imports `numpy`/`
 Usage:
     python3 scripts/objects/polyhaven_models.py catalog --out catalog.json
     python3 scripts/objects/polyhaven_models.py fetch --catalog catalog.json --out sources --workers 4
-    isaac-sim python scripts/objects/polyhaven_models.py convert --catalog catalog.json --sources sources --out out
+    ofw-sim python scripts/objects/polyhaven_models.py convert --catalog catalog.json --sources sources --out out
     python3 scripts/objects/polyhaven_models.py ready --out out --check-dir check --ids-file ids.txt
 """
 
@@ -39,10 +39,13 @@ import re
 import shutil
 import time
 from typing import TYPE_CHECKING
-import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
+
+try:
+    from scripts.objects import usd_import_common as _uic
+except ImportError:  # direct script execution from scripts/objects/
+    import usd_import_common as _uic  # type: ignore[no-redef]
 
 if TYPE_CHECKING:
     import numpy as np
@@ -56,7 +59,7 @@ USER_AGENT = "curl/8.0"
 RETRYABLE_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
 
 DEFAULT_SCENE_SOURCES: Path | None = None
-SCENE_FALLBACK_IDS = frozenset(
+BUILTIN_SKIP_IDS = frozenset(
     {
         "ceramic_vase_01",
         "ceramic_vase_03",
@@ -278,7 +281,7 @@ _COLOR_TEX_RE = re.compile(
 
 
 def r4(values) -> list[float]:
-    return [round(float(x), 4) for x in values]
+    return _uic.r4(values)
 
 
 def object_uuid(object_id: str) -> str:
@@ -294,34 +297,16 @@ def http_get(
     headers: dict[str, str] | None = None,
 ) -> bytes:
     """Fetch `url` with `User-Agent: curl/8.0` and exponential backoff on 429/5xx/transient errors."""
-    req_headers = {"User-Agent": USER_AGENT}
-    if headers:
-        req_headers.update(headers)
-    last_exc: Exception | None = None
-    for attempt in range(max(1, attempts)):
-        req = urllib.request.Request(url, headers=req_headers)
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return resp.read()
-        except urllib.error.HTTPError as exc:
-            last_exc = exc
-            if exc.code not in RETRYABLE_HTTP_CODES or attempt == attempts - 1:
-                raise
-            retry_after = exc.headers.get("Retry-After") if exc.headers else None
-            delay = backoff * (2**attempt)
-            if retry_after:
-                try:
-                    delay = max(delay, float(retry_after))
-                except ValueError:
-                    pass
-            time.sleep(min(delay, 60.0))
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            last_exc = exc
-            if attempt == attempts - 1:
-                raise
-            time.sleep(min(backoff * (2**attempt), 60.0))
-    assert last_exc is not None
-    raise last_exc
+    body, _ = _uic.http_get(
+        url,
+        headers=headers,
+        attempts=attempts,
+        timeout=timeout,
+        backoff=backoff,
+        user_agent=USER_AGENT,
+        retryable_codes=RETRYABLE_HTTP_CODES,
+    )
+    return body
 
 
 def http_get_json(url: str, **kwargs) -> dict:
@@ -344,9 +329,10 @@ def load_skip_ids(
 ) -> dict[str, str]:
     """Collect `{polyhaven_model_id: reason}` for models already imported in scenes or `Assets/`."""
     found: dict[str, str] = {}
-    paths = (
-        list(sources_paths) if sources_paths is not None else ([DEFAULT_SCENE_SOURCES] if DEFAULT_SCENE_SOURCES else [])
-    )
+    if sources_paths is not None:
+        paths = list(sources_paths)
+    else:
+        paths = [DEFAULT_SCENE_SOURCES] if DEFAULT_SCENE_SOURCES else []
     loaded_any_sources = False
     for path in paths:
         p = Path(path)
@@ -361,20 +347,15 @@ def load_skip_ids(
             found[str(key)] = f"already in {p.as_posix()}"
 
     if sources_paths is None and not loaded_any_sources:
-        for key in sorted(SCENE_FALLBACK_IDS):
-            found[key] = "already imported in default scene fallback set"
+        for key in sorted(BUILTIN_SKIP_IDS):
+            found[key] = "already in builtin scene sources"
 
     if assets_dir is not None and Path(assets_dir).exists():
-        for meta_path in Path(assets_dir).glob("Object/*/*/*/*/metadata.json"):
-            try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            except Exception:
-                continue
+        for oid, _category, meta in _uic.scan_robodojo_metadata(assets_dir, ignore_errors=True):
             src = meta.get("source") or {}
             upstream = str(src.get("upstream_dataset") or src.get("dataset") or "").lower()
             uid = src.get("upstream_id") or src.get("model_id") or src.get("id")
             if "poly haven" in upstream and uid:
-                oid = "/".join(meta_path.parts[-4:-1])
                 found[str(uid)] = f"already imported as {oid}"
     return found
 
@@ -1358,15 +1339,7 @@ def build_description(model_entry: dict, object_id: str) -> dict:
 
 def pxr_modules():
     """Import pxr modules, falling back to headless Isaac SimulationApp when standalone usd-core is absent."""
-    try:
-        from pxr import Usd  # noqa: F401
-    except ImportError:
-        from isaacsim import SimulationApp
-
-        globals()["APP"] = SimulationApp({"headless": True})
-    from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdUtils, Vt
-
-    return Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdUtils, Vt
+    return _uic.pxr_modules(globals(), include_vt=True)
 
 
 def _find_source_usd(model_dir: Path, meta: dict | None = None) -> Path:

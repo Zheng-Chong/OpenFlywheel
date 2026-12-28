@@ -229,7 +229,10 @@ class MujocoCaptureManager:
                         renderer.disable_depth_rendering()
                     else:
                         rgb = renderer.render()
-                        image = np.concatenate([rgb, np.full((*rgb.shape[:2], 1), 255, dtype=np.uint8)], axis=-1)
+                        if name == "rgba":
+                            image = np.concatenate([rgb, np.full((*rgb.shape[:2], 1), 255, dtype=np.uint8)], axis=-1)
+                        else:
+                            image = rgb
                     cam_data[name].append({"data": image, "info": {}})
             data.append(cam_data)
         return data

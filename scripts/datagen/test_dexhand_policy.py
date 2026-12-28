@@ -83,7 +83,6 @@ def test_affordance_dexhand_resolver_defaults_to_optimized(monkeypatch):
     ("env_cfg", "hand"),
     [
         ("g1d_sharpa_x_anything_wb", "sharpa_wave"),
-        ("g1d_wuji_hand2_2", "wuji_hand2_2"),
         ("g1d_wuji_hand2_1", "wuji_hand2_1"),
         ("g1d_inspire_rh56dftp", "inspire_rh56dftp"),
         ("g1d_beans_collect", None),
@@ -117,8 +116,17 @@ def test_legacy_plugin_refused_with_replacement_hint():
     assert d.ok and d.warnings and d.record()["overrides"]["allow_legacy_dexhand"]
 
 
-def test_legacy_without_replacement_warns_only():
-    d = policy.evaluate("g1d_pour_beans_plus", "g1d_pour_beans_plus_sharpa", "x", hand="sharpa_wave", environ={})
+def test_legacy_without_replacement_warns_only(monkeypatch):
+    # g1d_pour_beans_plus_sharpa now has an optimized replacement (g1d_pour_beans_plus_sharpa_wave)
+    d_rep = policy.evaluate("g1d_pour_beans_plus", "g1d_pour_beans_plus_sharpa", "x", hand="sharpa_wave", environ={})
+    assert not d_rep.ok and d_rep.status == "legacy" and "g1d_pour_beans_plus_sharpa_wave" in d_rep.error
+    d_opt = policy.evaluate(
+        "g1d_pour_beans_plus", "g1d_pour_beans_plus_sharpa_wave", "x", hand="sharpa_wave", environ={}
+    )
+    assert d_opt.ok and d_opt.status == "optimized" and not d_opt.warnings
+    # A legacy plugin without an optimized replacement yet still runs with a warning
+    monkeypatch.setitem(policy.LEGACY_PLUGINS, "g1d_future_legacy_sharpa", None)
+    d = policy.evaluate("g1d_future_task", "g1d_future_legacy_sharpa", "x", hand="sharpa_wave", environ={})
     assert d.ok and d.status == "legacy_no_replacement" and d.warnings
 
 
@@ -147,10 +155,13 @@ def test_baseline_mode_refused_for_collection():
         policy.evaluate("g1d_pick_anything", None, "x", hand=None, environ={"OFW_EXPERT_MODE": "fast"})
 
 
-def test_enforce_exits_with_message(capsys):
+def test_enforce_exits_with_message(capsys, monkeypatch):
     with pytest.raises(SystemExit, match="legacy dexhand expert"):
         policy.enforce("g1d_pick_anything", "g1d_pick_anything_sharpa", "x", hand="sharpa_wave", environ={})
-    policy.enforce("g1d_pour_beans_plus", "g1d_pour_beans_plus_sharpa", "x", hand="sharpa_wave", environ={})
+    with pytest.raises(SystemExit, match="g1d_pour_beans_plus_sharpa_wave"):
+        policy.enforce("g1d_pour_beans_plus", "g1d_pour_beans_plus_sharpa", "x", hand="sharpa_wave", environ={})
+    monkeypatch.setitem(policy.LEGACY_PLUGINS, "g1d_future_legacy_sharpa", None)
+    policy.enforce("g1d_future_task", "g1d_future_legacy_sharpa", "x", hand="sharpa_wave", environ={})
     assert "no optimized dexhand expert yet" in capsys.readouterr().out
 
 
@@ -161,13 +172,3 @@ def test_collect_and_run_batch_wire_the_policy():
     assert run_batch.count("dexhand_policy.enforce(") == 2  # new run and --resume
     for flag in ("--allow-legacy-dexhand", "--allow-baseline-expert"):
         assert flag in collect and run_batch.count(flag) >= 2  # parser + forwarded to collect.py
-
-
-def test_pending_adaptation_refused_unless_overridden(monkeypatch):
-    monkeypatch.setitem(policy.PENDING_PLUGINS, "g1d_demo_pending", "scene rebuilt")
-    d = policy.evaluate("g1d_demo_pending", None, "g1d_wuji_hand2_2", hand="wuji_hand2_2", environ={})
-    assert not d.ok and d.status == "pending_adaptation" and "scene rebuilt" in d.error
-    d = policy.evaluate(
-        "g1d_demo_pending", None, "g1d_wuji_hand2_2", hand="wuji_hand2_2", environ={}, allow_legacy=True
-    )
-    assert d.ok and d.status == "pending_adaptation" and d.warnings

@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 from isaacsim.core.api.materials.particle_material import ParticleMaterial
 from isaacsim.core.api.materials.preview_surface import PreviewSurface
 from isaacsim.core.prims import SingleClothPrim, SingleParticleSystem
@@ -348,13 +350,31 @@ class GarmentObject(SingleClothPrim):
         return None
 
     def _get_initial_info(self):
-        """Capture initial particle positions for reset functionality."""
+        """Capture initial particle positions for reset functionality. With the layout entry's "initial_fold" (a fold
+        {"gap": m, "line": m, default 0, "axis": 1 for local y (default), 0 for x}, or a list of them, made in turn)
+        the cloth starts, and resets, laid flat and folded there (scripts/objects/towel_fold.fold_points); its rest
+        shape stays the flat mesh."""
         if self._device == "cpu":
             self.initial_points_positions = self._get_points_pose().detach().cpu().numpy()
         else:
             self.physics_sim_view = SimulationManager.get_physics_sim_view()
             self._cloth_prim_view.initialize(self.physics_sim_view)
             self.initial_points_positions = self._cloth_prim_view.get_world_positions()
+        fold = self.instance_config.get("initial_fold")
+        if fold:
+            if self._device == "cpu":
+                raise ValueError(f"{self.usd_prim_path}: initial_fold needs the GPU pipeline (a particle-cloth view)")
+            from scripts.objects import towel_fold
+
+            pos, quat = (np.asarray(v.cpu() if hasattr(v, "cpu") else v, dtype=float) for v in self.get_world_pose())
+            flat = self.initial_points_positions[0].detach().cpu().numpy()
+            folded = towel_fold.to_local(flat, pos, quat)
+            folded[:, 2] = 0.0  # laid flat first: read after a physics step its nodes stand up to 2 cm off a plane
+            for f in [fold] if isinstance(fold, Mapping) else fold:  # an OmegaConf DictConfig / ListConfig
+                folded = towel_fold.fold_points(folded, f["gap"], f.get("line", 0.0), f.get("axis", 1))
+            world = torch.as_tensor(towel_fold.to_world(folded, pos, quat), dtype=torch.float32, device=self._device)
+            self.initial_points_positions = world[None]
+            self._cloth_prim_view.set_world_positions(self.initial_points_positions)
 
     def transform_points(self, points, pos, ori, scale):
         """

@@ -54,6 +54,7 @@ SCRIPT = "scripts/objects/projectsim.py"
 VERSION = 1
 
 REPO = "projectsim/articulated-storage-and-appliances"
+RIGID_REPO = "projectsim/simready-assets"
 DEFAULT_REVISION = "476ae4c120f36d7aefb16cd09d51c5223b67a4fa"
 DEFAULT_HF_ENDPOINT = "https://huggingface.co"
 USER_AGENT = "curl/8.0"
@@ -646,6 +647,170 @@ def tune_layer(
     return {"mass_clamped": mass_clamped, "sdf_replaced": sdf_replaced}
 
 
+_HW_MATERIALS = {
+    "aluminum": ("aluminum", "铝制"),
+    "brass": ("brass", "黄铜"),
+    "nylon": ("nylon", "尼龙"),
+    "stainless_steel": ("stainless steel", "不锈钢"),
+}
+_HW_BOLT_RE = re.compile(
+    r"^projectsim_hw_bolt_(?P<std>[a-z0-9]+)_(?P<thread>m\d+(?:x\d+(?:p\d+)?)?)_l(?P<len>\d+)_(?P<mat>[a-z_]+)$"
+)
+_HW_NUT_RE = re.compile(r"^projectsim_hw_nut_(?P<std>[a-z0-9]+)_(?P<thread>m\d+(?:x\d+(?:p\d+)?)?)_(?P<mat>[a-z_]+)$")
+_HW_WASHER_RE = re.compile(r"^projectsim_hw_washer_(?P<std>[a-z0-9]+)_(?P<size>m\d+)_(?P<mat>[a-z_]+)$")
+_RIGID_CAT_MODIFIERS = {
+    "hardware": ("rigid", "solid rigid", "刚体", "实体刚体"),
+    "fruit": ("fresh", "rigid fresh", "仿真", "仿真刚体"),
+    "vegetable": ("fresh", "rigid fresh", "仿真", "仿真刚体"),
+    "furniture": ("rigid", "solid rigid", "刚体", "整体刚体"),
+    "tableware": ("rigid", "tabletop rigid", "刚体", "桌面刚体"),
+    "kitchenware": ("rigid", "kitchen rigid", "刚体", "厨房刚体"),
+    "storage": ("rigid", "utility rigid", "刚体", "收纳刚体"),
+    "toiletry": ("rigid", "everyday rigid", "刚体", "日用刚体"),
+    "tool": ("rigid", "handheld rigid", "刚体", "手持刚体"),
+    "container": ("rigid", "sealed rigid", "刚体", "密封刚体"),
+    "toy": ("rigid", "tabletop rigid", "刚体", "桌面刚体"),
+    "medical": ("rigid", "orthopedic rigid", "刚体", "护具刚体"),
+}
+
+
+def is_articulated_asset(asset_id: str) -> bool:
+    """Return True iff `asset_id` belongs to the Articulation namespace (never Rigid)."""
+    return asset_id.startswith("Articulation/")
+
+
+def _fmt_std(raw: str) -> tuple[str, str]:
+    m = re.fullmatch(r"([a-z]+)(\d+[a-z]*)", raw)
+    if not m:
+        up = raw.upper()
+        return up, up
+    prefix, code = m.group(1).upper(), m.group(2).upper()
+    return f"{prefix} {code}", f"{prefix}{code}"
+
+
+def _fmt_thread(raw: str) -> tuple[str, str]:
+    en = raw.upper().replace("P", ".").replace("X", "x")
+    zh = en.replace("x", "×")
+    return en, zh
+
+
+def build_rigid_names(asset_id: str, existing: dict | None = None) -> dict:
+    """Build clean 4-level bilingual names for `Rigid/projectsim_*` (projectsim/simready-assets).
+
+    Rigid ProjectSim assets have no movable joints and must never carry 'articulated' / '可动' / '关节' labels.
+    ISO/DIN fasteners (`projectsim_hw_*`) preserve their standard, thread/nominal size, length, and material;
+    everyday rigid props keep their category/kind and use rigid/variant descriptors instead of articulated wording.
+    """
+    if is_articulated_asset(asset_id):
+        raise ValueError(f"{asset_id} is articulated, not a Rigid/projectsim_* asset")
+    parts = asset_id.split("/")
+    cat_slug = parts[1] if len(parts) >= 2 else asset_id
+
+    m = _HW_BOLT_RE.match(cat_slug)
+    if m:
+        std_en, std_zh = _fmt_std(m.group("std"))
+        thr_en, thr_zh = _fmt_thread(m.group("thread"))
+        nom = thr_en.split("x")[0]
+        length = m.group("len")
+        mat_en, mat_zh = _HW_MATERIALS[m.group("mat")]
+        return {
+            "category": {"en": "hardware", "zh": "五金"},
+            "en": [
+                "hex bolt",
+                f"{nom} {mat_en} hex bolt",
+                f"{std_en} {thr_en} {length}mm {mat_en} hex bolt",
+            ],
+            "zh": [
+                "六角螺栓",
+                f"{nom}{mat_zh}六角螺栓",
+                f"{std_zh}标准{thr_zh}长{length}毫米{mat_zh}六角螺栓",
+            ],
+        }
+
+    m = _HW_NUT_RE.match(cat_slug)
+    if m:
+        std_en, std_zh = _fmt_std(m.group("std"))
+        thr_en, thr_zh = _fmt_thread(m.group("thread"))
+        nom = thr_en.split("x")[0]
+        mat_en, mat_zh = _HW_MATERIALS[m.group("mat")]
+        return {
+            "category": {"en": "hardware", "zh": "五金"},
+            "en": [
+                "hex nut",
+                f"{nom} {mat_en} hex nut",
+                f"{std_en} {thr_en} {mat_en} hex nut",
+            ],
+            "zh": [
+                "六角螺母",
+                f"{nom}{mat_zh}六角螺母",
+                f"{std_zh}标准{thr_zh}{mat_zh}六角螺母",
+            ],
+        }
+
+    m = _HW_WASHER_RE.match(cat_slug)
+    if m:
+        std_en, std_zh = _fmt_std(m.group("std"))
+        nom = m.group("size").upper()
+        mat_en, mat_zh = _HW_MATERIALS[m.group("mat")]
+        return {
+            "category": {"en": "hardware", "zh": "五金"},
+            "en": [
+                "flat washer",
+                f"{nom} {mat_en} flat washer",
+                f"{std_en} {nom} {mat_en} flat washer",
+            ],
+            "zh": [
+                "平垫圈",
+                f"{nom}{mat_zh}平垫圈",
+                f"{std_zh}标准{nom}{mat_zh}平垫圈",
+            ],
+        }
+
+    if existing is None:
+        raw_name = cat_slug.removeprefix("projectsim_").replace("_", " ").strip()
+        cat = {"en": "prop", "zh": "道具"}
+        en0, zh0 = raw_name, raw_name
+    else:
+        cat = {"en": existing["category"]["en"], "zh": existing["category"]["zh"]}
+        en0 = re.sub(r"\barticulated\b\s*", "", existing["en"][0], flags=re.I).strip()
+        zh0 = existing["zh"][0].replace("精细可动关节结构", "").replace("可动", "").strip()
+
+    num_m = re.search(r"_(\d+)$", cat_slug)
+    variant_num = int(num_m.group(1)) if num_m else None
+    mod1_en, mod2_en, mod1_zh, mod2_zh = _RIGID_CAT_MODIFIERS.get(
+        cat["en"], ("rigid", "solid rigid", "刚体", "实体刚体")
+    )
+    if variant_num is not None:
+        en1 = f"{mod1_en} {en0}"
+        en2 = f"{mod2_en} {en0} style {variant_num}"
+        zh1 = f"{mod1_zh}{zh0}"
+        zh2 = f"{mod2_zh}{zh0}{variant_num}号"
+    else:
+        en1 = f"{mod1_en} {en0}"
+        en2 = f"{mod2_en} {en0} prop"
+        zh1 = f"{mod1_zh}{zh0}"
+        zh2 = f"{mod2_zh}{zh0}模型"
+    return {"category": cat, "en": [en0, en1, en2], "zh": [zh0, zh1, zh2]}
+
+
+def make_description(asset_id: str, uuid: str, category: str, variant_id: str) -> dict:
+    """Build `description.json` payload matching whether `asset_id` is Articulation or Rigid."""
+    pretty_cat = category.replace("_", " ")
+    if is_articulated_asset(asset_id):
+        return {
+            "uuid": uuid,
+            "caption": {"name": [f"{pretty_cat} ({variant_id})"]},
+            "description": [
+                f"An articulated {pretty_cat} from ProjectSim Articulated Storage & Appliances ({variant_id})."
+            ],
+        }
+    return {
+        "uuid": uuid,
+        "caption": {"name": [pretty_cat]},
+        "description": [f"A rigid SimReady {pretty_cat} ({variant_id}) from {RIGID_REPO}."],
+    }
+
+
 def size_check(category: str, size: list[float]) -> dict:
     lo, hi = SIZE_M.get(category, (0.3, 3.0))
     big = max(size)
@@ -713,17 +878,10 @@ def convert(
             meta["source"]["adapter"]["projectsim_tuning"] = tune_info
             articulated.write_json(target / "metadata.json", meta)
 
-            pretty_cat = cat.replace("_", " ")
             vid = Path(entry["src"]).name
             articulated.write_json(
                 target / "description.json",
-                {
-                    "uuid": meta["uuid"],
-                    "caption": {"name": [f"{pretty_cat} ({vid})"]},
-                    "description": [
-                        f"An articulated {pretty_cat} from ProjectSim Articulated Storage & Appliances ({vid})."
-                    ],
-                },
+                make_description(entry["id"], meta["uuid"], cat, vid),
             )
             sha = hashlib.sha256((target / "object.usd").read_bytes()).hexdigest()
             done.append(

@@ -100,3 +100,60 @@ def test_aliases_share_names(tmp_path):
     path.write_text(json.dumps(raw))
     table = object_names.load(path)
     assert table["Articulation/b/00000"] == table["Clutter/b/00000"]
+
+
+def test_audit_regressions_fixed_in_object_names():
+    table = object_names.load()
+
+    # 1. Rigid/projectsim_* (269) and ALL Rigid/* entries must never be labeled articulated / 可动 / 关节.
+    ps_rigid = {k: v for k, v in table.items() if k.startswith("Rigid/projectsim_")}
+    assert len(ps_rigid) == 269
+    en_art_re = re.compile(r"(?<!non-)(?<!non )(?<!not )\barticulated\b", re.IGNORECASE)
+    zh_art_re = re.compile(r"(?<!不)可动|(?<!无)关节")
+    for oid, ent in table.items():
+        if not oid.startswith("Rigid/"):
+            continue
+        assert not en_art_re.search(" ".join(ent["en"])), oid
+        assert not zh_art_re.search(" ".join(ent["zh"])), oid
+
+    # 1b. Former 13 Rigid/gso_* "可动人偶" entries use static rigid "人偶模型" while keeping English "action figure".
+    assert table["Rigid/gso_action_figure/00000"]["zh"][0] == "人偶模型"
+    assert table["Rigid/gso_action_figure/00000"]["en"][0] == "action figure"
+    assert "人偶模型" in table["Rigid/gso_toy/00094"]["zh"][2]
+    assert "人偶模型" in table["Rigid/gso_toy/00095"]["zh"][2]
+
+    # 2. Specific mislabels fixed.
+    lid = table["Rigid/robocasa_saucepan/00002"]
+    assert lid["category"] == {"en": "lid", "zh": "盖子"}
+    assert lid["en"][0] == "saucepan lid" and lid["en"][1] == "grey saucepan lid"
+
+    sw = table["Rigid/usdcraft_network_switch/00003"]
+    assert sw["en"][1] == "grey network switch" and sw["zh"][1] == "灰色网络交换机"
+
+    # 2b. P3-3A visual blindspot caption fixes (P2-4/P2-5 discoveries).
+    bowl = table["Rigid/rfw_soup_bowl/00000"]
+    assert bowl["category"] == {"en": "bowl", "zh": "碗"}
+    assert bowl["en"][0] == "soup bowl" and "porcelain" in bowl["en"][2] and "red" not in " ".join(bowl["en"])
+    assert bowl["zh"][1] == "青花瓷汤碗" and "红" not in "".join(bowl["zh"])
+
+    cushion = table["Geometry/cube_cushion/00002"]
+    assert cushion["en"][1] == "light grey rhombus pad" and "blue" not in " ".join(cushion["en"])
+    assert cushion["zh"][1] == "浅灰色斜方垫片" and "蓝" not in "".join(cushion["zh"])
+
+    # 3. All 13 xuheming objects are present in object_names.json.
+    for oid in (
+        "Articulation/brochure/00000",
+        "Rigid/candy/00000",
+        "Rigid/candy/00001",
+        "Rigid/candy/00002",
+        "Rigid/e14_lamp_socket/00000",
+        "Rigid/e14_led_bulb/00000",
+        "Rigid/e27_lamp_socket/00000",
+        "Rigid/e27_led_bulb/00000",
+        "Rigid/popcorn/00000",
+        "Rigid/popcorn/00001",
+        "Rigid/popcorn/00002",
+        "Rigid/popcorn_bucket/00000",
+        "Rigid/popcorn_scoop/00000",
+    ):
+        assert oid in table, f"missing xuheming entry {oid}"

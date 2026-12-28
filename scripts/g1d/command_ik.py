@@ -1,7 +1,7 @@
 """Command-state IK for scripted G1-D experts: solve each arm from its last commanded joints, not the measured ones.
 
-The experts (scripts/g1d/scripted_demo.Arm and everything built on it: pour_beans_sharpa, x_anything_sharpa)
-take one damped least-squares IK step a control step from the arm's *measured* joints and link pose.
+The experts (scripts/g1d/scripted_demo.Arm and everything built on it: pour_beans_sharpa, x_anything_sharpa, and mobile
+store demos) take one damped least-squares IK step a control step from the arm's *measured* joints and link pose.
 The measured joints carry the PD tracking error, contact pushes and the solver's noise, so every step's command
 re-jumps by them: the arms twitch even on straight waypoints, and a filter on the commands then slows the loop down.
 With command-state IK the arm's state is the last joint command the expert sent; the link pose and Jacobian come
@@ -172,16 +172,31 @@ def _ik(self, point, rot_t, smooth=False):
     rb = base_r.as_matrix()
     jac = np.r_[rb @ jac_b[:3], rb @ jac_b[3:]]
     jac = np.r_[jac[:3] - np.cross(r, jac[3:].T).T, 0.3 * jac[3:]]
-    lim = sd.as_np(self.key.data.soft_joint_pos_limits[0, self.cols]).reshape(-1, 2) + [0.025, -0.025]
+    from scripts.dexhands import human_limits as _hl
+
+    raw_lim = sd.as_np(self.key.data.soft_joint_pos_limits[0, self.cols]).reshape(-1, 2)
+    lim = _hl.intersect_arm_limits(
+        raw_lim,
+        joint_names=_hl.arm_joint_names_from_arm(self),
+        arm_key=self.arm_key,
+        margin=0.025,
+    )
+    jnames = _hl.arm_joint_names_from_arm(self)
+    side = _hl.infer_arm_side(joint_names=jnames, arm_key=self.arm_key)
     if smooth:
-        return np.clip(q + sd.plus_dls(jac, err, q, lim), lim[:, 0], lim[:, 1])
-    dq = jac.T @ np.linalg.solve(jac @ jac.T + 0.02**2 * np.eye(6), err)
-    jac[:, (q + dq <= lim[:, 0]) & (dq < 0) | (q + dq >= lim[:, 1]) & (dq > 0)] = 0.0
-    pinv = jac.T @ np.linalg.inv(jac @ jac.T + 0.02**2 * np.eye(6))
-    step = pinv @ err
-    if self.rest is not None:
-        step += (np.eye(len(q)) - pinv @ jac) @ (self.REST_GAIN * (self.rest - q))
-    return np.clip(q + step, lim[:, 0], lim[:, 1])
+        q_out = np.clip(q + sd.plus_dls(jac, err, q, lim), lim[:, 0], lim[:, 1])
+    else:
+        dq = jac.T @ np.linalg.solve(jac @ jac.T + 0.02**2 * np.eye(6), err)
+        jac[:, (q + dq <= lim[:, 0]) & (dq < 0) | (q + dq >= lim[:, 1]) & (dq > 0)] = 0.0
+        pinv = jac.T @ np.linalg.inv(jac @ jac.T + 0.02**2 * np.eye(6))
+        step = pinv @ err
+        if self.rest is not None:
+            step += (np.eye(len(q)) - pinv @ jac) @ (self.REST_GAIN * (self.rest - q))
+        q_out = np.clip(q + step, lim[:, 0], lim[:, 1])
+    if side is not None and len(q_out) == 7:
+        q_out = np.clip(q_out + _hl.torso_repulsion_dq(q_out, side), lim[:, 0], lim[:, 1])
+        q_out = _hl.project_arm_clear_of_torso(q_out, side, lim)
+    return q_out
 
 
 def _correct(arm):

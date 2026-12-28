@@ -26,6 +26,7 @@ Needs pxr (usd-core is enough).
 """
 
 import argparse
+import colorsys
 import json
 from pathlib import Path
 import sys
@@ -246,7 +247,7 @@ def convert(root, manifest):
     return {"revision": REVISION, "converted": done, "failed": failed}
 
 
-# names: colour from the render (median of the pixels away from the floor), nearest of these
+# names: colour from the render (median of the pixels away from the floor), classified in HSV space first
 COLOURS = {
     "white": ((235, 235, 235), "白色"),
     "light grey": ((185, 185, 185), "浅灰色"),
@@ -255,6 +256,13 @@ COLOURS = {
     "brown": ((110, 70, 40), "棕色"),
     "wooden": ((175, 125, 75), "木色"),
     "beige": ((215, 195, 160), "米色"),
+    "red": ((190, 40, 40), "红色"),
+    "orange": ((230, 130, 40), "橙色"),
+    "yellow": ((230, 205, 60), "黄色"),
+    "green": ((70, 150, 70), "绿色"),
+    "blue": ((50, 90, 180), "蓝色"),
+    "purple": ((120, 60, 150), "紫色"),
+    "pink": ((230, 150, 170), "粉色"),
 }
 KIND_NAMES = {  # (category en, zh), (first name en, zh)
     "Microwave": (("appliance", "电器"), ("microwave", "微波炉")),
@@ -263,6 +271,68 @@ KIND_NAMES = {  # (category en, zh), (first name en, zh)
 }
 COUNT_EN = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
 COUNT_ZH = {1: "单", 2: "双", 3: "三", 4: "四", 5: "五", 6: "六"}
+
+
+def classify_rgb(rgb):
+    """Classify an RGB triple in [0, 255] via HSV saturation + value before hue so achromatic greys/whites/blacks
+    never snap to brown/beige/wooden in RGB Euclidean space (e.g. (80, 80, 80) -> 'grey', not 'brown')."""
+    r, g, b = (max(0.0, min(255.0, float(x))) / 255.0 for x in rgb)
+    h_frac, s, v = colorsys.rgb_to_hsv(r, g, b)
+    h = h_frac * 360.0
+
+    # 1. Achromatic gate: very dark pixels or low-saturation pixels stay strictly in black / grey / light grey / white.
+    if v < 0.24:
+        return "black"
+    is_warm_beige = v >= 0.78 and 15.0 <= h <= 55.0 and s >= 0.14
+    if (s < 0.16 or (s < 0.20 and v < 0.50)) and not is_warm_beige:
+        if v < 155.0 / 255.0:
+            return "grey"
+        if v < 210.0 / 255.0:
+            return "light grey"
+        return "white"
+
+    # 2. Chromatic classification by hue (degrees in [0, 360)), value, and saturation.
+    if h >= 345.0 or h < 8.0:
+        if v < 0.40:
+            return "brown"
+        if s < 0.45 and v >= 0.62:
+            return "pink"
+        return "red"
+    if h < 15.0:
+        if v < 0.50:
+            return "brown"
+        if s < 0.40 and v >= 0.68:
+            return "beige"
+        return "red"
+    if h < 45.0:
+        if v < 0.48:
+            return "brown"
+        if v >= 0.78 and s < 0.52:
+            return "beige"
+        if v >= 0.82:
+            return "orange" if h < 34.0 else "yellow"
+        if s >= 0.68 and v >= 0.60 and h < 34.0:
+            return "orange"
+        if s >= 0.60 and v >= 0.72 and h >= 34.0:
+            return "yellow"
+        if v >= 0.55 and s >= 0.28:
+            return "wooden"
+        if v >= 0.68:
+            return "beige"
+        return "brown"
+    if h < 70.0:
+        if v < 0.42:
+            return "brown"
+        if s < 0.25 and v >= 0.72:
+            return "beige"
+        return "yellow"
+    if h < 165.0:
+        return "green"
+    if h < 255.0:
+        return "blue"
+    if h < 315.0:
+        return "purple"
+    return "pink" if v >= 0.50 else "purple"
 
 
 def colour_of(png):
@@ -275,7 +345,7 @@ def colour_of(png):
     if len(obj) < 100:
         obj = rgb
     c = np.median(obj, axis=0)
-    return min(COLOURS, key=lambda k: float(((np.array(COLOURS[k][0]) - c) ** 2).sum()))
+    return classify_rgb(c)
 
 
 def openings(joints):
@@ -355,7 +425,7 @@ def main():
         print(f"{extract(args.tars, args.out)} files -> {args.out}")
     elif args.command == "select":
         result = select(args.source)
-        args.manifest.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n")
+        articulated.write_json(args.manifest, result)
         print(f"chosen={len(result['chosen'])}, dropped={len(result['dropped'])}")
     elif args.command == "names":
         keep = json.loads(args.keep.read_text()) if args.keep else None
@@ -364,7 +434,7 @@ def main():
     else:
         result = convert(args.root, json.loads(args.manifest.read_text()))
         out = args.root / "partnet_conversion.json"
-        out.write_text(json.dumps(result, indent=1) + "\n")
+        articulated.write_json(out, result)
         print(f"converted={len(result['converted'])}, failed={len(result['failed'])} -> {out}")
 
 

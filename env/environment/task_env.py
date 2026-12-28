@@ -1,10 +1,7 @@
 """TaskEnv of the process's simulation backend (env/sim_backend.py); every task inherits it from here."""
 
-from env import sim_backend
+from env.backends.registry import get_task_env_class
 
-if sim_backend.current() == sim_backend.MUJOCO:
-    from env.backends.mujoco.task_env import MujocoTaskEnv as TaskEnv
-else:
-    from env.environment.isaac_task_env import TaskEnv
+TaskEnv = get_task_env_class()
 
 __all__ = ["TaskEnv"]

@@ -1,0 +1,16 @@
+# Fast preview camera profile for water tasks: omits unused cam_head_right and scales render resolution
+# to 0.6x (384x288, 2.8x fewer RTX pixels) while preserving exact pinhole FOV & framing.
+resolution_scale: 0.6
+annotator:
+  common:
+    enabled: true
+    rgb_capture: {type: rgb, device: cpu}
+  cam_head:
+    enabled: true
+    rgb_capture: {type: rgb, device: cpu}
+cam_third:
+  camera:
+    type: Gemini_345Lg
+    mesh: pinhole
+    pos: [0.65, -0.32, 1.2]
+    ori: [0.4666, 0.3108, 0.459, 0.6892]

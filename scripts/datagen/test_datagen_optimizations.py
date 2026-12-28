@@ -1,5 +1,5 @@
 """CPU unit tests for Track B X-Anything datagen optimizations:
-1. --no-video / OPENFLYWHEEL_NO_VIDEO=1 video recording disable in eval_env.py
+1. --no-video / OFW_NO_VIDEO=1 video recording disable in eval_env.py
 2. Skipping full image HDF5 for rejected episodes (+ .npz privileged state) and valid_jpeg() validation
 3. Flock-protected dynamic layout_id claiming (LayoutPool, ClaimingSeedManager, run_batch.dynamic_queue)
 """
@@ -86,15 +86,15 @@ class NoVideoTests(unittest.TestCase):
     def test_is_video_disabled_respects_cfg_and_env(self):
         eval_env = _import_eval_env_stubbed()
         with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("OPENFLYWHEEL_NO_VIDEO", None)
+            os.environ.pop("OFW_NO_VIDEO", None)
             self.assertFalse(eval_env.is_video_disabled({}))
             self.assertTrue(eval_env.is_video_disabled({"no_video": True}))
             self.assertFalse(eval_env.is_video_disabled({"no_video": False}))
         for truthy in ("1", "true", "TRUE", "yes", "on"):
-            with patch.dict(os.environ, {"OPENFLYWHEEL_NO_VIDEO": truthy}):
+            with patch.dict(os.environ, {"OFW_NO_VIDEO": truthy}):
                 self.assertTrue(eval_env.is_video_disabled({}))
         for falsy in ("0", "false", "no", ""):
-            with patch.dict(os.environ, {"OPENFLYWHEEL_NO_VIDEO": falsy}):
+            with patch.dict(os.environ, {"OFW_NO_VIDEO": falsy}):
                 self.assertFalse(eval_env.is_video_disabled({}))
 
 
@@ -293,11 +293,34 @@ class LayoutPoolTests(unittest.TestCase):
         self.assertFalse(run_batch.should_retry_dynamic(False, 0, hang_count=0, crash_count=0, max_tries=3))
 
     def test_main_fatal_restart_helpers_release_claimed_seeds(self):
-        src = (ROOT / "src" / "eval_client" / "main.py").read_text()
-        for fn_name in ("def _restart_or_exit(", "def _exit_for_shell_restart("):
-            start = src.index(fn_name)
-            body = src[start : start + 800]
-            self.assertIn("_release_claimed_seeds(env)", body, f"{fn_name} must release claims before exit/execv")
+        # Execute the shutdown paths without loading Kit's module-level launcher.
+        import ast
+
+        tree = ast.parse((ROOT / "src/eval_client/main.py").read_text())
+        hooks = {
+            "_is_datagen_worker",
+            "_finish_worker_output",
+            "_release_claimed_seeds",
+            "_restart_or_exit",
+            "_exit_for_shell_restart",
+        }
+        tree.body = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name in hooks]
+        ns = dict(os=os, sys=sys, MAX_INPROC_RESTARTS=1)
+        exec(compile(tree, "main.py", "exec"), ns)
+        for name, args in [("_restart_or_exit", [None, "fatal"]), ("_exit_for_shell_restart", ["fatal"])]:
+            events = []
+
+            def disk_full():
+                events.append("flush")
+                raise OSError("disk full")
+
+            env = SimpleNamespace(
+                finish_episode_writes=disk_full,
+                seed_manager=SimpleNamespace(release_current=lambda: events.append("release")),
+            )
+            with self.assertRaisesRegex(OSError, "disk full"):
+                ns[name](env, *args)
+            self.assertEqual(events, ["flush", "release"])
 
 
 class SetupScenePreRenderTests(unittest.TestCase):
@@ -425,9 +448,20 @@ class StallBreakExpertTests(unittest.TestCase):
             ("g1d_put_anything_in", "v6"),
             ("g1d_sort_anything", "v2"),
         ]:
+            # A pinned vN describes its recorded sources, not today's shared motion helpers.
             entry = experts.resolve(task, ver, manifest=m)
-            self.assertEqual(entry["version"], ver)
-            self.assertTrue(entry.get("sources"), f"{task} {ver} missing recorded sources")
+            try:
+                rec = experts.record(task, ver, manifest=m, read=experts.reader(entry["commit"]))
+            except experts.ExpertError:
+                self.skipTest(f"pinned commit {entry['commit'][:8]} not in public git history")
+            self.assertEqual(rec["drift"], [], f"{task} {ver} drifted: {rec['drift']}")
+        # Verify scripted_demo.py, place_v43.py, sort_v43.py were not modified in place
+        read_head = experts.reader("HEAD")
+        read_work = experts.reader(None)
+        self.assertEqual(
+            experts.digest(read_work("scripts/g1d/scripted_demo.py")),
+            experts.digest(read_head("scripts/g1d/scripted_demo.py")),
+        )
         # Earlier v5/v1 entries must still resolve cleanly from experts.json
         for task, ver in [("g1d_place_anything", "v5"), ("g1d_put_anything_in", "v5"), ("g1d_sort_anything", "v1")]:
             entry = experts.resolve(task, ver, manifest=m)

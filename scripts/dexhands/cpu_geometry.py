@@ -19,6 +19,11 @@ from scipy.spatial import ConvexHull
 from scripts.dexhands import kinematics as dex_kin
 from scripts.dexhands.hand_registry import DexHandSpec, get_dexhand_spec
 
+try:
+    from src import ofw_native as _ofw_native
+except Exception:  # pragma: no cover - optional native extension
+    _ofw_native = None
+
 
 def _normalize_T(T: np.ndarray | None) -> np.ndarray:
     if T is None:
@@ -51,6 +56,9 @@ def _points_to_triangles_dist(points: np.ndarray, tris: np.ndarray) -> tuple[np.
     n = len(pts)
     if len(tris) == 0:
         return np.full(n, np.inf, dtype=np.float64), np.zeros((n, 3), dtype=np.float64)
+
+    if _ofw_native is not None and _ofw_native.HAS_NATIVE_KIN_GEOM:
+        return _ofw_native.points_to_triangles_dist(pts, tris)
 
     a = tris[:, 0, :]  # [F, 3]
     b = tris[:, 1, :]
@@ -811,25 +819,42 @@ class CpuHandKinematics:
         self.robot_dir: Path = self.spec.resolved_robot_dir(require_meshes=False)
         self.urdf_path: Path = self.robot_dir / "robot.urdf"
         self.urdf_root: ET.Element = ET.parse(self.urdf_path).getroot()
+        self._compiled_urdf: dex_kin.CompiledURDF = dex_kin.compile_urdf(self.urdf_root)
+        self._link_elements_cache: dict[str, ET.Element] = {
+            el.attrib["name"]: el for el in self.urdf_root.findall("link") if el.attrib.get("name")
+        }
         self.joint_limits: dict[str, dict[str, tuple[str, ...]]] = {}
         self._collision_cache: dict[tuple[str, bool], list[LinkGeomEntry]] = {}
         self._visual_hull_cache: dict[str, ConvexHullGeom] = {}
-        self._rest_tf: dict[str, np.ndarray] = dex_kin.fk(self.urdf_root, {})
+        self._rest_tf: dict[str, np.ndarray] = self._compiled_urdf.fk({})
 
     def rest_transforms(self) -> dict[str, np.ndarray]:
         return self._rest_tf
 
     def fk(self, qpos: dict[str, float] | None = None, T_root_world: np.ndarray | None = None) -> dict[str, np.ndarray]:
-        """Return ``{link_name: 4x4 transform}`` using ``kinematics.py:fk()`` (respecting mimic joints)."""
-        supplied = {str(k): float(v) for k, v in (qpos or {}).items()}
-        tf = dex_kin.fk(self.urdf_root, supplied)
-        if T_root_world is None:
-            return tf
-        Tw = _normalize_T(T_root_world)
-        return {link: Tw @ T for link, T in tf.items()}
+        """Return ``{link_name: 4x4 transform}`` using precompiled native/NumPy FK (respecting mimic joints)."""
+        Tw = None if T_root_world is None else _normalize_T(T_root_world)
+        return self._compiled_urdf.fk(qpos, t_root=Tw)
+
+    def fk_batch(
+        self,
+        qpos_batch: np.ndarray | list[dict[str, float]],
+        T_root_world: np.ndarray | None = None,
+    ) -> np.ndarray:
+        """Evaluate batch FK returning ``(B, num_links, 4, 4)`` transforms without GIL."""
+        if isinstance(qpos_batch, np.ndarray):
+            qb = qpos_batch
+        else:
+            qb = (
+                np.stack([self._compiled_urdf.pack_q(q) for q in qpos_batch], axis=0)
+                if qpos_batch
+                else np.zeros((0, self._compiled_urdf.num_active), dtype=np.float64)
+            )
+        Tw = None if T_root_world is None else np.asarray(T_root_world, dtype=np.float64)
+        return self._compiled_urdf.fk_batch(qb, t_root=Tw)
 
     def link_elements(self) -> dict[str, ET.Element]:
-        return {el.attrib["name"]: el for el in self.urdf_root.findall("link") if el.attrib.get("name")}
+        return self._link_elements_cache
 
     def link_visual_hull(self, link_name: str) -> ConvexHullGeom | None:
         if link_name in self._visual_hull_cache:

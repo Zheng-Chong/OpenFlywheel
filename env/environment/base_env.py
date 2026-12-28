@@ -1,4 +1,4 @@
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import carb
 import gymnasium as gym
@@ -16,87 +16,22 @@ except ImportError:  # Isaac Sim 6
 from env import sim_backend
 from env.environment.isaac.isaac_rl_env import IsaacRLEnv
 from env.environment.seed_config import SeedConfigMixin
+from env.environment.sim_config import (
+    DEFAULT_FREQUENCY_SETTINGS,
+    DEFAULT_NEWTON_CONFIG as DEFAULT_NEWTON_CONFIG,
+    DEFAULT_NEWTON_SOLVER_CONFIG as DEFAULT_NEWTON_SOLVER_CONFIG,
+    DEFAULT_PHYSX_CONFIG,
+    DEFAULT_RENDER_CONFIG,
+    DEFAULT_SIM_DEVICE,
+    DEFAULT_USE_FABRIC,
+    RENDER_KEYS as _RENDER_KEYS,
+    apply_physx_settings as _apply_physx_settings,
+    resolve_newton_cfg_args,
+    resolve_sim_section as _resolve_sim_section,
+)
 
-DEFAULT_SIM_DEVICE = "cpu"
-DEFAULT_USE_FABRIC = False
-
-DEFAULT_PHYSX_CONFIG = {
-    "solver_type": 1,
-    "min_position_iteration_count": 1,
-    "max_position_iteration_count": 255,
-    "min_velocity_iteration_count": 0,
-    "max_velocity_iteration_count": 255,
-    "enable_ccd": False,
-    "enable_stabilization": False,
-    "enable_enhanced_determinism": False,
-    "bounce_threshold_velocity": 0.5,
-    "friction_offset_threshold": 0.04,
-    "friction_correlation_distance": 0.025,
-    "gpu_max_rigid_contact_count": 8388608,
-    "gpu_max_rigid_patch_count": 163840,
-    "gpu_found_lost_pairs_capacity": 2097152,
-    "gpu_found_lost_aggregate_pairs_capacity": 33554432,
-    "gpu_total_aggregate_pairs_capacity": 2097152,
-    "gpu_collision_stack_size": 100000000,
-    "gpu_heap_capacity": 67108864,
-    "gpu_temp_buffer_capacity": 16777216,
-    "gpu_max_num_partitions": 8,
-    "gpu_max_soft_body_contacts": 1048576,
-    "gpu_max_particle_contacts": 1048576,
-}
-
-DEFAULT_RENDER_CONFIG = {
-    "enable_translucency": True,
-    "enable_reflections": True,
-    "enable_global_illumination": True,
-    "antialiasing_mode": "DLAA",
-    "enable_dlssg": None,
-    "enable_dl_denoiser": None,
-    "dlss_mode": 2,
-    "enable_direct_lighting": None,
-    "samples_per_pixel": None,
-    "enable_shadows": None,
-    "enable_ambient_occlusion": None,
-    "rendering_mode": "quality",
-    "carb_settings": None,
-}
-
-DEFAULT_NEWTON_CONFIG = {
-    "num_substeps": 2,
-}
-
-# grasping needs elliptic cones with a high impratio; mesh-heavy scenes need far more contact slots than the default
-DEFAULT_NEWTON_SOLVER_CONFIG = {
-    "integrator": "implicitfast",
-    "cone": "elliptic",
-    # MuJoCo-Warp has no noslip pass: soft friction lets a pinched 1.5 cm half-cylinder creep out of the pads. Stiff
-    # friction (impratio 1000) and multi-point convex contacts hold it best (env/backends/README.md).
-    "impratio": 1000.0,
-    "enable_multiccd": True,
-    "njmax": 4000,
-    "nconmax": 2000,
-}
-
-DEFAULT_FREQUENCY_SETTINGS = {
-    "/app/runLoops/main/rateLimitFrequency": 125,
-}
-
-_RENDER_KEYS = tuple(k for k in DEFAULT_RENDER_CONFIG if k != "carb_settings")
-
-
-def _resolve_sim_section(defaults, overrides):
-    merged = dict(defaults)
-    if overrides is None:
-        return merged
-    if isinstance(overrides, DictConfig):
-        overrides = OmegaConf.to_container(overrides, resolve=True)
-    merged.update(dict(overrides))
-    return merged
-
-
-def _apply_physx_settings(physx_cfg, config):
-    for key, value in config.items():
-        setattr(physx_cfg, key, value)
+if TYPE_CHECKING:
+    from env.backends.contracts import SimBackend
 
 
 def _apply_render_settings(render_cfg, render_config, frequency_settings):
@@ -173,26 +108,14 @@ def _newton_physics_cfg(config, dt):
     `steel` (needs an IsaacLab with SteelSolverCfg). `newton:` of the sim config sets NewtonCfg fields,
     `newton.solver` MuJoCo-Warp's, `newton.steel` Steel's and `newton.shape` the default contact (NewtonShapeCfg);
     `newton.device` is read by BaseEnv."""
-    import os
-
     from isaaclab_newton.physics import NewtonCfg, NewtonShapeCfg
 
-    config = {**DEFAULT_NEWTON_CONFIG, **config}
-    config.pop("device", None)
-    solver, steel = config.pop("solver", None) or {}, config.pop("steel", None) or {}
-    if os.environ.get("ROBODOJO_NEWTON_SOLVER", config.pop("solver_type", "mujoco_warp")) == "steel":
+    solver_type, solver, shape, newton_kwargs = resolve_newton_cfg_args(config, dt)
+    if solver_type == "steel":
         from isaaclab_newton.physics import SteelSolverCfg as solver_cfg
-
-        solver = steel
     else:
         from isaaclab_newton.physics import MJWarpSolverCfg as solver_cfg
-
-        solver = {**DEFAULT_NEWTON_SOLVER_CONFIG, **solver}
-    # MuJoCo's default contact (timeconst 0.02 s) settles millimetres deep and lets 2 mm cards sink through the
-    # table; a critically damped timeconst of two solver steps, as in env/backends/mujoco/world.py, holds them.
-    timeconst = 2 * dt / config["num_substeps"]
-    shape = {"ke": 1 / timeconst**2, "kd": 2 / timeconst, **(config.pop("shape", None) or {})}
-    return NewtonCfg(solver_cfg=solver_cfg(**solver), default_shape_cfg=NewtonShapeCfg(**shape), **config)
+    return NewtonCfg(solver_cfg=solver_cfg(**solver), default_shape_cfg=NewtonShapeCfg(**shape), **newton_kwargs)
 
 
 class BaseEnv(SeedConfigMixin, gym.Env):
@@ -205,7 +128,7 @@ class BaseEnv(SeedConfigMixin, gym.Env):
         self.app = app
         self.config = config
         self.device = self.config.get("device", DEFAULT_SIM_DEVICE)
-        if sim_backend.current() == sim_backend.ISAACLAB_NEWTON:
+        if sim_backend.uses_newton():
             self.device = (self.config.get("newton") or {}).get("device", self.device)
         self.use_fabric = self.config.get("use_fabric", DEFAULT_USE_FABRIC)
         self._seed_list: list[int] | None = None
@@ -285,7 +208,7 @@ class BaseEnv(SeedConfigMixin, gym.Env):
             self.config.get("frequency_settings"),
         )
 
-        newton = sim_backend.current() == sim_backend.ISAACLAB_NEWTON
+        newton = sim_backend.uses_newton()
         if hasattr(self.sim_cfg.sim, "render"):
             if newton:
                 raise RuntimeError("the isaaclab_newton backend needs IsaacLab 3 (Isaac Sim 6); this is IsaacLab 2")
@@ -320,7 +243,7 @@ class BaseEnv(SeedConfigMixin, gym.Env):
         Setup the physics for the simulation.
         This function will be called after simulation context is created
         """
-        if sim_backend.current() == sim_backend.ISAACLAB_NEWTON:
+        if sim_backend.uses_newton():
             return
         # enable cpu garment and deformable
         self.physics_interface = acquire_physx_interface()
@@ -371,3 +294,7 @@ class BaseEnv(SeedConfigMixin, gym.Env):
 
     def _post_setup_scene(self, sim: IsaacRLEnv):
         pass
+
+
+if TYPE_CHECKING:
+    _base_env_contract_check: type[SimBackend] = BaseEnv

@@ -1,4 +1,4 @@
-# Wholebody (waist + lift, fixed base, 19-dim g1d_wb19) env config for G1-D tabletop workspace.
+# Wholebody (waist + lift, fixed base, 19-dim g1d_wb19) env config for 办公室 (real_scene1_office).
 config_name: g1d
 
 config:
@@ -17,7 +17,7 @@ observation:
   vision:
     cameras: [cam_head, cam_left_wrist, cam_right_wrist]  # rendered cameras; the rest are skipped
     approximate_depth: false
-    depth: false
+    depth: true
     intrinsic_matrix: false
     extrinsic_matrix: false
     shape: true

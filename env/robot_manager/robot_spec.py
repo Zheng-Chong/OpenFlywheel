@@ -1,10 +1,12 @@
 """Robot physics shared by the simulation backends, without simulator imports.
 
-A robot config module (env/robot_manager/robot_config/<name>.py) builds the IsaacLab ArticulationCfg from it; the MuJoCo
-backend builds its model from the same spec (env/backends/mujoco/robots.py), so both drive the joints alike.
+A robot config module (env/robot_manager/robot_config/<name>.py) builds the IsaacLab ArticulationCfg from it; the MuJoCo,
+Genesis, and future backends build their models from the same spec (env/robot_manager/robot_config/specs.py), so every
+backend drives the joints alike.
 """
 
 from dataclasses import dataclass, field, fields, replace
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -12,18 +14,19 @@ class ActuatorGroup:
     """Joint-space PD drive of the joints matching `joint_names_expr` (IsaacLab ImplicitActuatorCfg fields)."""
 
     joint_names_expr: list[str]
-    stiffness: float
-    damping: float
-    effort_limit_sim: float | None = None
-    velocity_limit_sim: float | None = None
+    stiffness: float | None
+    damping: float | None
+    effort_limit_sim: float | dict[str, float] | None = None
+    velocity_limit_sim: float | dict[str, float] | None = None
     armature: float | None = None
+    actuator_type: str = "implicit"  # "implicit" | "ideal_pd"
 
     def replace(self, **changes):
         return replace(self, **changes)
 
     def as_kwargs(self):
-        """Fields for ImplicitActuatorCfg; unset optional fields are left to its defaults."""
-        values = {f.name: getattr(self, f.name) for f in fields(self)}
+        """Fields for ImplicitActuatorCfg; unset optional fields and backend-neutral metadata are omitted."""
+        values = {f.name: getattr(self, f.name) for f in fields(self) if f.name != "actuator_type"}
         return {k: v for k, v in values.items() if v is not None}
 
 
@@ -40,6 +43,11 @@ class RobotSpec:
     hidden_visuals: list[str] = field(default_factory=list)  # regexes on URDF <visual name>: not rendered
     # {link name regex: PreviewSurface fields (diffuse_color, metallic, roughness)} replacing the URDF colours
     link_finishes: dict[str, dict] = field(default_factory=dict)
+    # Optional dexterous-hand / multi-backend extensions (pure data, zero simulator imports)
+    mimic_joints: dict[str, dict[str, Any]] = field(default_factory=dict)
+    contact_links: list[str] = field(default_factory=list)
+    query_frame_masses: dict[str, float] = field(default_factory=dict)
+    extra_metadata: dict[str, Any] = field(default_factory=dict)
 
     def replace(self, **changes):
         return replace(self, **changes)

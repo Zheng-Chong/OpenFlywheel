@@ -31,7 +31,7 @@ Pipeline subcommands:
   convert  Flatten, reparent, bake negative scales, rewrite textures/paths, author physics -> `object.usd`.
   ready    Stamp `check_object.py` results into `metadata.json` (`runtime_ready`).
 
-Needs `pxr` (`usd-core` or `isaac-sim python` with `SimulationApp` fallback) only for `survey` and `convert`.
+Needs `pxr` (`usd-core` or `ofw-sim python` with `SimulationApp` fallback) only for `survey` and `convert`.
 CPU unit tests: `scripts/objects/test_molmospaces_objaverse.py`.
 """
 
@@ -56,10 +56,12 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import articulated  # noqa: E402
+import fix_objaverse_materials as obja_mat  # noqa: E402
 import molmospaces_thor as thor  # noqa: E402
+import usd_import_common as common  # noqa: E402
 
 SCRIPT = "scripts/objects/molmospaces_objaverse.py"
-VERSION = 1
+VERSION = 2
 
 REPO = "allenai/molmospaces"
 SUBPATH = "isaac/objects/objaverse/20260128"
@@ -588,8 +590,7 @@ MODIFIER_BILINGUAL_MAP: tuple[tuple[str, str, str], ...] = (
 
 
 def hf_endpoint(endpoint: str | None = None) -> str:
-    raw = endpoint or os.environ.get("HF_ENDPOINT") or DEFAULT_HF_ENDPOINT
-    return raw.rstrip("/")
+    return common.hf_endpoint(endpoint, default=DEFAULT_HF_ENDPOINT)
 
 
 def canonical_url() -> str:
@@ -652,26 +653,12 @@ def _read_shard_bytes(
     endpoint: str | None = None,
 ) -> bytes:
     """Read a `.tar.zst` slice from local `shards/NNNNN.tar` if present, else HTTP Range GET."""
-    shard_id = int(arrow_entry.get("shard_id", 0))
-    offset = int(arrow_entry["offset"])
-    size = int(arrow_entry["size"])
-    if offset < 0 or size <= 0:
-        raise ValueError(f"invalid byte range for {arrow_entry.get('path')}: offset={offset}, size={size}")
-
-    local_shard = Path(sources_dir) / "shards" / f"{shard_id:05d}.tar"
-    if local_shard.is_file() and local_shard.stat().st_size >= offset + size:
-        with local_shard.open("rb") as fh:
-            fh.seek(offset)
-            return fh.read(size)
-
-    shard_rel = f"shards/{shard_id:05d}.tar"
-    url = resolve_molmo_url(shard_rel, subpath=subpath, revision=revision, endpoint=endpoint)
-    data, _ = thor.http_get(url, headers={"Range": f"bytes={offset}-{offset + size - 1}"})
-    if len(data) != size:
-        if len(data) >= offset + size:
-            return data[offset : offset + size]
-        raise ValueError(f"short Range response for {arrow_entry.get('path')}: got {len(data)} bytes, expected {size}")
-    return data
+    return common.read_shard_slice(
+        sources_dir,
+        arrow_entry,
+        lambda rel: resolve_molmo_url(rel, subpath=subpath, revision=revision, endpoint=endpoint),
+        get_fn=thor.http_get,
+    )
 
 
 def fetch_molmo_indices(
@@ -1301,6 +1288,11 @@ def survey(
             dropped.append({"id": entry["id"], "asset_id": aid, "reason": "no_colliders"})
             continue
 
+        tex_stats = obja_mat.inspect_object_textures(usda.parent)
+        if tex_stats and all(t["is_all_black"] for t in tex_stats):
+            dropped.append({"id": entry["id"], "asset_id": aid, "reason": "all_black_texture"})
+            continue
+
         cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_, UsdGeom.Tokens.render])
         root = stage.GetDefaultPrim()
         bound = articulated._bound(cache, root) if root else None
@@ -1350,6 +1342,7 @@ def adapt_rigid(
     max_mass: float = DEFAULT_MAX_MASS_KG,
     min_mass: float = DEFAULT_MIN_MASS_KG,
     usd_format: str = "usdc",
+    reject_all_black_textures: bool = True,
 ) -> dict:
     """Adapt a MolmoSpaces Objaverse `.usda` into a RoboDojo `RigidObject` (`object.usd`)."""
     import numpy as np
@@ -1371,6 +1364,10 @@ def adapt_rigid(
     flat = src_stage.Flatten()
     _, (rels_rewritten, conns_rewritten) = thor._reparent_geometry_to_root(flat, src_facts["root"])
     copied_textures = thor._copy_and_rewrite_textures(flat, source_usda, target_dir)
+    if reject_all_black_textures and copied_textures:
+        tex_stats = obja_mat.inspect_object_textures(target_dir)
+        if tex_stats and all(t["is_all_black"] for t in tex_stats):
+            raise ValueError("all_black_texture: all diffuse textures on disk are [0, 0, 0]")
 
     stage = Usd.Stage.Open(flat)
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
@@ -1386,7 +1383,8 @@ def adapt_rigid(
 
     if root.HasAPI(UsdPhysics.ArticulationRootAPI):
         root.RemoveAPI(UsdPhysics.ArticulationRootAPI)
-    root.RemoveAppliedSchema("PhysxArticulationAPI")
+    if root.HasAppliedSchema("PhysxArticulationAPI"):
+        root.RemoveAppliedSchema("PhysxArticulationAPI")
     if root.HasAttribute(articulated.SCRIPT_ATTR) and root.GetAttribute(articulated.SCRIPT_ATTR).Get():
         root.GetAttribute(articulated.SCRIPT_ATTR).Block()
 
@@ -1395,18 +1393,33 @@ def adapt_rigid(
             continue
         if prim.HasAPI(UsdPhysics.RigidBodyAPI):
             prim.RemoveAPI(UsdPhysics.RigidBodyAPI)
-        prim.RemoveAppliedSchema("PhysxRigidBodyAPI")
+        if prim.HasAppliedSchema("PhysxRigidBodyAPI"):
+            prim.RemoveAppliedSchema("PhysxRigidBodyAPI")
         if prim.HasAPI(UsdPhysics.MassAPI):
             prim.RemoveAPI(UsdPhysics.MassAPI)
         if prim.HasAPI(UsdPhysics.ArticulationRootAPI):
             prim.RemoveAPI(UsdPhysics.ArticulationRootAPI)
-        prim.RemoveAppliedSchema("PhysxArticulationAPI")
+        if prim.HasAppliedSchema("PhysxArticulationAPI"):
+            prim.RemoveAppliedSchema("PhysxArticulationAPI")
         if prim.IsA(UsdPhysics.Joint) or prim.GetTypeName() in articulated.LIGHT_TYPES:
             prim.SetActive(False)
         if prim.HasAttribute(articulated.SCRIPT_ATTR) and prim.GetAttribute(articulated.SCRIPT_ATTR).Get():
             prim.GetAttribute(articulated.SCRIPT_ATTR).Block()
         if prim.HasAPI(UsdShade.MaterialBindingAPI):
-            UsdShade.MaterialBindingAPI(prim).UnbindDirectBinding(materialPurpose="physics")
+            mb = UsdShade.MaterialBindingAPI(prim)
+            if mb.GetDirectBinding(materialPurpose="physics").GetMaterialPath():
+                mb.UnbindDirectBinding(materialPurpose="physics")
+
+    material_upgrade = obja_mat.upgrade_stage_materials(
+        stage,
+        root,
+        asset_dir=target_dir,
+        Gf_mod=Gf,
+        Sdf_mod=Sdf,
+        Usd_mod=Usd,
+        UsdGeom_mod=UsdGeom,
+        UsdShade_mod=UsdShade,
+    )
 
     unit = src_facts["meters_per_unit"] * scale
     root_xf = UsdGeom.Xformable(root)
@@ -1499,6 +1512,7 @@ def adapt_rigid(
             "bounds_kg": [min_mass, max_mass],
         },
         "negative_scales_baked": negative_scales_baked,
+        "material_upgrade": material_upgrade,
         "rewritten_paths": {"relationships": rels_rewritten, "connections": conns_rewritten},
         "textures": copied_textures,
     }
@@ -1589,6 +1603,7 @@ def convert_one(
             "script": SCRIPT,
             "version": VERSION,
             "negative_scales_baked": facts["negative_scales_baked"],
+            "material_upgrade": facts.get("material_upgrade"),
             "rewritten_paths": facts["rewritten_paths"],
             "textures": facts["textures"],
             "mass": facts["mass_info"],

@@ -34,6 +34,10 @@ ignore/
 env_cfg/arx_x5_rsi_*.yml
 env_cfg/camera/rsi_*.yml
 
+# Native C++17 build outputs (rebuilt via scripts/build_native.sh)
+src/ofw_native/_ofw_kin_geom*.so
+src/ofw_native/bin/
+
 # Editor / agent scratch (never committed)
 .cursor/
 .claude/

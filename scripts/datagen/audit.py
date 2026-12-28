@@ -10,7 +10,6 @@ without them. Episodes whose commands exceed the real arm's limits are listed; -
 """
 
 import argparse
-import hashlib
 import importlib
 import json
 from pathlib import Path
@@ -20,7 +19,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from scripts.datagen import imaging_quality  # noqa: E402
+from scripts.datagen import _common, depth_video, imaging_quality  # noqa: E402
 from scripts.datagen.export import layout_key  # noqa: E402
 
 BINS = 20
@@ -33,14 +32,24 @@ def check_episode(path, quality, plugin, *, check_imaging=False, imaging_opts=No
     from scripts.datagen import motion  # needs scipy; rsi_release.py imports this module in the lerobot env
 
     n = quality["frames"]
+    s_keys = list(quality["state_keys"])
+    a_keys = list(quality.get("action_keys") or s_keys)
     data = {"state": {}, "action": {}}
     with h5py.File(path, "r") as f:
-        for key in quality["state_keys"]:
-            for group in data:
-                rows = data[group][key] = f[f"{group}/{key}s"][()]
-                assert rows.shape[0] == n and np.isfinite(rows).all(), (path, group, key)
+        for key in s_keys:
+            rows = data["state"][key] = f[f"state/{key}s"][()]
+            assert rows.shape[0] == n and np.isfinite(rows).all(), (path, "state", key)
+        for key in a_keys:
+            rows = data["action"][key] = f[f"action/{key}s"][()]
+            assert rows.shape[0] == n and np.isfinite(rows).all(), (path, "action", key)
         for camera in quality["cameras"]:
             assert f[f"vision/{camera}/colors"].shape == (n,), (path, camera)
+        if quality.get("depth"):
+            for dcam in quality["depth"].get("cameras") or ():
+                dmeta = depth_video.inspect_hdf5_depth_dataset(
+                    f[f"vision/{dcam}/depths"], path=path, key=f"vision/{dcam}/depths"
+                )
+                assert dmeta["frames"] == n, (path, "depth", dcam, dmeta["frames"], n)
         privileged = {k: f[f"privileged/{k}"][()] for k in f["privileged"]}
     moved = motion.summarize(
         data["state"], data["action"], quality["fps"], quality["joint_names"], quality.get("joint_limits"), privileged
@@ -118,6 +127,11 @@ def main():
         "--strict-imaging",
         action="store_true",
         help="fail if any episode exhibits severe imaging defects (implies --check-imaging)",
+    )
+    parser.add_argument(
+        "--skip-checksums",
+        action="store_true",
+        help="skip writing sha256.json (used when a downstream stage such as finalize regenerates it)",
     )
     imaging_quality.add_imaging_args(parser)
     args = parser.parse_args()
@@ -222,20 +236,20 @@ def main():
         audit=audit_summary,
     )
     (root / "final_validation.json").write_text(json.dumps(final, indent=2) + "\n")
-    write_checksums(root)
+    if not args.skip_checksums:
+        write_checksums(root)
     print(json.dumps(dict(final, metrics=summary)), flush=True)
 
 
 def sha256(path):
-    with open(path, "rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+    return _common.sha256_file(path)
 
 
 def write_checksums(root):
     """sha256.json over every file of the dataset folder; upload.py verifies the remote copy against it."""
-    files = sorted(p for p in root.rglob("*") if p.is_file() and p.name != "sha256.json")
-    sums = {str(p.relative_to(root)): sha256(p) for p in files}
-    (root / "sha256.json").write_text(json.dumps(sums, indent=2) + "\n")
+    root = Path(root)
+    sums = _common.sha256_tree(root, exclude_names=("sha256.json",))
+    _common.atomic_write_json(root / "sha256.json", sums, indent=2, ensure_ascii=True)
 
 
 if __name__ == "__main__":

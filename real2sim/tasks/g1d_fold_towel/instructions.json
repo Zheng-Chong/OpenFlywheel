@@ -1,0 +1,16 @@
+{
+  "zh": [
+    "把<towel>对折",
+    "把桌上的<towel>对折一下",
+    "把<towel>从靠近你的一边往远处对折",
+    "把<towel>叠成两半，近处的边盖到远处的边上",
+    "两只手捏住<towel>靠近你的两个角，往前对折，叠好后松手"
+  ],
+  "en": [
+    "Fold the <towel> in half.",
+    "Fold the <towel> on the table in half.",
+    "Fold the <towel> in half, away from you.",
+    "Fold the <towel> in half, bringing its near edge onto its far edge.",
+    "Take the two near corners of the <towel>, fold it forward in half and let go."
+  ]
+}

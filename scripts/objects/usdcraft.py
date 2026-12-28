@@ -22,18 +22,16 @@ Pipeline subcommands:
   convert  Flatten, reparent `/Asset/Links/* -> /root/*`, normalize, clamp mass, and write `object.usd` + metadata.
   ready    Stamp `check_articulation.py` / `check_object.py` results into `metadata.json` (`runtime_ready`).
 
-Needs `pxr` (`usd-core` or `isaac-sim python` with `SimulationApp` fallback) only for `survey` and `convert`.
+Needs `pxr` (`usd-core` or `ofw-sim python` with `SimulationApp` fallback) only for `survey` and `convert`.
 CPU unit tests: `scripts/objects/test_usdcraft.py`.
 """
 
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -47,6 +45,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import articulated  # noqa: E402
+import usd_import_common as _uic  # noqa: E402
 
 SCRIPT = "scripts/objects/usdcraft.py"
 VERSION = 1
@@ -148,8 +147,7 @@ FETCH_MARKER = ".fetched"
 
 
 def hf_endpoint(endpoint: str | None = None) -> str:
-    raw = endpoint or os.environ.get("HF_ENDPOINT") or DEFAULT_HF_ENDPOINT
-    return raw.rstrip("/")
+    return _uic.hf_endpoint(endpoint, default=DEFAULT_HF_ENDPOINT)
 
 
 def dataset_url(endpoint: str | None = None) -> str:
@@ -162,15 +160,7 @@ def canonical_url() -> str:
 
 def pxr_modules():
     """Import pxr modules, falling back to headless Isaac SimulationApp when standalone usd-core is absent."""
-    try:
-        from pxr import Usd  # noqa: F401
-    except ImportError:
-        from isaacsim import SimulationApp
-
-        globals()["APP"] = SimulationApp({"headless": True})
-    from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdUtils
-
-    return Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdUtils
+    return _uic.pxr_modules(globals())
 
 
 def http_get(
@@ -183,32 +173,15 @@ def http_get(
     sleep_fn=time.sleep,
 ) -> tuple[bytes, dict[str, str]]:
     """GET `url` with `User-Agent: curl/8.0` and exponential backoff on HTTP 429/5xx and transient network errors."""
-    last_exc: Exception | None = None
-    for attempt in range(attempts):
-        req = urllib.request.Request(url, headers={"User-Agent": user_agent})
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                headers = {k.lower(): v for k, v in resp.headers.items()}
-                return resp.read(), headers
-        except urllib.error.HTTPError as exc:
-            last_exc = exc
-            if exc.code not in RETRYABLE_HTTP_CODES or attempt == attempts - 1:
-                raise
-            retry_after = exc.headers.get("Retry-After") if exc.headers else None
-            delay = backoff * (2**attempt)
-            if retry_after:
-                try:
-                    delay = max(delay, min(float(retry_after), 60.0))
-                except ValueError:
-                    pass
-            sleep_fn(delay)
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            last_exc = exc
-            if attempt == attempts - 1:
-                raise
-            sleep_fn(backoff * (2**attempt))
-    assert last_exc is not None
-    raise last_exc
+    return _uic.http_get(
+        url,
+        attempts=attempts,
+        timeout=timeout,
+        backoff=backoff,
+        user_agent=user_agent,
+        retryable_codes=RETRYABLE_HTTP_CODES,
+        sleep_fn=sleep_fn,
+    )
 
 
 def list_hf_tree(
@@ -219,40 +192,19 @@ def list_hf_tree(
     attempts: int = 6,
 ) -> list[tuple[str, int]]:
     """List `(path, size)` entries under `subpath` from the Hugging Face tree API with pagination and retries."""
-    base = hf_endpoint(endpoint)
-    quoted = f"/{urllib.parse.quote(subpath.strip('/'))}" if subpath.strip("/") else ""
-    url: str | None = f"{base}/api/datasets/{REPO}/tree/{revision}{quoted}?recursive=true&expand=false"
-    out: list[tuple[str, int]] = []
-    while url:
-        body, headers = http_get(url, attempts=attempts)
-        for entry in json.loads(body.decode("utf-8")):
-            if entry.get("type") == "file":
-                out.append((entry["path"], int(entry.get("size") or 0)))
-        link = headers.get("link", "")
-        nxt = [part for part in link.split(",") if 'rel="next"' in part]
-        if nxt:
-            raw_next = nxt[0].split(";")[0].strip(" <>")
-            url = urllib.parse.urljoin(base + "/", raw_next)
-        else:
-            url = None
-    return out
+    return _uic.list_hf_tree(
+        REPO,
+        subpath,
+        revision=revision,
+        endpoint=endpoint,
+        attempts=attempts,
+        quote_safe="/",
+        get_fn=http_get,
+    )
 
 
-def _parse_bool(value: object) -> bool:
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return False
-    return str(value).strip().lower() in {"1", "true", "yes", "y", "t"}
-
-
-def _parse_int(value: object, default: int = 0) -> int:
-    if value is None or value == "":
-        return default
-    try:
-        return int(float(str(value).strip()))
-    except (TypeError, ValueError):
-        return default
+_parse_bool = _uic.parse_bool
+_parse_int = _uic.parse_int
 
 
 def _parse_joint_types(raw: object) -> list[str]:
@@ -404,23 +356,8 @@ def filter_manifest(
     }
 
 
-def _atomic_write_bytes(dest: Path, data: bytes) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(f".{dest.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        tmp.write_bytes(data)
-        os.replace(tmp, dest)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+_atomic_write_bytes = _uic.atomic_write_bytes
+_sha256_file = _uic.sha256_file
 
 
 def fetch_manifest_csv(
@@ -610,59 +547,20 @@ def fetch_packages(
     attempts: int = 6,
 ) -> dict:
     """Download selected USDCraft-10K packages into `out_dir` and write `UPSTREAM.json`."""
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    ok: list[dict] = []
-    failed: list[dict] = []
-
-    if workers <= 1 or len(entries) <= 1:
-        for entry in entries:
-            try:
-                ok.append(fetch_one_package(entry, out_dir, revision=revision, endpoint=endpoint, attempts=attempts))
-            except Exception as exc:
-                failed.append(
-                    {
-                        "object_id": entry.get("object_id", ""),
-                        "path": entry.get("path", ""),
-                        "error": f"{type(exc).__name__}: {exc}",
-                    }
-                )
-    else:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futs = {
-                pool.submit(
-                    fetch_one_package, entry, out_dir, revision=revision, endpoint=endpoint, attempts=attempts
-                ): entry
-                for entry in entries
-            }
-            for fut in as_completed(futs):
-                entry = futs[fut]
-                try:
-                    ok.append(fut.result())
-                except Exception as exc:
-                    failed.append(
-                        {
-                            "object_id": entry.get("object_id", ""),
-                            "path": entry.get("path", ""),
-                            "error": f"{type(exc).__name__}: {exc}",
-                        }
-                    )
-
-    upstream = {
-        "dataset": REPO,
-        "url": canonical_url(),
-        "endpoint": hf_endpoint(endpoint),
-        "revision": revision,
-        "license": LICENSE,
-        "attribution": ATTRIBUTION,
-        "packages_fetched": len(ok),
-        "packages_failed": len(failed),
-    }
-    _atomic_write_bytes(
-        out_dir / "UPSTREAM.json",
-        (json.dumps(upstream, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+    return _uic.fetch_packages(
+        entries,
+        out_dir,
+        fetch_one=fetch_one_package,
+        repo=REPO,
+        canonical_url_str=canonical_url(),
+        license_str=LICENSE,
+        attribution=ATTRIBUTION,
+        error_id_keys=("object_id", "path"),
+        revision=revision,
+        endpoint=endpoint,
+        workers=workers,
+        attempts=attempts,
     )
-    return {"fetched": ok, "failed": failed}
 
 
 def is_fixed_base(category: str, size: list[float] | tuple[float, ...], group: str = "") -> bool:
@@ -675,38 +573,7 @@ def is_fixed_base(category: str, size: list[float] | tuple[float, ...], group: s
     return True
 
 
-def _scale_with_floor(raw: dict[str, float], target: float, floor: float) -> dict[str, float]:
-    """Scale positive weights in `raw` to sum to `target` while keeping every entry >= `floor`."""
-    n = len(raw)
-    if n == 0:
-        return {}
-    if target <= floor * n + 1e-12:
-        return {k: floor for k in raw}
-    total_raw = sum(raw.values())
-    if total_raw <= 0:
-        return {k: target / n for k in raw}
-    vals = {k: v * (target / total_raw) for k, v in raw.items()}
-    # Iteratively pin entries below `floor` and re-scale the remaining headroom.
-    pinned: set[str] = set()
-    while True:
-        newly_pinned = [k for k, v in vals.items() if k not in pinned and v < floor]
-        if not newly_pinned:
-            break
-        for k in newly_pinned:
-            vals[k] = floor
-            pinned.add(k)
-        remaining_keys = [k for k in raw if k not in pinned]
-        if not remaining_keys:
-            break
-        rem_target = target - floor * len(pinned)
-        rem_raw = sum(raw[k] for k in remaining_keys)
-        if rem_target <= 0 or rem_raw <= 0:
-            for k in remaining_keys:
-                vals[k] = floor
-            break
-        for k in remaining_keys:
-            vals[k] = raw[k] * (rem_target / rem_raw)
-    return vals
+_scale_with_floor = _uic.scale_with_floor
 
 
 def clamp_link_masses(
@@ -718,80 +585,23 @@ def clamp_link_masses(
     min_total_mass: float = DEFAULT_MIN_ARTICULATED_MASS_KG,
     min_link_mass: float = MIN_LINK_MASS_KG,
 ) -> tuple[dict[str, float], dict]:
-    """Compute final per-link masses, clamping overly heavy solid-volume masses and filling missing links.
-
-    Guarantees `all(m >= eff_min_link)` and `min_total_mass <= sum(masses.values()) <= max_total_mass`.
-    Returns `(masses_by_path, info_dict)` where `info_dict` records `raw_authored_kg`, `final_kg`, `clamped`, `filled`.
-    """
-    if not links:
-        raise ValueError("no links to assign mass to")
-    if max_total_mass <= 0 or min_total_mass <= 0 or min_total_mass > max_total_mass:
-        raise ValueError(f"invalid mass bounds: [{min_total_mass}, {max_total_mass}]")
-
-    eff_min_link = min(min_link_mass, max_total_mass / len(links))
-    valid_authored = {
-        p: float(m) for p, m in authored_masses.items() if p in links and m is not None and math.isfinite(m) and m > 0
-    }
-    raw_total = sum(valid_authored.values())
-    free = [p for p in links if p not in valid_authored]
-
-    masses: dict[str, float] = {}
-    clamped = False
-    filled = bool(free)
-
-    if not free:
-        target_total = raw_total
-        if raw_total > max_total_mass:
-            target_total = max_total_mass
-            clamped = True
-        elif raw_total < min_total_mass:
-            target_total = min_total_mass
-            clamped = True
-
-        if clamped:
-            masses = _scale_with_floor(valid_authored, target_total, eff_min_link)
-        else:
-            masses = {p: max(eff_min_link, valid_authored[p]) for p in links}
-            if sum(masses.values()) > max_total_mass + 1e-9:
-                masses = _scale_with_floor(valid_authored, max_total_mass, eff_min_link)
-                clamped = True
-    else:
-        # Floor authored links first, then clamp authored subset if it leaves less than `eff_min_link` per free link.
-        min_free_budget = eff_min_link * len(free)
-        max_authored_budget = max(eff_min_link * len(valid_authored), max_total_mass - min_free_budget)
-        floored_authored = {p: max(eff_min_link, m) for p, m in valid_authored.items()}
-        if valid_authored and sum(floored_authored.values()) > max_authored_budget + 1e-9:
-            masses.update(_scale_with_floor(valid_authored, max_authored_budget, eff_min_link))
-            clamped = True
-        else:
-            masses.update(floored_authored)
-
-        authored_sum = sum(masses.values())
-        target_total = min(max(authored_sum + min_free_budget, min_total_mass), max_total_mass)
-        left = max(min_free_budget, target_total - authored_sum)
-        weights = {p: max(float(volumes.get(p, 0.0)), 0.005**3) for p in free}
-        masses.update(_scale_with_floor(weights, left, eff_min_link))
-
-    final_total = sum(masses.values())
-    return masses, {
-        "raw_authored_kg": round(raw_total, 4),
-        "final_kg": round(final_total, 4),
-        "clamped": clamped,
-        "filled_missing_links": filled,
-        "bounds_kg": [round(min_total_mass, 4), round(max_total_mass, 4)],
-    }
+    """Compute final per-link masses, clamping overly heavy solid-volume masses and filling missing links."""
+    return _uic.clamp_link_masses(
+        links,
+        authored_masses,
+        volumes,
+        max_total_mass=max_total_mass,
+        min_total_mass=min_total_mass,
+        min_link_mass=min_link_mass,
+        free_mass_mode="min_budget",
+        filled_key="filled_missing_links",
+        include_min_link=False,
+    )
 
 
 def resolve_collision_free_name(desired: str, used: set[str]) -> str:
     """Pick a collision-free prim name under `/root` when reparenting links."""
-    if desired not in used:
-        return desired
-    candidate = f"link_{desired}"
-    idx = 1
-    while candidate in used:
-        candidate = f"link_{desired}_{idx}"
-        idx += 1
-    return candidate
+    return _uic.resolve_collision_free_name(desired, used, prefix="link_")
 
 
 def decide_articulated(
@@ -1049,221 +859,20 @@ def survey(
 
 
 def _reparent_links_to_root(flat, src_root: str) -> list[tuple[str, str]]:
-    """Promote nested RigidBody links (e.g. `/Asset/Links/<name>`) to direct children of `/root`.
-
-    Uses `Sdf.BatchNamespaceEdit` so USD automatically rewrites all internal joint `body0`/`body1`,
-    material binding, and shader connection paths.
-    """
-    _, Sdf, Usd, UsdGeom, UsdPhysics, _, _ = pxr_modules()
-
-    tmp_stage = Usd.Stage.Open(flat)
-    root_path = Sdf.Path(src_root)
-    root_prim = tmp_stage.GetPrimAtPath(root_path)
-    if not root_prim:
-        raise ValueError(f"missing root prim {src_root}")
-
-    # Collect rigid-body prims that are nested deeper than direct children of `src_root`.
-    nested_links = [
-        p
-        for p in Usd.PrimRange(root_prim)
-        if p.HasAPI(UsdPhysics.RigidBodyAPI) and p.GetPath().GetParentPath() != root_path and p.GetPath() != root_path
-    ]
-
-    # Compute ancestor transforms between `src_root` and each nested link BEFORE mutating any xform ops,
-    # respecting `resetXformStack` so link world poses stay identical after reparenting.
-    anc_transforms: list[tuple[object, object]] = []
-    for link in nested_links:
-        if not UsdGeom.Xformable(link) or UsdGeom.Xformable(link).GetResetXformStack():
-            continue
-        anc_xf = None
-        cur = link.GetParent()
-        chain = []
-        while cur and cur.GetPath() != root_path:
-            if UsdGeom.Xformable(cur):
-                cur_xf = UsdGeom.Xformable(cur)
-                mat = cur_xf.GetLocalTransformation()
-                if not mat.IsIdentity():
-                    chain.append(mat)
-                if cur_xf.GetResetXformStack():
-                    break
-            cur = cur.GetParent()
-        for mat in chain:
-            anc_xf = mat if anc_xf is None else (anc_xf * mat)
-        if anc_xf is not None and not anc_xf.IsIdentity():
-            anc_transforms.append((link, anc_xf))
-
-    for link, anc_xf in anc_transforms:
-        xf = UsdGeom.Xformable(link)
-        ops, reset = xf.GetOrderedXformOps(), xf.GetResetXformStack()
-        op = xf.AddTransformOp(UsdGeom.XformOp.PrecisionDouble, "ofw_reparent")
-        op.Set(anc_xf)
-        xf.SetXformOpOrder([op, *ops], reset)
-
-    moved: list[tuple[str, str]] = []
-    if nested_links:
-        parent_containers = {p.GetPath().GetParentPath() for p in nested_links}
-        # Include ALL current children of `root_prim` (including containers like `Links`) because the
-        # container prim still exists while `BatchNamespaceEdit` executes.
-        used_names = {c.GetName() for c in root_prim.GetChildren()}
-        # Move deepest links first so nested-under-nested rigid bodies stay at valid paths during batch edit.
-        ordered_links = sorted(nested_links, key=lambda p: len(p.GetPath().pathString), reverse=True)
-        edit = Sdf.BatchNamespaceEdit()
-        for link in ordered_links:
-            old_path = link.GetPath()
-            dest_name = resolve_collision_free_name(link.GetName(), used_names)
-            used_names.add(dest_name)
-            new_path = root_path.AppendChild(dest_name)
-            edit.Add(old_path, new_path)
-            moved.append((str(old_path), str(new_path)))
-        if not flat.CanApply(edit):
-            raise ValueError(f"cannot reparent nested links: {moved}")
-        flat.Apply(edit)
-
-        # Remove now-empty container prims (typically `/Asset/Links`).
-        cleanup = Sdf.BatchNamespaceEdit()
-        removed_any = False
-        for container in sorted(parent_containers, key=lambda p: len(str(p)), reverse=True):
-            spec = flat.GetPrimAtPath(container)
-            if spec and not spec.nameChildren:
-                cleanup.Add(container, Sdf.Path.emptyPath)
-                removed_any = True
-        if removed_any and flat.CanApply(cleanup):
-            flat.Apply(cleanup)
-
-    # Rename `/Asset` (or whatever `src_root` is) -> `/root`.
-    if root_path != Sdf.Path("/root"):
-        rename = Sdf.BatchNamespaceEdit()
-        rename.Add(root_path, Sdf.Path("/root"))
-        if not flat.CanApply(rename):
-            raise ValueError(f"cannot rename {root_path} to /root")
-        flat.Apply(rename)
-
-    # Explicitly rewrite RelationshipSpec target paths (e.g. physics:body0/body1, material:binding)
-    # AND AttributeSpec connection paths (e.g. UsdShade material outputs:surface & shader inputs:* connections)
-    # because Sdf.Layer.Apply(BatchNamespaceEdit) in USD 24.x does not always retarget them.
-    remap_pairs: list[tuple[Sdf.Path, Sdf.Path]] = []
-    for old_s, new_s in moved:
-        old_p = Sdf.Path(old_s)
-        new_p = Sdf.Path(new_s)
-        if root_path != Sdf.Path("/root"):
-            new_p = new_p.ReplacePrefix(root_path, Sdf.Path("/root"))
-        remap_pairs.append((old_p, new_p))
-        if root_path != Sdf.Path("/root"):
-            old_under_root = old_p.ReplacePrefix(root_path, Sdf.Path("/root"))
-            if old_under_root != new_p:
-                remap_pairs.append((old_under_root, new_p))
-    if root_path != Sdf.Path("/root"):
-        remap_pairs.append((root_path, Sdf.Path("/root")))
-    remap_pairs.sort(key=lambda pair: len(pair[0].pathString), reverse=True)
-
-    def _remap_path(p):
-        for src_p, dst_p in remap_pairs:
-            if p == src_p or p.HasPrefix(src_p):
-                return p.ReplacePrefix(src_p, dst_p)
-        return p
-
-    def _rewrite_paths(prim_spec):
-        for rel in prim_spec.relationships:
-            targets = list(rel.targetPathList.GetAddedOrExplicitItems())
-            if not targets:
-                continue
-            updated = [_remap_path(t) for t in targets]
-            if updated != targets:
-                rel.targetPathList.ClearEdits()
-                rel.targetPathList.explicitItems = updated
-        for attr in prim_spec.attributes:
-            conns = list(attr.connectionPathList.GetAddedOrExplicitItems())
-            if not conns:
-                continue
-            updated = [_remap_path(c) for c in conns]
-            if updated != conns:
-                attr.connectionPathList.ClearEdits()
-                attr.connectionPathList.explicitItems = updated
-        for child in prim_spec.nameChildren:
-            _rewrite_paths(child)
-
-    for top in flat.rootPrims:
-        _rewrite_paths(top)
-
-    flat.defaultPrim = "root"
-    return moved
+    """Promote nested RigidBody links (e.g. `/Asset/Links/<name>`) to direct children of `/root`."""
+    return _uic.reparent_links_to_root(
+        flat,
+        src_root,
+        promote_links=True,
+        preserve_inherited_materials=False,
+        name_prefix="link_",
+        pxr_fn=pxr_modules,
+    )
 
 
 def _copy_and_rewrite_textures(flat, source_usdc: Path, target_dir: Path) -> list[str]:
     """Copy referenced external textures into `target_dir/textures/` and rewrite `Sdf.AssetPath` to `./textures/...`."""
-    _, Sdf, _, _, _, _, _ = pxr_modules()
-
-    src_dir = source_usdc.parent.resolve()
-    copied: list[str] = []
-    seen_map: dict[Path, str] = {}
-    used_rels: set[str] = set()
-
-    def _rewrite_asset_path(ap):
-        raw = ap.path
-        resolved_str = ap.resolvedPath or ""
-        if not raw and not resolved_str:
-            return ap
-        cand = Path(resolved_str) if resolved_str else (src_dir / raw)
-        if not cand.is_file():
-            alt = src_dir / raw
-            if alt.is_file():
-                cand = alt
-            else:
-                return ap
-        cand = cand.resolve()
-        if cand in seen_map:
-            return Sdf.AssetPath(seen_map[cand])
-        try:
-            rel = cand.relative_to(src_dir)
-        except ValueError:
-            rel = Path("textures") / cand.name
-        if rel.parts[0] != "textures":
-            rel = Path("textures") / rel.name
-        # Disambiguate colliding basenames from different source directories.
-        stem, suffix = rel.stem, rel.suffix
-        idx = 1
-        while rel.as_posix() in used_rels:
-            rel = rel.with_name(f"{stem}_{idx}{suffix}")
-            idx += 1
-        used_rels.add(rel.as_posix())
-        dest = target_dir / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.exists():
-            try:
-                same = dest.samefile(cand)
-            except OSError:
-                same = False
-            if not same:
-                dest.unlink()
-        if not dest.exists():
-            try:
-                os.link(cand, dest)
-            except OSError:
-                shutil.copy2(cand, dest)
-        rel_str = "./" + rel.as_posix()
-        seen_map[cand] = rel_str
-        copied.append(rel.as_posix())
-        return Sdf.AssetPath(rel_str)
-
-    def _visit(prim_spec):
-        for prop in prim_spec.properties:
-            if not isinstance(prop, Sdf.AttributeSpec):
-                continue
-            val = prop.default
-            if isinstance(val, Sdf.AssetPath):
-                new_val = _rewrite_asset_path(val)
-                if new_val != val:
-                    prop.default = new_val
-            elif isinstance(val, Sdf.AssetPathArray):
-                new_arr = Sdf.AssetPathArray([_rewrite_asset_path(x) for x in val])
-                if list(new_arr) != list(val):
-                    prop.default = new_arr
-        for child in prim_spec.nameChildren:
-            _visit(child)
-
-    for top in flat.rootPrims:
-        _visit(top)
-    return sorted(set(copied))
+    return _uic.copy_and_rewrite_textures(flat, source_usdc, target_dir, sanitize_spaces=False, pxr_fn=pxr_modules)
 
 
 def _still_missing_joints(stage, joints: list[dict], facts: dict, masses: dict[str, float], spans: dict) -> None:
@@ -1925,71 +1534,7 @@ def convert(
     }
 
 
-def stamp_ready(
-    out_root: Path,
-    object_id: str,
-    check_dir: Path,
-    *,
-    note: str | None = None,
-) -> tuple[bool, list[str]]:
-    """Record `check_articulation.py` or `check_object.py` result in `metadata.json` and set `runtime_ready`."""
-    target = Path(out_root) / "Assets/Object/RoboDojo" / object_id
-    if not (target / "metadata.json").is_file():
-        # Also allow `out_root` to point directly at `Assets/Object/RoboDojo`.
-        target = Path(out_root) / object_id
-    meta_path = target / "metadata.json"
-    if not meta_path.is_file():
-        return False, ["missing_metadata"]
-
-    meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    parts = object_id.strip("/").split("/")
-    kind, category, index = parts[-3], parts[-2], parts[-1]
-    check_file = Path(check_dir) / kind / category / index / "preview" / "check.json"
-    if not check_file.is_file():
-        meta.setdefault("adapter", {})["validation"] = {"passed": False, "why": ["not_checked"], "note": note}
-        meta["runtime_ready"] = False
-        meta.setdefault("source", {})["runtime_validated"] = False
-        articulated.write_json(meta_path, meta)
-        return False, ["not_checked"]
-
-    check = json.loads(check_file.read_text(encoding="utf-8"))
-    if kind == "Articulation":
-        passed = bool(check.get("pass"))
-        if passed:
-            why = []
-        else:
-            why = list(articulated.failure_reasons(check))
-            if check.get("checks", {}).get("rest") == "fail" and "rest" not in why:
-                why = sorted(set(why + ["rest"]))
-            if not why:
-                why = ["unknown"]
-        validation = {
-            "check_articulation": {
-                "pass": passed,
-                "checks": check.get("checks", {}),
-                "checked_at": check.get("checked_at"),
-            },
-            "passed": passed,
-            "why": why,
-            "note": note,
-        }
-    else:
-        passed = check.get("settle") == "pass"
-        why = [] if passed else ["settle"]
-        validation = {
-            "check_object": {
-                k: check.get(k) for k in ("settle", "tilt_deg", "z_m", "expect_z_m", "checked_at") if k in check
-            },
-            "passed": passed,
-            "why": why,
-            "note": note,
-        }
-
-    meta.setdefault("adapter", {})["validation"] = validation
-    meta["runtime_ready"] = passed
-    meta.setdefault("source", {})["runtime_validated"] = passed
-    articulated.write_json(meta_path, meta)
-    return passed, why
+stamp_ready = _uic.stamp_ready
 
 
 def main(argv: list[str] | None = None) -> int:

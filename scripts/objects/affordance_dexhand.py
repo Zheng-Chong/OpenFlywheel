@@ -160,6 +160,7 @@ class TriangleMeshGeom(PrimitiveGeom):
     _vert_tree: Any = field(init=False, repr=False)
     _center_tree: Any = field(init=False, repr=False)
     _cached_samples: np.ndarray = field(init=False, repr=False)
+    _bvh: Any = field(init=False, repr=False)
 
     def __init__(
         self,
@@ -206,6 +207,16 @@ class TriangleMeshGeom(PrimitiveGeom):
             center_tree = None
             s_pts = np.zeros((0, 3), dtype=np.float64)
 
+        bvh_handle = None
+        if len(tris) > 0:
+            try:
+                from src import ofw_native as _ofw_native
+
+                if _ofw_native.HAS_NATIVE_KIN_GEOM:
+                    bvh_handle = _ofw_native.bvh_build(tris, tri_normals)
+            except Exception:
+                bvh_handle = None
+
         object.__setattr__(self, "vertices", verts)
         object.__setattr__(self, "faces", faces)
         object.__setattr__(self, "tris", tris)
@@ -218,6 +229,7 @@ class TriangleMeshGeom(PrimitiveGeom):
         object.__setattr__(self, "_vert_tree", vert_tree)
         object.__setattr__(self, "_center_tree", center_tree)
         object.__setattr__(self, "_cached_samples", s_pts)
+        object.__setattr__(self, "_bvh", bvh_handle)
 
     def bounds_radius(self) -> float:
         return self.radius_bound + float(np.linalg.norm(self.center))
@@ -240,6 +252,11 @@ class TriangleMeshGeom(PrimitiveGeom):
                 np.zeros((n, 3), dtype=np.float64),
                 np.zeros((n, 3), dtype=np.float64),
             )
+
+        if self._bvh is not None:
+            from src import ofw_native as _ofw_native
+
+            return _ofw_native.bvh_query(self._bvh, pts)
 
         if len(self.tris) <= 64:
             cand_idx = np.arange(len(self.tris), dtype=np.int64)
@@ -477,7 +494,13 @@ class DexHandKinematics:
         q = np.asarray(qpos, dtype=np.float64).copy()
         if q.shape != (self.spec.dof,):
             raise ValueError(f"Expected qpos shape ({self.spec.dof},) for {self.spec.name}, got {q.shape}")
-        q = np.clip(q, self.lower[side], self.upper[side])
+        from scripts.dexhands import human_limits as _hl
+
+        eff = _hl.apply_human_limits_by_name(
+            self.joints[side],
+            np.column_stack([self.lower[side], self.upper[side]]),
+        )
+        q = np.clip(q, eff[:, 0], eff[:, 1])
         if enforce_mcp_aa and self.spec.mcp_aa_indices:
             lim = self.spec.mcp_aa_safe_limit
             for idx in self.spec.mcp_aa_indices:
@@ -661,8 +684,14 @@ def refit_tripod_pinch_template(
     kin = kin or get_sharpa_kinematics()
     spec = kin.spec
     k_act = spec.pinch_active_joints
-    lo = kin.lower["left"][:k_act].copy()
-    hi = kin.upper["left"][:k_act].copy()
+    from scripts.dexhands import human_limits as _hl
+
+    eff_left = _hl.apply_human_limits_by_name(
+        kin.joints["left"][:k_act],
+        np.column_stack([kin.lower["left"][:k_act], kin.upper["left"][:k_act]]),
+    )
+    lo = eff_left[:, 0].copy()
+    hi = eff_left[:, 1].copy()
     aa_active = tuple(idx for idx in spec.mcp_aa_indices if idx < k_act)
     for aa_idx in aa_active:
         lo[aa_idx] = max(lo[aa_idx], -spec.mcp_aa_safe_limit)
@@ -807,7 +836,10 @@ def _clip_right_qpos(
     eff = hand_cfg.get("effective_active_limits") if spec.mimic_source_priority else None
     lo = np.array([float((eff[j] if eff and j in eff else limits[j])["lower"]) for j in joints], dtype=np.float64)
     hi = np.array([float((eff[j] if eff and j in eff else limits[j])["upper"]) for j in joints], dtype=np.float64)
-    q = np.clip(np.asarray(q_arr, dtype=np.float64).copy(), lo, hi)
+    from scripts.dexhands import human_limits as _hl
+
+    eff_r = _hl.apply_human_limits_by_name(joints, np.column_stack([lo, hi]))
+    q = np.clip(np.asarray(q_arr, dtype=np.float64).copy(), eff_r[:, 0], eff_r[:, 1])
     if spec.mcp_aa_indices:
         lim = spec.mcp_aa_safe_limit
         for idx in spec.mcp_aa_indices:

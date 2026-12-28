@@ -68,8 +68,13 @@ LEROBOT_WB19 = {  # the 19-dim wholebody vector's parts (CONTRACT.md g1d_wb19)
     "waist_joint_state": slice(16, 18),
     "lift_joint_state": slice(18, 19),
 }
+BASE_MOTION_KEYS = ("base_velocity", "base_pose")
+REAL_BASE_VX_MAX = 1.5  # m/s, AgvClient.Move linear limit
+REAL_BASE_VYAW_MAX = 0.6  # rad/s, AgvClient.Move angular limit
 KINDS = {  # violation text -> kind
     "waist rad/s": "waist_speed",
+    "base vx": "base_speed",
+    "base vyaw": "base_speed",
     "m/s": "lift_speed",
     "rad/s": "arm_speed",
     "joint limit": "limit_margin",
@@ -86,8 +91,14 @@ class Probe:
         self.rows = {MANIPULABILITY + a.arm_key: [] for a in self.arms}
 
     def __call__(self, obs):
+        jac_by_key = {}
         for a in self.arms:
-            jac = as_np(link_jacobians(a.key)[0, a.body - 1][:, a.cols]).reshape(6, -1)
+            key_id = id(a.key)
+            jacs = jac_by_key.get(key_id)
+            if jacs is None:
+                jacs = link_jacobians(a.key)
+                jac_by_key[key_id] = jacs
+            jac = as_np(jacs[0, a.body - 1][:, a.cols]).reshape(6, -1)
             self.rows[MANIPULABILITY + a.arm_key].append(np.sqrt(max(np.linalg.det(jac @ jac.T), 0.0)))
         for name, force in (obs.get("gripper_force") or {}).items():
             self.rows.setdefault(GRIP_FORCE + name, []).append(as_np(force))
@@ -139,7 +150,39 @@ def summarize(
     privileged = privileged or {}
     out = dict(arms={}, grippers={}, body={}, manipulability_min={}, grip_force_max={}, violations=[])
     for key in states:
-        state, action = np.asarray(states[key], dtype=float), np.asarray(actions[key], dtype=float)
+        state = np.asarray(states[key], dtype=float)
+        if key == "base_pose":
+            rmin = np.min(state, axis=0)
+            rmax = np.max(state, axis=0)
+            dxy = np.diff(state[:, :2], axis=0) if state.shape[0] > 1 and state.shape[1] >= 2 else np.zeros((0, 2))
+            travel_xy = float(np.linalg.norm(dxy, axis=1).sum()) if dxy.size else 0.0
+            out["body"][key] = dict(
+                range_min=rmin.tolist(),
+                range_max=rmax.tolist(),
+                range_span=(rmax - rmin).tolist(),
+                travel_xy_m=round(travel_xy, 5),
+                final_pose=state[-1].tolist() if state.shape[0] else [],
+            )
+            continue
+        if key == "base_velocity":
+            action = np.asarray(actions[key], dtype=float)
+            cmd_vx = peak(action[:, 0]) if action.ndim == 2 and action.shape[1] >= 1 else 0.0
+            cmd_vyaw = peak(action[:, 1]) if action.ndim == 2 and action.shape[1] >= 2 else 0.0
+            spd_vx = peak(state[:, 0]) if state.ndim == 2 and state.shape[1] >= 1 else 0.0
+            spd_vyaw = peak(state[:, 1]) if state.ndim == 2 and state.shape[1] >= 2 else 0.0
+            m = dict(
+                cmd_vx_max=cmd_vx,
+                cmd_vyaw_max=cmd_vyaw,
+                speed_vx_max=spd_vx,
+                speed_vyaw_max=spd_vyaw,
+            )
+            if cmd_vx > REAL_BASE_VX_MAX + TOL:
+                out["violations"].append(f"{key}: command {cmd_vx:.3f} base vx > {REAL_BASE_VX_MAX}")
+            if cmd_vyaw > REAL_BASE_VYAW_MAX + TOL:
+                out["violations"].append(f"{key}: command {cmd_vyaw:.3f} base vyaw > {REAL_BASE_VYAW_MAX}")
+            out["body"][key] = m
+            continue
+        action = np.asarray(actions[key], dtype=float)
         if key in BODY_KEYS:
             v, a, _ = derivatives(np.vstack([state[:1], action]), fps)
             sv, _, _ = derivatives(state, fps)
@@ -242,6 +285,13 @@ def worst(motion):
         span = lf.get("range_span") or [0.0]
         if span:
             out["motion_lift_span"] = float(span[0])
+    if "base_velocity" in body:
+        bv = body["base_velocity"]
+        out["motion_base_cmd_vx_max"] = float(bv["cmd_vx_max"])
+        out["motion_base_cmd_vyaw_max"] = float(bv["cmd_vyaw_max"])
+    if "base_pose" in body:
+        bp = body["base_pose"]
+        out["motion_base_travel_xy_m"] = float(bp.get("travel_xy_m", 0.0))
     if motion["manipulability_min"]:
         out["motion_manipulability_min"] = min(motion["manipulability_min"].values())
     if motion["grip_force_max"]:

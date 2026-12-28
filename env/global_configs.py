@@ -9,8 +9,10 @@ BENCHMARK = "RoboDojo"
 ASSETS_PATH = os.path.join(ROOT_DIR, "Assets")
 OBJECTS_PATH = os.path.join(ROOT_DIR, f"Assets/Object/{BENCHMARK}")
 # Real2Sim twins built in this fork, block sets built here that are not twins, objects of the FMB benchmark's CAD
-# (scripts/objects/fmb.py), then the benchmark's own objects
-OBJECT_LIBRARIES = ("Real2Sim", "Blocks", "FMB", BENCHMARK)
+# (scripts/objects/fmb.py), the benchmark's own objects, then published Mint and LeartesOffice libraries.
+# Existing ids keep the original Real2Sim → Blocks → FMB → RoboDojo order; Mint and LeartesOffice are searched after
+# those four so a missing id still falls back to Assets/Object/RoboDojo/<id>.
+OBJECT_LIBRARIES = ("Real2Sim", "Blocks", "FMB", BENCHMARK, "Mint", "LeartesOffice")
 ROBOTS_PATH = os.path.join(ROOT_DIR, "Assets/Robots")
 ENV_CONFIG_PATH = os.path.join(ROOT_DIR, "env_cfg")
 

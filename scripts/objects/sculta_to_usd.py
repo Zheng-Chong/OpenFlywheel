@@ -49,7 +49,9 @@ import struct
 import subprocess
 import tempfile
 from typing import Any
+from urllib.parse import unquote
 import uuid
+import zipfile
 
 import numpy as np
 from scipy import ndimage
@@ -105,6 +107,8 @@ class MaterialSpec:
     emissive: tuple[float, float, float] = (0.0, 0.0, 0.0)
     double_sided: bool = False
     mdl_override: str | None = None  # "OmniPBR" | "OmniSurface" | "OmniGlass"
+    base_color_texture: bytes | None = None
+    base_color_ext: str = "png"
 
 
 @dataclass
@@ -332,7 +336,70 @@ def _read_accessor(doc: dict[str, Any], buffers: list[bytes], acc_idx: int) -> n
     return arr
 
 
-def _parse_gltf_material(doc: dict[str, Any], mat_idx: int | None, fallback_name: str) -> MaterialSpec:
+def _extract_gltf_image(
+    doc: dict[str, Any],
+    img_idx: int,
+    buffers: list[bytes],
+    base_dir: Path | None = None,
+) -> tuple[bytes | None, str]:
+    images = doc.get("images") or []
+    if not (0 <= img_idx < len(images)):
+        return None, "png"
+    img = images[img_idx]
+    mime = str(img.get("mimeType") or "").lower()
+    raw: bytes | None = None
+    if "bufferView" in img:
+        bv = doc["bufferViews"][img["bufferView"]]
+        start = int(bv.get("byteOffset", 0))
+        length = int(bv["byteLength"])
+        raw = buffers[bv["buffer"]][start : start + length]
+    elif "uri" in img:
+        uri = str(img["uri"])
+        if uri.startswith("data:"):
+            header, b64 = uri.split(",", 1)
+            if not mime and ";" in header:
+                mime = header[5:].split(";", 1)[0].lower()
+            raw = base64.b64decode(b64)
+        elif base_dir is not None:
+            rel_uri = unquote(uri)
+            cand = base_dir / rel_uri
+            if not cand.is_file():
+                cand = base_dir / uri
+            if cand.is_file():
+                raw = cand.read_bytes()
+                if not mime:
+                    ext_from_uri = cand.suffix.lstrip(".").lower()
+                    if ext_from_uri in ("png", "jpg", "jpeg", "webp"):
+                        mime = f"image/{'jpeg' if ext_from_uri == 'jpg' else ext_from_uri}"
+    if not raw:
+        return None, "png"
+    if "jpeg" in mime or "jpg" in mime or raw.startswith(b"\xff\xd8"):
+        ext = "jpg"
+    elif "webp" in mime or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"):
+        # Convert WebP to PNG so Isaac Sim RTX / OpenImageIO / QuickLook USDZ readers never choke on WebP.
+        try:
+            import io
+
+            from PIL import Image
+
+            buf = io.BytesIO()
+            Image.open(io.BytesIO(raw)).convert("RGBA").save(buf, format="PNG")
+            raw = buf.getvalue()
+            ext = "png"
+        except Exception:
+            ext = "webp"
+    else:
+        ext = "png"
+    return raw, ext
+
+
+def _parse_gltf_material(
+    doc: dict[str, Any],
+    mat_idx: int | None,
+    fallback_name: str,
+    buffers: list[bytes] | None = None,
+    base_dir: Path | None = None,
+) -> MaterialSpec:
     if mat_idx is None:
         return MaterialSpec(name=fallback_name)
     m = doc["materials"][mat_idx]
@@ -341,6 +408,16 @@ def _parse_gltf_material(doc: dict[str, Any], mat_idx: int | None, fallback_name
     ext = m.get("extensions") or {}
     trans = float((ext.get("KHR_materials_transmission") or {}).get("transmissionFactor", 0.0))
     emissive = m.get("emissiveFactor", [0.0, 0.0, 0.0])
+    tex_bytes: bytes | None = None
+    tex_ext = "png"
+    bct = pbr.get("baseColorTexture")
+    if isinstance(bct, dict) and buffers is not None:
+        tex_idx = bct.get("index")
+        textures = doc.get("textures") or []
+        if isinstance(tex_idx, int) and 0 <= tex_idx < len(textures):
+            src_idx = textures[tex_idx].get("source")
+            if isinstance(src_idx, int):
+                tex_bytes, tex_ext = _extract_gltf_image(doc, src_idx, buffers, base_dir=base_dir)
     return MaterialSpec(
         name=_sanitize_prim_name(m.get("name") or fallback_name, fallback_name),
         rgb=(float(base[0]), float(base[1]), float(base[2])),
@@ -350,6 +427,8 @@ def _parse_gltf_material(doc: dict[str, Any], mat_idx: int | None, fallback_name
         transmission=trans,
         emissive=(float(emissive[0]), float(emissive[1]), float(emissive[2])),
         double_sided=bool(m.get("doubleSided", False)),
+        base_color_texture=tex_bytes,
+        base_color_ext=tex_ext,
     )
 
 
@@ -374,6 +453,37 @@ def load_glb(path: Path, *, primary_part: str | None = None) -> dict[str, PartMe
 
     raw_parts: list[PartMesh] = []
     seen_names: dict[str, int] = {}
+    mat_idx_to_spec: dict[int, MaterialSpec] = {}
+    used_mat_names: set[str] = set()
+
+    def _resolve_material(mat_idx: int | None, fallback_name: str) -> MaterialSpec:
+        if mat_idx is not None and mat_idx in mat_idx_to_spec:
+            return mat_idx_to_spec[mat_idx]
+        spec = _parse_gltf_material(doc, mat_idx, fallback_name, buffers=buffers, base_dir=path.parent)
+        base = spec.name
+        uniq = base
+        suffix = 1
+        while uniq in used_mat_names:
+            uniq = f"{base}_{suffix}"
+            suffix += 1
+        used_mat_names.add(uniq)
+        if uniq != spec.name:
+            spec = MaterialSpec(
+                name=uniq,
+                rgb=spec.rgb,
+                alpha=spec.alpha,
+                roughness=spec.roughness,
+                metallic=spec.metallic,
+                transmission=spec.transmission,
+                emissive=spec.emissive,
+                double_sided=spec.double_sided,
+                mdl_override=spec.mdl_override,
+                base_color_texture=spec.base_color_texture,
+                base_color_ext=spec.base_color_ext,
+            )
+        if mat_idx is not None:
+            mat_idx_to_spec[mat_idx] = spec
+        return spec
 
     def walk(ni: int, parent: np.ndarray) -> None:
         node = doc["nodes"][ni]
@@ -428,7 +538,7 @@ def load_glb(path: Path, *, primary_part: str | None = None) -> dict[str, PartMe
                 else:
                     seen_names[sanitized] = 0
 
-                mat_spec = _parse_gltf_material(doc, prim.get("material"), f"Mat_{sanitized}")
+                mat_spec = _resolve_material(prim.get("material"), f"Mat_{sanitized}")
                 raw_parts.append(
                     PartMesh(
                         name=sanitized,
@@ -1705,7 +1815,9 @@ def _add_mesh(
     return m
 
 
-def _add_material(stage: Usd.Stage, path: str, mat_spec: MaterialSpec) -> UsdShade.Material:
+def _add_material(
+    stage: Usd.Stage, path: str, mat_spec: MaterialSpec, texture_asset_path: str | None = None
+) -> UsdShade.Material:
     """Author Isaac RTX MDL shader (OmniPBR / OmniSurface / OmniGlass) + UsdPreviewSurface fallback."""
     mdl = mat_spec.mdl_override
     if mdl is None:
@@ -1732,6 +1844,10 @@ def _add_material(stage: Usd.Stage, path: str, mat_spec: MaterialSpec) -> UsdSha
         trans_w = float(np.clip(max(mat_spec.transmission, 1.0 - mat_spec.alpha), 0.1, 0.95))
         sh.CreateInput("diffuse_reflection_weight", Sdf.ValueTypeNames.Float).Set(1.0)
         sh.CreateInput("diffuse_reflection_color", Sdf.ValueTypeNames.Color3f).Set(rgb)
+        if texture_asset_path:
+            sh.CreateInput("diffuse_reflection_color_image", Sdf.ValueTypeNames.Asset).Set(
+                Sdf.AssetPath(texture_asset_path)
+            )
         sh.CreateInput("enable_specular_transmission", Sdf.ValueTypeNames.Bool).Set(True)
         sh.CreateInput("specular_transmission_color", Sdf.ValueTypeNames.Color3f).Set(rgb)
         sh.CreateInput("specular_transmission_weight", Sdf.ValueTypeNames.Float).Set(trans_w)
@@ -1741,6 +1857,9 @@ def _add_material(stage: Usd.Stage, path: str, mat_spec: MaterialSpec) -> UsdSha
         preview_opacity = max(0.25, 1.0 - 0.5 * trans_w)
     else:
         sh.CreateInput("diffuse_color_constant", Sdf.ValueTypeNames.Color3f).Set(rgb)
+        if texture_asset_path:
+            sh.CreateInput("diffuse_texture", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath(texture_asset_path))
+            sh.CreateInput("diffuse_tint", Sdf.ValueTypeNames.Color3f).Set(rgb)
         sh.CreateInput("reflection_roughness_constant", Sdf.ValueTypeNames.Float).Set(float(mat_spec.roughness))
         sh.CreateInput("metallic_constant", Sdf.ValueTypeNames.Float).Set(float(mat_spec.metallic))
         preview_opacity = float(mat_spec.alpha)
@@ -1749,7 +1868,24 @@ def _add_material(stage: Usd.Stage, path: str, mat_spec: MaterialSpec) -> UsdSha
 
     pv = UsdShade.Shader.Define(stage, f"{path}/Preview")
     pv.CreateIdAttr("UsdPreviewSurface")
-    pv.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(rgb)
+    if texture_asset_path:
+        st_reader = UsdShade.Shader.Define(stage, f"{path}/STReader")
+        st_reader.CreateIdAttr("UsdPrimvarReader_float2")
+        st_reader.CreateInput("varname", Sdf.ValueTypeNames.Token).Set("st")
+        uv_tex = UsdShade.Shader.Define(stage, f"{path}/DiffuseTexture")
+        uv_tex.CreateIdAttr("UsdUVTexture")
+        uv_tex.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath(texture_asset_path))
+        uv_tex.CreateInput("sourceColorSpace", Sdf.ValueTypeNames.Token).Set("sRGB")
+        uv_tex.CreateInput("wrapS", Sdf.ValueTypeNames.Token).Set("repeat")
+        uv_tex.CreateInput("wrapT", Sdf.ValueTypeNames.Token).Set("repeat")
+        uv_tex.CreateInput("st", Sdf.ValueTypeNames.Float2).ConnectToSource(
+            st_reader.CreateOutput("result", Sdf.ValueTypeNames.Float2)
+        )
+        pv.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(
+            uv_tex.CreateOutput("rgb", Sdf.ValueTypeNames.Float3)
+        )
+    else:
+        pv.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(rgb)
     pv.CreateInput("opacity", Sdf.ValueTypeNames.Float).Set(float(preview_opacity))
     pv.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(float(mat_spec.roughness))
     pv.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(float(mat_spec.metallic))
@@ -1758,12 +1894,16 @@ def _add_material(stage: Usd.Stage, path: str, mat_spec: MaterialSpec) -> UsdSha
     return mat
 
 
-def write_rigid_usdz(out_usdz: Path, parts: dict[str, PartMesh], hulls: list[np.ndarray]) -> None:
+def write_rigid_usdz(
+    out_usdz: Path, parts: dict[str, PartMesh], hulls: list[np.ndarray], *, allow_open_mesh: bool = False
+) -> None:
     """Write a OpenFlywheel Real2Sim Rigid `object.usdz` stage."""
     out_usdz = Path(out_usdz)
     out_usdz.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
         usdc = Path(td) / "object.usdc"
+        tex_dir = Path(td) / "textures"
+        tex_files: list[tuple[Path, str]] = []
         stage = Usd.Stage.CreateNew(str(usdc))
         UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
         UsdGeom.SetStageMetersPerUnit(stage, 1.0)
@@ -1781,7 +1921,7 @@ def write_rigid_usdz(out_usdz: Path, parts: dict[str, PartMesh], hulls: list[np.
                 tris = tris[:, [0, 2, 1]]
                 vol = -vol
                 flipped_winding = True
-            if vol <= 0:
+            if vol <= 0 and not allow_open_mesh:
                 raise ValueError(f"Visual part {part_name!r} has non-positive signed volume ({vol})")
 
             if pm.normals is not None:
@@ -1820,7 +1960,18 @@ def write_rigid_usdz(out_usdz: Path, parts: dict[str, PartMesh], hulls: list[np.
 
             mat_key = pm.material.name
             if mat_key not in mat_cache:
-                mat_cache[mat_key] = _add_material(stage, f"/root/_materials/{mat_key}", pm.material)
+                tex_rel: str | None = None
+                if pm.material.base_color_texture is not None:
+                    tex_dir.mkdir(parents=True, exist_ok=True)
+                    ext = pm.material.base_color_ext or "png"
+                    tex_name = f"{mat_key}.{ext}"
+                    tex_file = tex_dir / tex_name
+                    tex_file.write_bytes(pm.material.base_color_texture)
+                    tex_rel = f"./textures/{tex_name}"
+                    tex_files.append((tex_file, f"textures/{tex_name}"))
+                mat_cache[mat_key] = _add_material(
+                    stage, f"/root/_materials/{mat_key}", pm.material, texture_asset_path=tex_rel
+                )
             UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(mat_cache[mat_key])
 
         _add_xform(stage, "/root/collision")
@@ -1845,6 +1996,8 @@ def write_rigid_usdz(out_usdz: Path, parts: dict[str, PartMesh], hulls: list[np.
         zip_writer = getattr(Sdf, "ZipFileWriter", None) or Usd.ZipFileWriter
         zw = zip_writer.CreateNew(str(out_usdz))
         zw.AddFile(str(usdc), "object.usdc")
+        for src_path, rel_path in tex_files:
+            zw.AddFile(str(src_path), rel_path)
         zw.Save()
 
 
@@ -1858,7 +2011,7 @@ def parse_spec_dimensions_mm(raw: Any) -> dict[str, float]:
     if isinstance(raw, dict):
         out: dict[str, float] = {}
         for k, v in raw.items():
-            if isinstance(v, (int, float)):
+            if isinstance(v, int | float):
                 out[str(k)] = float(v)
             elif isinstance(v, str):
                 m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*(cm|mm|m)?", v, re.I)
@@ -2088,7 +2241,9 @@ def build_description(uid: str, category: str, ext_m: np.ndarray, spec: dict[str
 
 
 # ---------------------------------------------------------------- Deep disk round-trip validator
-def validate_rigid_asset(asset_dir: Path, *, spec_path: Path | None = None) -> dict[str, Any]:
+def validate_rigid_asset(
+    asset_dir: Path, *, spec_path: Path | None = None, allow_open_mesh: bool = False
+) -> dict[str, Any]:
     """Validate a written `<category>/<index>/` asset directory against OpenFlywheel & check_object.py rules."""
     asset_dir = Path(asset_dir)
     usdz = asset_dir / "object.usdz"
@@ -2136,7 +2291,7 @@ def validate_rigid_asset(asset_dir: Path, *, spec_path: Path | None = None) -> d
                 errors.append(f"Visual mesh {path_str} has no bound material")
             if counts and all(c == 3 for c in counts):
                 tris = indices.reshape(-1, 3)
-                if signed_volume(pts, tris) <= 0:
+                if not allow_open_mesh and signed_volume(pts, tris) <= 0:
                     errors.append(f"Visual mesh {path_str} has non-positive signed volume")
                 visual_meshes.append((path_str, pts, tris))
             else:
@@ -2163,6 +2318,23 @@ def validate_rigid_asset(asset_dir: Path, *, spec_path: Path | None = None) -> d
 
     if not collider_meshes:
         errors.append("No collision hulls under /root/collision/")
+
+    # Verify every relative texture path authored on shaders exists inside the USDZ archive.
+    if usdz.suffix.lower() == ".usdz":
+        with zipfile.ZipFile(usdz, "r") as zf:
+            usdz_members = {m.lstrip("./") for m in zf.namelist()}
+        for prim in stage.Traverse():
+            if not prim.IsA(UsdShade.Shader):
+                continue
+            for attr_name in ("inputs:diffuse_texture", "inputs:diffuse_reflection_color_image", "inputs:file"):
+                attr = prim.GetAttribute(attr_name)
+                if not attr or not attr.IsValid():
+                    continue
+                val = attr.Get()
+                if isinstance(val, Sdf.AssetPath) and val.path:
+                    rel = val.path.lstrip("./")
+                    if not rel.endswith(".mdl") and rel not in usdz_members:
+                        errors.append(f"Shader {prim.GetPath()} references missing USDZ texture: {val.path!r}")
 
     # Centering, flat-bottom plane tolerance & static tipping stability checks.
     stability_margin_mm = None
@@ -2264,6 +2436,202 @@ def validate_rigid_asset(asset_dir: Path, *, spec_path: Path | None = None) -> d
     }
 
 
+def _transform_parts(
+    parts: dict[str, PartMesh],
+    *,
+    target_size_mm: tuple[float, float, float] | float | None = None,
+    yaw_deg: float = 0.0,
+) -> dict[str, PartMesh]:
+    """Optionally rotate around Z, scale to target bbox size (mm), and center at bbox origin."""
+    work = parts
+    if abs(float(yaw_deg)) > 1e-6:
+        rad = float(np.radians(yaw_deg))
+        c, s = float(np.cos(rad)), float(np.sin(rad))
+        rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+        work = {
+            k: PartMesh(
+                name=p.name,
+                points=p.points @ rz.T,
+                triangles=p.triangles,
+                normals=(p.normals @ rz.T) if p.normals is not None else None,
+                uv=p.uv,
+                material=p.material,
+            )
+            for k, p in work.items()
+        }
+
+    every = np.vstack([p.points for p in work.values()])
+    lo, hi = every.min(axis=0), every.max(axis=0)
+    center = 0.5 * (lo + hi)
+    ext = np.maximum(hi - lo, 1e-9)
+
+    scale_vec = np.ones(3, dtype=np.float64)
+    if target_size_mm is not None:
+        if isinstance(target_size_mm, int | float):
+            tgt = float(target_size_mm) / 1000.0
+            if tgt <= 0:
+                raise ValueError(f"target_size_mm must be positive, got {target_size_mm}")
+            scale_vec[:] = tgt / float(ext.max())
+        else:
+            tgt_m = np.asarray(target_size_mm, dtype=np.float64) / 1000.0
+            if tgt_m.shape != (3,) or np.any(tgt_m <= 0):
+                raise ValueError(f"target_size_mm must be 3 positive numbers, got {target_size_mm!r}")
+            scale_vec = tgt_m / ext
+
+    inv_scale = 1.0 / scale_vec
+    out: dict[str, PartMesh] = {}
+    for k, p in work.items():
+        pts = (p.points - center) * scale_vec
+        nrm = p.normals
+        if nrm is not None and not np.allclose(scale_vec, scale_vec[0]):
+            nrm = nrm * inv_scale
+            nrm = nrm / np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+        out[k] = PartMesh(
+            name=p.name,
+            points=pts,
+            triangles=p.triangles,
+            normals=nrm,
+            uv=p.uv,
+            material=p.material,
+        )
+    return out
+
+
+def _finalize_rigid_asset(
+    parts: dict[str, PartMesh],
+    out_root: Path,
+    *,
+    category: str,
+    index: int,
+    spec: dict[str, Any],
+    spec_path: Path | None,
+    mass_kg: float | None,
+    collision_mode: str,
+    floor_z: float | None,
+    floor_thickness: float | None,
+    wall_thickness: float | None,
+    corner_radius: float | None,
+    min_collider_volume_cm3: float,
+    measure_map: dict[str, str] | None,
+    color_parts: list[str] | None,
+    variant_of: str | None,
+    provenance: dict[str, Any],
+    target_size_mm: tuple[float, float, float] | float | None = None,
+    yaw_deg: float = 0.0,
+    allow_open_mesh: bool = False,
+) -> tuple[Path, dict[str, Any]]:
+    centered = _transform_parts(parts, target_size_mm=target_size_mm, yaw_deg=yaw_deg)
+
+    hulls, resolved_mode, hull_stats = build_collision_hulls(
+        centered,
+        mode=collision_mode,
+        floor_z=floor_z,
+        floor_thickness=floor_thickness,
+        wall_thickness=wall_thickness,
+        corner_radius=corner_radius,
+        min_collider_volume_cm3=min_collider_volume_cm3,
+    )
+
+    spec_dims = parse_spec_dimensions_mm(spec.get("dimensions_mm"))
+    measurements_mm = compute_measurements_mm(centered, spec_dims, measure_map=measure_map)
+    if spec_dims:
+        dim_errs = check_measurements_tolerance(measurements_mm, spec_dims)
+        if dim_errs:
+            raise ValueError("Dimension mismatch against spec.json: " + "; ".join(dim_errs))
+
+    if mass_kg is None:
+        mass_kg = float(spec["mass_g"]) / 1000.0 if spec.get("mass_g") else 0.15
+
+    asset_dir = Path(out_root) / category / f"{index:05d}"
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"bzf/rigid/{category}/{index}"))
+
+    write_rigid_usdz(asset_dir / "object.usdz", centered, hulls, allow_open_mesh=allow_open_mesh)
+
+    if color_parts is None and (spec.get("generalization") or {}).get("rt_color"):
+        color_parts = ["model"]
+
+    full_prov = {**provenance, "collision_mode": resolved_mode, "hull_stats": hull_stats}
+    meta = build_metadata(
+        uid,
+        centered,
+        mass_kg,
+        measurements_mm,
+        variant_of=variant_of,
+        color_parts=color_parts,
+        provenance=full_prov,
+    )
+    (asset_dir / "metadata.json").write_text(json.dumps(meta, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    ext_m = np.ptp(np.vstack([p.points for p in centered.values()]), axis=0)
+    desc = build_description(uid, category, ext_m, spec=spec)
+    (asset_dir / "description.json").write_text(json.dumps(desc, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    validation = validate_rigid_asset(asset_dir, spec_path=spec_path, allow_open_mesh=allow_open_mesh)
+    if not validation["ok"]:
+        raise RuntimeError("Post-write USD validation failed: " + "; ".join(validation["errors"]))
+    return asset_dir, {"meta": meta, "validation": validation, "sculta": full_prov}
+
+
+def build_asset_from_glb(
+    glb_path: Path,
+    out_root: Path,
+    *,
+    category: str,
+    index: int = 0,
+    spec_path: Path | None = None,
+    mass_kg: float | None = None,
+    collision_mode: str = "auto",
+    primary_part: str | None = None,
+    floor_z: float | None = None,
+    floor_thickness: float | None = None,
+    wall_thickness: float | None = None,
+    corner_radius: float | None = None,
+    min_collider_volume_cm3: float = 0.1,
+    measure_map: dict[str, str] | None = None,
+    color_parts: list[str] | None = None,
+    variant_of: str | None = None,
+    target_size_mm: tuple[float, float, float] | float | None = None,
+    yaw_deg: float = 0.0,
+    allow_open_mesh: bool = False,
+) -> tuple[Path, dict[str, Any]]:
+    """Convert an existing `.glb`/`.gltf` (e.g. TRELLIS / Hunyuan3D / CAD export) into a validated Rigid USD asset."""
+    glb_path = Path(glb_path)
+    if not glb_path.is_file():
+        raise FileNotFoundError(f"GLB/glTF file not found: {glb_path}")
+    spec: dict[str, Any] = {}
+    if spec_path is not None and Path(spec_path).is_file():
+        spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
+    parts = load_glb(glb_path, primary_part=primary_part)
+    provenance = {
+        "source_glb": str(glb_path),
+        "pipeline": "glb_direct",
+        "textured_parts": [k for k, p in parts.items() if p.material.base_color_texture is not None],
+    }
+    return _finalize_rigid_asset(
+        parts,
+        out_root,
+        category=category,
+        index=index,
+        spec=spec,
+        spec_path=spec_path,
+        mass_kg=mass_kg,
+        collision_mode=collision_mode,
+        floor_z=floor_z,
+        floor_thickness=floor_thickness,
+        wall_thickness=wall_thickness,
+        corner_radius=corner_radius,
+        min_collider_volume_cm3=min_collider_volume_cm3,
+        measure_map=measure_map,
+        color_parts=color_parts,
+        variant_of=variant_of,
+        provenance=provenance,
+        target_size_mm=target_size_mm,
+        yaw_deg=yaw_deg,
+        allow_open_mesh=allow_open_mesh,
+    )
+
+
 # ---------------------------------------------------------------- End-to-end build function
 def build_asset_from_sculta(
     script_path: Path,
@@ -2291,6 +2659,8 @@ def build_asset_from_sculta(
     render_preview: Path | None = None,
     draw_svg: Path | None = None,
     keep_glb: Path | None = None,
+    target_size_mm: tuple[float, float, float] | float | None = None,
+    yaw_deg: float = 0.0,
 ) -> tuple[Path, dict[str, Any]]:
     """Compile a `.sculta` script and write a validated OpenFlywheel Rigid asset directory."""
     spec: dict[str, Any] = {}
@@ -2312,77 +2682,50 @@ def build_asset_from_sculta(
         )
         parts = load_glb(glb_path, primary_part=primary_part)
 
-    # Center entire assembly at bbox center (Z-up metres).
-    every = np.vstack([p.points for p in parts.values()])
-    shift = -(every.min(axis=0) + every.max(axis=0)) / 2.0
-    centered: dict[str, PartMesh] = {
-        k: PartMesh(
-            name=p.name,
-            points=p.points + shift,
-            triangles=p.triangles,
-            normals=p.normals,
-            uv=p.uv,
-            material=p.material,
-        )
-        for k, p in parts.items()
+    provenance = {
+        "source_script": str(Path(script_path)),
+        "sculta_elapsed_ms": sc_run.elapsed_ms,
+        "sculta_findings": sc_run.findings,
+        "sculta_contacts": sc_run.contacts,
     }
-
-    hulls, resolved_mode, hull_stats = build_collision_hulls(
-        centered,
-        mode=collision_mode,
+    return _finalize_rigid_asset(
+        parts,
+        out_root,
+        category=category,
+        index=index,
+        spec=spec,
+        spec_path=spec_path,
+        mass_kg=mass_kg,
+        collision_mode=collision_mode,
         floor_z=floor_z,
         floor_thickness=floor_thickness,
         wall_thickness=wall_thickness,
         corner_radius=corner_radius,
         min_collider_volume_cm3=min_collider_volume_cm3,
-    )
-
-    spec_dims = parse_spec_dimensions_mm(spec.get("dimensions_mm"))
-    measurements_mm = compute_measurements_mm(centered, spec_dims, measure_map=measure_map)
-    if spec_dims:
-        dim_errs = check_measurements_tolerance(measurements_mm, spec_dims)
-        if dim_errs:
-            raise ValueError("Dimension mismatch against spec.json: " + "; ".join(dim_errs))
-
-    if mass_kg is None:
-        mass_kg = float(spec["mass_g"]) / 1000.0 if spec.get("mass_g") else 0.15
-
-    asset_dir = Path(out_root) / category / f"{index:05d}"
-    asset_dir.mkdir(parents=True, exist_ok=True)
-    uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"openflywheel/rigid/{category}/{index}"))
-
-    write_rigid_usdz(asset_dir / "object.usdz", centered, hulls)
-
-    if color_parts is None and (spec.get("generalization") or {}).get("rt_color"):
-        color_parts = ["model"]
-
-    provenance = {
-        "source_script": str(Path(script_path)),
-        "collision_mode": resolved_mode,
-        "hull_stats": hull_stats,
-        "sculta_elapsed_ms": sc_run.elapsed_ms,
-        "sculta_findings": sc_run.findings,
-        "sculta_contacts": sc_run.contacts,
-    }
-    meta = build_metadata(
-        uid,
-        centered,
-        mass_kg,
-        measurements_mm,
-        variant_of=variant_of,
+        measure_map=measure_map,
         color_parts=color_parts,
+        variant_of=variant_of,
         provenance=provenance,
+        target_size_mm=target_size_mm,
+        yaw_deg=yaw_deg,
     )
-    (asset_dir / "metadata.json").write_text(json.dumps(meta, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    ext_m = np.ptp(np.vstack([p.points for p in centered.values()]), axis=0)
-    desc = build_description(uid, category, ext_m, spec=spec)
-    (asset_dir / "description.json").write_text(json.dumps(desc, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    validation = validate_rigid_asset(asset_dir, spec_path=spec_path)
-    if not validation["ok"]:
-        raise RuntimeError("Post-write USD validation failed: " + "; ".join(validation["errors"]))
-    return asset_dir, {"meta": meta, "validation": validation, "sculta": provenance}
+def _parse_target_size_mm(raw: str | None) -> tuple[float, float, float] | float | None:
+    if not raw:
+        return None
+    parts = [s.strip() for s in raw.split(",") if s.strip()]
+    if len(parts) == 1:
+        val = float(parts[0])
+        if val <= 0:
+            raise argparse.ArgumentTypeError(f"--target-size-mm must be positive, got {raw!r}")
+        return val
+    if len(parts) == 3:
+        vals = tuple(float(x) for x in parts)
+        if any(v <= 0 for v in vals):
+            raise argparse.ArgumentTypeError(f"--target-size-mm values must be positive, got {raw!r}")
+        return vals
+    raise argparse.ArgumentTypeError(f"--target-size-mm expects 1 or 3 comma-separated mm values, got {raw!r}")
 
 
 def _parse_measure_map(items: list[str] | None) -> dict[str, str] | None:
@@ -2399,7 +2742,28 @@ def _parse_measure_map(items: list[str] | None) -> dict[str, str] | None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("script", type=Path, help="Input .sculta script (or existing asset dir with --validate-only)")
+    parser.add_argument(
+        "script",
+        type=Path,
+        help="Input .sculta script (or .glb/.gltf with --from-glb, or asset dir with --validate-only)",
+    )
+    parser.add_argument(
+        "--from-glb",
+        action="store_true",
+        help="Treat positional input as an existing .glb/.gltf mesh (skip Sculta CLI; preserves baseColorTexture)",
+    )
+    parser.add_argument(
+        "--target-size-mm",
+        help="Optional metric bbox target in mm: either single max-extent scalar or Lx,Wy,Hz (e.g. 120,120,210)",
+    )
+    parser.add_argument(
+        "--yaw-deg", type=float, default=0.0, help="Optional Z-axis rotation in degrees before centering"
+    )
+    parser.add_argument(
+        "--allow-open-mesh",
+        action="store_true",
+        help="Allow non-watertight/open visual meshes when importing external GLB (--from-glb)",
+    )
     parser.add_argument("--out-root", type=Path, help="Output Rigid root (writes <out-root>/<category>/<index>/)")
     parser.add_argument("--category", help="Object category (e.g. basket, ceramic_cup)")
     parser.add_argument("--index", type=int, default=0, help="5-digit object index (default: 0)")
@@ -2452,7 +2816,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.validate_only:
-        res = validate_rigid_asset(args.script, spec_path=args.spec)
+        res = validate_rigid_asset(args.script, spec_path=args.spec, allow_open_mesh=args.allow_open_mesh)
         if args.json:
             print(json.dumps(res, indent=2, ensure_ascii=False))
         else:
@@ -2463,30 +2827,55 @@ def main(argv: list[str] | None = None) -> int:
     if not args.out_root or not args.category:
         parser.error("--out-root and --category are required unless --validate-only is specified")
 
-    asset_dir, summary = build_asset_from_sculta(
-        args.script,
-        args.out_root,
-        category=args.category,
-        index=args.index,
-        spec_path=args.spec,
-        mass_kg=args.mass_kg,
-        collision_mode=args.collision_mode,
-        primary_part=args.primary_part,
-        floor_z=args.floor_z,
-        floor_thickness=args.floor_thickness,
-        wall_thickness=args.wall_thickness,
-        corner_radius=args.corner_radius,
-        min_collider_volume_cm3=args.min_collider_volume_cm3,
-        measure_map=_parse_measure_map(args.measure_map),
-        variant_of=args.variant_of,
-        sculta_bin=args.sculta_bin,
-        unit=args.unit,
-        strict=not args.no_strict,
-        fail_on_critique=args.fail_on_critique,
-        render_preview=args.render_preview,
-        draw_svg=args.draw_svg,
-        keep_glb=args.keep_glb,
-    )
+    target_size_mm = _parse_target_size_mm(args.target_size_mm)
+    if args.from_glb:
+        asset_dir, summary = build_asset_from_glb(
+            args.script,
+            args.out_root,
+            category=args.category,
+            index=args.index,
+            spec_path=args.spec,
+            mass_kg=args.mass_kg,
+            collision_mode=args.collision_mode,
+            primary_part=args.primary_part,
+            floor_z=args.floor_z,
+            floor_thickness=args.floor_thickness,
+            wall_thickness=args.wall_thickness,
+            corner_radius=args.corner_radius,
+            min_collider_volume_cm3=args.min_collider_volume_cm3,
+            measure_map=_parse_measure_map(args.measure_map),
+            variant_of=args.variant_of,
+            target_size_mm=target_size_mm,
+            yaw_deg=args.yaw_deg,
+            allow_open_mesh=args.allow_open_mesh,
+        )
+    else:
+        asset_dir, summary = build_asset_from_sculta(
+            args.script,
+            args.out_root,
+            category=args.category,
+            index=args.index,
+            spec_path=args.spec,
+            mass_kg=args.mass_kg,
+            collision_mode=args.collision_mode,
+            primary_part=args.primary_part,
+            floor_z=args.floor_z,
+            floor_thickness=args.floor_thickness,
+            wall_thickness=args.wall_thickness,
+            corner_radius=args.corner_radius,
+            min_collider_volume_cm3=args.min_collider_volume_cm3,
+            measure_map=_parse_measure_map(args.measure_map),
+            variant_of=args.variant_of,
+            sculta_bin=args.sculta_bin,
+            unit=args.unit,
+            strict=not args.no_strict,
+            fail_on_critique=args.fail_on_critique,
+            render_preview=args.render_preview,
+            draw_svg=args.draw_svg,
+            keep_glb=args.keep_glb,
+            target_size_mm=target_size_mm,
+            yaw_deg=args.yaw_deg,
+        )
     if args.json:
         print(json.dumps({"asset_dir": str(asset_dir), **summary["validation"]}, indent=2, ensure_ascii=False))
     else:

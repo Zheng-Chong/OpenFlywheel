@@ -197,3 +197,66 @@ def test_ready_stamps_metadata(tmp_path):
 def test_size_check():
     assert P.size_check("oven", [0.6, 0.65, 0.9])["result"] == "pass"
     assert P.size_check("oven", [0.1, 0.1, 0.1])["result"] == "fail"
+
+
+def test_is_articulated_asset_and_make_description():
+    assert P.is_articulated_asset("Articulation/projectsim_oven/00000")
+    assert not P.is_articulated_asset("Rigid/projectsim_angle_bracket_long/00000")
+
+    art_desc = P.make_description("Articulation/projectsim_oven/00000", "u1", "oven", "v01_oven_abc")
+    assert "articulated oven" in art_desc["description"][0].lower()
+
+    rig_desc = P.make_description("Rigid/projectsim_angle_bracket_long/00000", "u2", "angle_bracket_long", "v01")
+    assert "articulated" not in rig_desc["description"][0].lower()
+    assert "rigid" in rig_desc["description"][0].lower()
+
+
+def test_build_rigid_names_fasteners_and_props():
+    import object_names
+
+    bolt = P.build_rigid_names("Rigid/projectsim_hw_bolt_iso4017_m10x1p5_l30_aluminum/00000")
+    assert bolt == {
+        "category": {"en": "hardware", "zh": "五金"},
+        "en": ["hex bolt", "M10 aluminum hex bolt", "ISO 4017 M10x1.5 30mm aluminum hex bolt"],
+        "zh": ["六角螺栓", "M10铝制六角螺栓", "ISO4017标准M10×1.5长30毫米铝制六角螺栓"],
+    }
+
+    nut = P.build_rigid_names("Rigid/projectsim_hw_nut_iso4032_m12x1p75_brass/00000")
+    assert nut["en"][-1] == "ISO 4032 M12x1.75 brass hex nut"
+    assert nut["zh"][-1] == "ISO4032标准M12×1.75黄铜六角螺母"
+
+    washer = P.build_rigid_names("Rigid/projectsim_hw_washer_din125a_m14_stainless_steel/00000")
+    assert washer["en"][-1] == "DIN 125A M14 stainless steel flat washer"
+    assert washer["zh"][-1] == "DIN125A标准M14不锈钢平垫圈"
+
+    bowl1 = P.build_rigid_names(
+        "Rigid/projectsim_bowl_ornate_01/00000",
+        existing={
+            "category": {"en": "tableware", "zh": "餐具"},
+            "en": ["ornate bowl", "articulated ornate bowl", "detailed articulated ornate bowl prop"],
+            "zh": ["雕花碗", "可动雕花碗", "精细可动关节结构雕花碗"],
+        },
+    )
+    bowl2 = P.build_rigid_names(
+        "Rigid/projectsim_bowl_ornate_02/00000",
+        existing={
+            "category": {"en": "tableware", "zh": "餐具"},
+            "en": ["ornate bowl", "articulated ornate bowl", "detailed articulated ornate bowl prop variant 1"],
+            "zh": ["雕花碗", "可动雕花碗", "精细可动关节结构雕花碗款式1"],
+        },
+    )
+    assert bowl1["en"][-1] != bowl2["en"][-1]
+    assert bowl1["zh"][-1] != bowl2["zh"][-1]
+
+    table = {
+        "Rigid/projectsim_hw_bolt_iso4017_m10x1p5_l30_aluminum/00000": bolt,
+        "Rigid/projectsim_hw_nut_iso4032_m12x1p75_brass/00000": nut,
+        "Rigid/projectsim_hw_washer_din125a_m14_stainless_steel/00000": washer,
+        "Rigid/projectsim_bowl_ornate_01/00000": bowl1,
+        "Rigid/projectsim_bowl_ornate_02/00000": bowl2,
+    }
+    for ent in table.values():
+        assert "articulated" not in " ".join(ent["en"]).lower()
+        assert "可动" not in " ".join(ent["zh"])
+        assert "关节" not in " ".join(ent["zh"])
+    assert object_names.problems(table) == []

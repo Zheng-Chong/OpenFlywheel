@@ -160,7 +160,7 @@
         "acceptance": "all_beans_retained_any_target_v2",
         "commit": "1d39c9d0a33fbd080d389d370281299c623d9034",
         "created": "2026-10-21",
-        "summary": "第一版：倒进量杯或马克杯（任一目标），lab场景",
+        "summary": "第一版：倒进量杯或马克杯（任一目标），深圳场景",
         "sources": {
           "scripts/datagen/plugins/g1d_pour_beans_cup_or_mug.py": "18d1b0fb90b8dd985e6fa537f97f8582f3c40a1abb44be9ce25bfe35769337e9",
           "scripts/datagen/plugins/g1d_pour_beans_measuring_cups.py": "58ab082abaa45ae77c61452ecd2ef61d75c35f815055f743a4485c05c20979e3",
@@ -1575,6 +1575,112 @@
           "scripts/objects/place_anything.py": "03a25b5a1fd29a2bdb106c7082f16cfd32ef2e50ec7cb603f2ce54b47a202723",
           "scripts/objects/plastic_mug_shape.py": "44f8998d407afd42157fce5753ec251a3aec5c6b4ac6316a8bb010119e4e78e2",
           "scripts/objects/round_cup_shape.py": "a35ba6721059955fad84ffe5bee8766b74684216d93360ce3a9aaaa4e1e38fa5"
+        }
+      }
+    ],
+    "g1d_pour_beans_real520": [
+      {
+        "version": "v1",
+        "plugin": "g1d_pour_beans_real520",
+        "acceptance": "real520_v2",
+        "commit": "138e3689a938d252a7fc7162ebf828d654ff606c",
+        "created": "2026-11-20",
+        "summary": "第一版：g1d_pour_beans_real520 插件（cup_to_cup_actions 倒半杯参数，按目标杯容量 60% 倒），真机 520 对齐训练布局试采 A 21/22、B–D 20/24",
+        "sources": {
+          "scripts/datagen/plugins/g1d_pour_beans_plus.py": "e4e5332d83fe9a07277493c4cb93fcf83b95a38909d0e497fad84455b3e99cd6",
+          "scripts/datagen/plugins/g1d_pour_beans_real520.py": "70ea2236227dd14510db18564557f94c1b00f904ce1b3adccdd0ab2000ac1d00",
+          "scripts/g1d/build_asset.py": "cb05090e19a6b9c2a7c4325e32ce90afb2c5ec59361c0f52ac1eb32a17759e7a",
+          "scripts/g1d/pick_bucket_alignment.py": "313a21740569710fe9cafa5999c7826f88c1c0d55f491591024ea51ddc949431",
+          "scripts/g1d/pick_bucket_demo.py": "6eed5d7e56e126bb162f1e7d5b1db527c84db3626ff7be147950f4e54a4270b3",
+          "scripts/g1d/scripted_demo.py": "4aa1bdd71c4c921fc54629beb44560acb9926b253b8f0d52e7e7ca7c82c5f5e2",
+          "scripts/objects/block_atomic.py": "3eabd449afdeb2f254b744c864c8a006830f99c9d2a7cb64c268d3b25034ae33",
+          "scripts/objects/block_patterns.py": "b30cee0ee446cab1e10979b19d78c93de0b1e93c53806e04f15ededfc8c02c0e",
+          "scripts/objects/block_sorting.py": "04342fd9b883168ca61afc3a59d81cee3fecfc45d5071647ccfd6475d8f29279",
+          "scripts/objects/cup_handle.py": "192bf4197ecf5fc73dcfa435127793861b753548eba31f7682cb9a092ef1e4a4",
+          "scripts/objects/cup_profile.py": "78d88361fe3e0e487192b72ef92257c31cdb04bb1ea373abbd316e1c03b73040",
+          "scripts/objects/handover_anything.py": "d6617c6833bfb5f0206b7689f26b572446238c31f9941318ae5bd5254506ca6c",
+          "scripts/objects/measuring_cup_shape.py": "174645f262ea7942d0efdf1bd0c4a2215ae8902d84550d7e63f3164fa264fc3e",
+          "scripts/objects/open_anything.py": "8ede89bc518665ed3062192827f939d67eefc56466fe8085ba9f2ae7fb016e21",
+          "scripts/objects/pick_anything.py": "323037cb72c7b9dcf338230feddf550db73a4963e0f7adc1d2e5eabb799da210",
+          "scripts/objects/place_anything.py": "8a59c12a0d7c418cc38ce1ac321de3d39e1c184850452cc4cd4588209bc0710d",
+          "scripts/objects/plastic_mug_shape.py": "44f8998d407afd42157fce5753ec251a3aec5c6b4ac6316a8bb010119e4e78e2",
+          "scripts/objects/round_cup_shape.py": "a35ba6721059955fad84ffe5bee8766b74684216d93360ce3a9aaaa4e1e38fa5"
+        }
+      }
+    ],
+    "g1d_pick_beverage_row": [
+      {
+        "version": "v1",
+        "plugin": "g1d_pick_beverage_row_sharpa",
+        "acceptance": "pick_beverage_row_sharpa_v2",
+        "commit": "d418b96b011338f99916d6508d1148c82ffb235b",
+        "created": "2026-12-11",
+        "summary": "v1: G1-D Sharpa Wave W01 SE lounge Table #1 5-axis 61D wholebody stereo top-pick + bimanual body handover (sprite/pepsi 365g + transparent silver-cap water 550g, speedup v3, chair-safe zero-base-motion)",
+        "sources": {
+          "scripts/datagen/dexhand_policy.py": "3e1c1837eb86913fa8fc33d09d583a5f283e13b6470d87dc83f2261a8400ee84",
+          "scripts/datagen/plugins/g1d_pick_beverage_row_sharpa.py": "772ee2983ad0e401ff8b45aacc0be2d7f90503b8bbaace5c8fba976c27d209a9",
+          "scripts/dexhands/beverage_row_layouts.py": "86a432522b0eb8217af1bbfbbc9b89de88048904b22593e04537bbbccbcee86f",
+          "scripts/dexhands/beverage_row_sharpa.py": "a3ce9a048d89d83edaeb4e63e027498794ef47abf943ebf76187308f6ecaa4f3",
+          "scripts/dexhands/hand_registry.py": "4a5680192f1f77256eecc536cbc66ccc463d1795f12ff3d73684186aa03e9f5a",
+          "scripts/dexhands/pour_beans_sharpa.py": "4a60cef03ed1de962d80d6f4067194288bff3215d754719a7a90be99c80a7b37",
+          "scripts/dexhands/x_anything_sharpa.py": "85178464c6f8681e0249f0d1323f7dab3744c5d870ee1b6c7b0e0482607d7985",
+          "scripts/g1d/build_asset.py": "ba1a9c7bb625d17fc819192701ce95788cac6a77b9caeaed305568146f8a9a01",
+          "scripts/g1d/pick_bucket_alignment.py": "313a21740569710fe9cafa5999c7826f88c1c0d55f491591024ea51ddc949431",
+          "scripts/g1d/pick_bucket_demo.py": "6eed5d7e56e126bb162f1e7d5b1db527c84db3626ff7be147950f4e54a4270b3",
+          "scripts/g1d/scripted_demo.py": "1e28abb77c5b122579e3af5aa208497471b122ccbc1675e35445161c3889f918",
+          "scripts/objects/block_atomic.py": "3eabd449afdeb2f254b744c864c8a006830f99c9d2a7cb64c268d3b25034ae33",
+          "scripts/objects/block_patterns.py": "b30cee0ee446cab1e10979b19d78c93de0b1e93c53806e04f15ededfc8c02c0e",
+          "scripts/objects/block_sorting.py": "04342fd9b883168ca61afc3a59d81cee3fecfc45d5071647ccfd6475d8f29279",
+          "scripts/objects/cup_handle.py": "192bf4197ecf5fc73dcfa435127793861b753548eba31f7682cb9a092ef1e4a4",
+          "scripts/objects/cup_profile.py": "78d88361fe3e0e487192b72ef92257c31cdb04bb1ea373abbd316e1c03b73040",
+          "scripts/objects/handover_anything.py": "f5bd799b8b85e041633e5d7593636108b90c316ac797264f0f644a7048338398",
+          "scripts/objects/measuring_cup_shape.py": "174645f262ea7942d0efdf1bd0c4a2215ae8902d84550d7e63f3164fa264fc3e",
+          "scripts/objects/open_anything.py": "8ede89bc518665ed3062192827f939d67eefc56466fe8085ba9f2ae7fb016e21",
+          "scripts/objects/pick_anything.py": "e7a353f60b1516b5ea31ca8aa5bc549ed0d5b675ec273414fdeb8dcd8a9d6d27",
+          "scripts/objects/place_anything.py": "57c3fb9b2d5dac80c14847d5759103ebc10c5d3f7dbe9b94cf0b3a6b3a449dcf",
+          "scripts/objects/plastic_bottle_shape.py": "696783e737e665dc8be9f08945290e42a5e0186e4a42a60990e6fc9655f297f5",
+          "scripts/objects/plastic_mug_shape.py": "44f8998d407afd42157fce5753ec251a3aec5c6b4ac6316a8bb010119e4e78e2",
+          "scripts/objects/round_cup_shape.py": "a35ba6721059955fad84ffe5bee8766b74684216d93360ce3a9aaaa4e1e38fa5",
+          "scripts/objects/sharpa_x_anything.py": "6a0612cacbf982fcacb4ef8bc2eca7922d0de02ccee605318d1a8907aefecde1"
+        }
+      }
+    ],
+    "g1d_place_beverage": [
+      {
+        "version": "v1",
+        "plugin": "g1d_place_beverage_sharpa",
+        "acceptance": "place_beverage_sharpa_v1",
+        "commit": "d418b96b011338f99916d6508d1148c82ffb235b",
+        "created": "2026-12-11",
+        "summary": "v1: G1-D Sharpa Wave W01 SE lounge Table #2 5-axis 61D wholebody stereo clean-table upright placement (left/right body_side 50:50, radius-scaled release, pose-locked retract, speedup v3, zero-base-motion)",
+        "sources": {
+          "scripts/datagen/dexhand_policy.py": "3e1c1837eb86913fa8fc33d09d583a5f283e13b6470d87dc83f2261a8400ee84",
+          "scripts/datagen/plugins/g1d_pick_beverage_row_sharpa.py": "772ee2983ad0e401ff8b45aacc0be2d7f90503b8bbaace5c8fba976c27d209a9",
+          "scripts/datagen/plugins/g1d_place_beverage_sharpa.py": "09cc696779d440a53e74cd0d168911ebbf2d9902f0b47a55bed32ee202da5d00",
+          "scripts/dexhands/beverage_row_layouts.py": "86a432522b0eb8217af1bbfbbc9b89de88048904b22593e04537bbbccbcee86f",
+          "scripts/dexhands/beverage_row_sharpa.py": "a3ce9a048d89d83edaeb4e63e027498794ef47abf943ebf76187308f6ecaa4f3",
+          "scripts/dexhands/hand_registry.py": "4a5680192f1f77256eecc536cbc66ccc463d1795f12ff3d73684186aa03e9f5a",
+          "scripts/dexhands/place_beverage_sharpa.py": "a49964001f96b5c267c31bf122d7337940402b136286668bf5e5351114627577",
+          "scripts/dexhands/pour_beans_sharpa.py": "4a60cef03ed1de962d80d6f4067194288bff3215d754719a7a90be99c80a7b37",
+          "scripts/dexhands/x_anything_sharpa.py": "85178464c6f8681e0249f0d1323f7dab3744c5d870ee1b6c7b0e0482607d7985",
+          "scripts/g1d/build_asset.py": "ba1a9c7bb625d17fc819192701ce95788cac6a77b9caeaed305568146f8a9a01",
+          "scripts/g1d/pick_bucket_alignment.py": "313a21740569710fe9cafa5999c7826f88c1c0d55f491591024ea51ddc949431",
+          "scripts/g1d/pick_bucket_demo.py": "6eed5d7e56e126bb162f1e7d5b1db527c84db3626ff7be147950f4e54a4270b3",
+          "scripts/g1d/scripted_demo.py": "1e28abb77c5b122579e3af5aa208497471b122ccbc1675e35445161c3889f918",
+          "scripts/objects/block_atomic.py": "3eabd449afdeb2f254b744c864c8a006830f99c9d2a7cb64c268d3b25034ae33",
+          "scripts/objects/block_patterns.py": "b30cee0ee446cab1e10979b19d78c93de0b1e93c53806e04f15ededfc8c02c0e",
+          "scripts/objects/block_sorting.py": "04342fd9b883168ca61afc3a59d81cee3fecfc45d5071647ccfd6475d8f29279",
+          "scripts/objects/cup_handle.py": "192bf4197ecf5fc73dcfa435127793861b753548eba31f7682cb9a092ef1e4a4",
+          "scripts/objects/cup_profile.py": "78d88361fe3e0e487192b72ef92257c31cdb04bb1ea373abbd316e1c03b73040",
+          "scripts/objects/handover_anything.py": "f5bd799b8b85e041633e5d7593636108b90c316ac797264f0f644a7048338398",
+          "scripts/objects/measuring_cup_shape.py": "174645f262ea7942d0efdf1bd0c4a2215ae8902d84550d7e63f3164fa264fc3e",
+          "scripts/objects/open_anything.py": "8ede89bc518665ed3062192827f939d67eefc56466fe8085ba9f2ae7fb016e21",
+          "scripts/objects/pick_anything.py": "e7a353f60b1516b5ea31ca8aa5bc549ed0d5b675ec273414fdeb8dcd8a9d6d27",
+          "scripts/objects/place_anything.py": "57c3fb9b2d5dac80c14847d5759103ebc10c5d3f7dbe9b94cf0b3a6b3a449dcf",
+          "scripts/objects/plastic_bottle_shape.py": "696783e737e665dc8be9f08945290e42a5e0186e4a42a60990e6fc9655f297f5",
+          "scripts/objects/plastic_mug_shape.py": "44f8998d407afd42157fce5753ec251a3aec5c6b4ac6316a8bb010119e4e78e2",
+          "scripts/objects/round_cup_shape.py": "a35ba6721059955fad84ffe5bee8766b74684216d93360ce3a9aaaa4e1e38fa5",
+          "scripts/objects/sharpa_x_anything.py": "6a0612cacbf982fcacb4ef8bc2eca7922d0de02ccee605318d1a8907aefecde1"
         }
       }
     ]

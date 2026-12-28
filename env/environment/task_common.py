@@ -1,9 +1,7 @@
 from typing import Any, List
 
-from omegaconf import OmegaConf, open_dict
-from omegaconf.dictconfig import DictConfig
-
-from env.observation_manager.vision_utils import merge_camera_selections, parse_camera_selection
+from env.environment import task_lifecycle
+from env.lidar_manager.lidar_manager import make_lidar_manager
 from env.robot_manager.control_manager import ControlSeq
 
 
@@ -66,28 +64,15 @@ class TaskEnvCommon:
             self.camera_manager,
             self.device,
         )
-        vision_cfg = OmegaConf.select(config, "eval_cfg.observation.vision")
-        if vision_cfg is not None:
-            depth_sel = parse_camera_selection(vision_cfg.get("depth", None))
-            if vision_cfg.get("approximate_depth", None) is True:
-                depth_sel = merge_camera_selections(depth_sel, True)
-            if depth_sel is not None:
-                self.capture_manager._requested_depth_cameras = depth_sel
+        self.lidar_manager = make_lidar_manager(self.robot_config, self.num_envs)  # None unless asked for
+        depth_sel = task_lifecycle.resolve_depth_camera_selection(config)
+        if depth_sel is not None:
+            self.capture_manager._requested_depth_cameras = depth_sel
 
     @staticmethod
     def _keep_only_cameras(config):
         """Drop cameras not listed in eval_cfg.observation.vision.cameras (all are kept when unset)."""
-        keep = OmegaConf.select(config, "eval_cfg.observation.vision.cameras")
-        if not keep:
-            return
-        cameras = [k for k, v in config.camera.items() if isinstance(v, DictConfig) and "camera" in v]
-        missing = set(keep) - set(cameras)
-        if missing:
-            raise ValueError(f"observation.vision.cameras lists unknown cameras {sorted(missing)}; have {cameras}")
-        with open_dict(config.camera):
-            for name in cameras:
-                if name not in keep:
-                    config.camera.pop(name)
+        task_lifecycle.keep_only_cameras(config)
 
     def _setup_scene(self, sim):
         self.robot_manager.initialize(sim)
@@ -99,49 +84,58 @@ class TaskEnvCommon:
         self.camera_manager.initialize(sim)
         self.capture_manager.initialize(sim)
         self.camera_manager.post_init()
+        if self.lidar_manager:
+            self.lidar_manager.initialize(sim)
 
     def update_seed(self, seed: Any | None = None):
         super().update_seed(seed)
-        if hasattr(self, "scene_manager") and self.scene_manager is not None:
-            self.scene_manager.update_env_seeds(self.env_seeds)
-        if hasattr(self, "robot_manager") and self.robot_manager is not None:
-            self.robot_manager.update_env_seeds(self.env_seeds)
-        if hasattr(self, "camera_manager") and self.camera_manager is not None:
-            self.camera_manager.update_env_seeds(self.env_seeds)
+        task_lifecycle.propagate_env_seeds(
+            self.env_seeds,
+            scene_manager=getattr(self, "scene_manager", None),
+            robot_manager=getattr(self, "robot_manager", None),
+            camera_manager=getattr(self, "camera_manager", None),
+        )
+
+    def _robot_reset_settled(self, pos_tol: float = 1e-3, vel_tol: float = 1e-2) -> bool:
+        """Return True once every arm articulation has reached its joint targets with near-zero velocity."""
+        return task_lifecycle.robot_reset_settled(
+            getattr(self, "robot_manager", None), pos_tol=pos_tol, vel_tol=vel_tol
+        )
 
     def reset(self, seed: Any | None = None, options: dict[str, Any] | None = None):
         super().reset(seed=seed, options=options)
         self.scene_manager.reload_scene()
         self.robot_manager.reset(init_joints=self.layout_init_joints())
-        for _ in range(300):
-            self.sim_step(render=False)
-        self.camera_manager.layout_offsets = self.layout_entries("Camera")
-        self.camera_manager.reset()
-        self.capture_manager.reset()
+        task_lifecycle.settle_robot_after_reset(self.sim_step, self._robot_reset_settled)
+        task_lifecycle.reset_episode_sensors(
+            self.camera_manager,
+            self.capture_manager,
+            lidar_manager=self.lidar_manager,
+            camera_offsets=self.layout_entries("Camera"),
+        )
 
     def sync_granular_visuals(self):
         """Have the renderer draw the granular grains (GranularObject.sync_fabric_visuals); call once the reset is
         done, after any step that reloads or re-poses the scene."""
-        for env_objs in getattr(self.scene_manager, "_fluid_objects", []):
-            for obj in env_objs.values():
-                if hasattr(obj, "sync_fabric_visuals"):
-                    obj.sync_fabric_visuals()
+        task_lifecycle.sync_granular_visuals(self.scene_manager)
 
     def layout_entries(self, key):
         """Per env, its layout's top-level `key` entry, or None."""
-        saved = getattr(self.scene_manager.layout_manager, "saved_layouts", None) or [None] * self.num_envs
-        return [(lay or {}).get(key) for lay in saved]
+        return task_lifecycle.layout_entries(self.scene_manager, self.num_envs, key)
 
     def layout_init_joints(self):
         """Per env, the arm joints its layout starts from (Robot.init_joint_pos), or None."""
-        return [(robot or {}).get("init_joint_pos") for robot in self.layout_entries("Robot")]
+        return task_lifecycle.layout_init_joints(self.scene_manager, self.num_envs)
 
     def step(self, meta_control_list: List[ControlSeq]):
         self.robot_manager.control_robot(meta_control_list=meta_control_list)
 
     def close(self):
-        self.capture_manager.destroy()
-        self.camera_manager.destroy()
-        self.robot_manager.close()
-        self.scene_manager.close()
+        task_lifecycle.close_task_managers(
+            self.robot_manager,
+            self.scene_manager,
+            self.camera_manager,
+            self.capture_manager,
+            lidar_manager=self.lidar_manager,
+        )
         super().close()

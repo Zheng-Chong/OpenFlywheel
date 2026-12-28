@@ -1,0 +1,12 @@
+# Full-precision rigid-body PhysX simulation profile (300 Hz physics, exact 30 Hz control / render, 1 env).
+decimation: 1
+dt: 0.0033333333333333335
+render_interval: 10
+use_fabric: false
+scene:
+  num_envs: 1
+  env_spacing: 7
+physx:
+  gpu_max_num_partitions: 32
+  enable_ccd: true
+  enable_external_forces_every_iteration: true

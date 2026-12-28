@@ -28,12 +28,10 @@ class RewardManager:
     def call_func_parser(self, Func: tuple, env_idx: int) -> float:
         assert len(Func) == 2, "Incorrect Func Length"
         func_name, func_args = Func[0], Func[1]
-        func_args["env_idx"] = env_idx
-
         func = getattr(self.func_parser, func_name, None)
         if func is None or not callable(func):
             raise ValueError(f"Unknown func_name: {func_name}")
-        args = safe_deepcopy_keep_callable(func_args)
+        args = {**func_args, "env_idx": env_idx}
         return func(args)
 
     def reset(self):
@@ -358,6 +356,13 @@ class RewardManager:
         if env_idx_list is None:
             env_idx_list = range(self.num_envs)
 
+        self.func_parser.begin_step_cache()
+        try:
+            self._step_with_cache(env_idx_list)
+        finally:
+            self.func_parser.clear_step_cache()
+
+    def _step_with_cache(self, env_idx_list):
         for env_idx in env_idx_list:
             for query in self.query_list[env_idx]:
                 query_list, aim_num, current_num = query
@@ -421,7 +426,7 @@ class RewardManager:
                         break
 
                 should_trigger = (
-                    trigger_mode == "level"
+                    (trigger_mode == "level" and cur_status)
                     or (trigger_mode == "rising_edge" and cur_status and not pre_status)
                     or (trigger_mode == "falling_edge" and not cur_status and pre_status)
                 )
@@ -465,7 +470,7 @@ class RewardManager:
                         break
 
                 should_trigger = (
-                    trigger_mode == "level"
+                    (trigger_mode == "level" and cur_status)
                     or (trigger_mode == "rising_edge" and cur_status and not pre_status)
                     or (trigger_mode == "falling_edge" and not cur_status and pre_status)
                 )
@@ -527,8 +532,12 @@ class RewardManager:
     def get_reward(self, final_check=True):
         reward_lst = []
         if final_check:
-            self._final_check()
-            self._final_score()
+            self.func_parser.begin_step_cache()
+            try:
+                self._final_check()
+                self._final_score()
+            finally:
+                self.func_parser.clear_step_cache()
         for env_idx in range(self.num_envs):
             if not self.func_parser._check_env_success(env_idx):
                 reward_lst.append(0.0)
@@ -987,6 +996,14 @@ class RewardManager:
     def is_block_near(self, label, xy, tol=0.03):
         return ("is_block_near", {"label": label, "xy": list(xy), "tol": tol})
 
+    def is_towel_folded(self, label="towel"):
+        """Garment `label` folded in half onto its far edge (scripts/objects/towel_fold.py)."""
+        return ("is_towel_folded", {"label": label})
+
+    def is_stain_wiped(self):
+        """The task's stain wiped off the table with the towel (task g1d_wipe_table_towel)."""
+        return ("is_stain_wiped", {})
+
     def is_block_never_lifted(self, label, size, table_z, max_lift=0.015):
         return (
             "is_block_never_lifted",
@@ -1036,6 +1053,10 @@ class RewardManager:
                 "yaw_tol": yaw_tol,
             },
         )
+
+    def is_true(self, fn):
+        """Evaluate a task condition on room state outside layout objects."""
+        return ("is_true", {"fn": fn})
 
     def is_placed_in_receptacle(self, label, receptacle, x_quat0=None):
         """`label` on / in `receptacle` by its layout entry's geometry (scripts/objects/place_anything.py)."""

@@ -1,0 +1,95 @@
+{
+  "name": "g1d_pour_beans_plus_wholebody_v3_decoy",
+  "display_name": "G1-D Pour Beans Plus Whole Body (v3 Decoy, 19D g1d_wb19)",
+  "task": "g1d_pour_beans_plus",
+  "plugin": "g1d_pour_beans_plus_wholebody",
+  "physics_preset": "pour_beans_default",
+  "strata": [
+    {
+      "name": "wholebody_full_gen_l2_side_by_side_decoy",
+      "target": 1200,
+      "candidates": 2400,
+      "allow_held_scene": true,
+      "why": "Whole Body (19D fixed-base waist + lift) Pour Beans Plus: full L2 generalization across all 5 dimensions with verified default pour-beans physics, multi-height tables (0.64-0.98 m), randomized initial lift/waist_pitch postures, 8 large-capacity source cups, 28 curated normal-shaped target cups, and a side-by-side decoy target cup disambiguated by the instruction across public evaluation scenes.",
+      "combos": [
+        [
+          2,
+          2,
+          2,
+          2,
+          2
+        ]
+      ],
+      "scenes": [
+        "g1d",
+        "g1d_school"
+      ],
+      "clutter": [
+        2,
+        4
+      ],
+      "target_decoy": "side_by_side",
+      "pour": {
+        "source_fill": 0.9,
+        "target_fill": 0.85
+      },
+      "wholebody": {
+        "table_top_z": [
+          0.64,
+          0.98
+        ],
+        "init_lift": [
+          0.0,
+          0.34
+        ],
+        "init_waist_pitch_deg": [
+          0.0,
+          12.0
+        ],
+        "min_lift_delta": 0.04
+      },
+      "cups": {
+        "source": [
+          "Real2Sim/Rigid/measuring_cup/00002",
+          "Real2Sim/Clutter/paper_cup/00005",
+          "Real2Sim/Clutter/paper_cup/00001",
+          "Real2Sim/Clutter/paper_cup/00000",
+          "RoboDojo/Rigid/simready_kitchenware_cup_a01/00000",
+          "Real2Sim/Rigid/tumbler/00000",
+          "Real2Sim/Rigid/plastic_cup/00001",
+          "Real2Sim/Clutter/metal_cup/00003"
+        ],
+        "target": [
+          "Real2Sim/Rigid/measuring_cup/00002",
+          "Real2Sim/Clutter/paper_cup/00005",
+          "Real2Sim/Clutter/paper_cup/00001",
+          "Real2Sim/Clutter/paper_cup/00000",
+          "RoboDojo/Rigid/simready_kitchenware_mug_o01/00000",
+          "RoboDojo/Rigid/simready_kitchenware_cup_a01/00000",
+          "Real2Sim/Rigid/tumbler/00000",
+          "RoboDojo/Rigid/simready_dishware_mug_coffee_b01/00000",
+          "Real2Sim/Rigid/plastic_cup/00001",
+          "RoboDojo/Rigid/simready_dishware_mug_coffee_a01/00000",
+          "RoboDojo/Rigid/simready_kitchenware_mug_h01/00000",
+          "RoboDojo/Rigid/simready_kitchenware_mug_n01/00000",
+          "RoboDojo/Rigid/simready_kitchenware_mug_m01/00000",
+          "Real2Sim/Clutter/metal_cup/00003",
+          "RoboDojo/Rigid/simready_dishware_cup_tea_a01/00000",
+          "Real2Sim/Clutter/metal_cup/00000",
+          "Real2Sim/Rigid/tapered_cup/00003",
+          "RoboDojo/Rigid/simready_dishware_cup_paper_a01/00000",
+          "Real2Sim/Rigid/tapered_cup/00000",
+          "RoboDojo/Rigid/simready_kitchenware_mug_i01/00000",
+          "Real2Sim/Rigid/water_cup/00000",
+          "RoboDojo/Rigid/simready_kitchenware_cup_b01/00000",
+          "RoboDojo/Rigid/geniesim_benchmark_cup_benchmark_cup_112/00000",
+          "Real2Sim/Rigid/ceramic_cup/00002",
+          "RoboDojo/Rigid/geniesim_benchmark_cup_benchmark_cup_107/00000",
+          "Real2Sim/Rigid/plastic_cup/00000",
+          "Real2Sim/Rigid/wide_cup/00003",
+          "Real2Sim/Rigid/ceramic_cup/00004"
+        ]
+      }
+    }
+  ]
+}

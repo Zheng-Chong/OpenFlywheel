@@ -37,7 +37,9 @@ PLUS = (
     "scripts.datagen.plugins.g1d_pour_beans_plus_v3",
     "scripts.datagen.plugins.g1d_pour_beans_plus_limited",
     "scripts.datagen.plugins.g1d_pour_beans_plus_wholebody",
+    "scripts.datagen.plugins.g1d_pour_beans_plus_wholebody",
     "scripts.datagen.plugins.g1d_pour_beans_plus_sharpa",
+    "scripts.datagen.plugins.g1d_pour_beans_plus_sharpa_wave",
 )
 HANDOVER = (
     "scripts.datagen.plugins.g1d_handover_anything",
@@ -90,11 +92,19 @@ SORT = (
 )
 BLOCK_INTERMEDIATE = (
     "scripts.datagen.plugins.g1d_push_block_to_zone",
+    "scripts.datagen.plugins.g1d_push_block_to_zone_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_push_block_to_zone_sharpa_wave",
     "scripts.datagen.plugins.g1d_build_block_tower",
     "scripts.datagen.plugins.g1d_build_block_tower_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_build_block_tower_sharpa_wave",
     "scripts.datagen.plugins.g1d_copy_block_row_by_card",
+    "scripts.datagen.plugins.g1d_copy_block_row_by_card_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_copy_block_row_by_card_sharpa_wave",
     "scripts.datagen.plugins.g1d_assemble_block_arch",
+    "scripts.datagen.plugins.g1d_assemble_block_arch_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_assemble_block_arch_sharpa_wave",
 )
+PYRAMID_BOTTLE = ("scripts.datagen.plugins.g1d_pick_pyramid_bottle_sharpa",)
 DEXHAND_TERMINAL_CODES: frozenset[str] = frozenset(
     {
         "E_OBJECT_TOPPLED",
@@ -132,6 +142,22 @@ DEXHAND_STAGE_PLUGINS: tuple[str, ...] = (
     "scripts.datagen.plugins.g1d_put_block_in_tray_wuji_hand2_1",
     "scripts.datagen.plugins.g1d_sort_blocks_by_color_wuji_hand2_1",
     "scripts.datagen.plugins.g1d_sort_blocks_by_shape_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_push_block_to_zone_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_assemble_block_arch_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_copy_block_row_by_card_wuji_hand2_1",
+    "scripts.datagen.plugins.g1d_pick_named_block_sharpa_wave",
+    "scripts.datagen.plugins.g1d_place_block_on_mark_sharpa_wave",
+    "scripts.datagen.plugins.g1d_put_block_in_tray_sharpa_wave",
+    "scripts.datagen.plugins.g1d_rotate_block_parallel_sharpa_wave",
+    "scripts.datagen.plugins.g1d_stack_block_on_block_sharpa_wave",
+    "scripts.datagen.plugins.g1d_line_up_blocks_sharpa_wave",
+    "scripts.datagen.plugins.g1d_sort_blocks_by_color_sharpa_wave",
+    "scripts.datagen.plugins.g1d_sort_blocks_by_shape_sharpa_wave",
+    "scripts.datagen.plugins.g1d_build_block_tower_sharpa_wave",
+    "scripts.datagen.plugins.g1d_build_block_pattern_sharpa_wave",
+    "scripts.datagen.plugins.g1d_push_block_to_zone_sharpa_wave",
+    "scripts.datagen.plugins.g1d_assemble_block_arch_sharpa_wave",
+    "scripts.datagen.plugins.g1d_copy_block_row_by_card_sharpa_wave",
 )
 LABELS = ("source_cup", "target_cup")
 FLOOR_H = 0.015  # m over the lower cup's underside at the start
@@ -164,7 +190,7 @@ class PourBeansPlus:
     """Checks of one episode; call once per frame with the beans (N, 3) and cup poses (2, 7) after its action and the
     plugin's touched flag and largest distractor shift so far. Returns the reason to end the episode, or None."""
 
-    def __init__(self, cups, start, start_z, moved_limit, in_target_share=1.0):
+    def __init__(self, cups, start, start_z, moved_limit, in_target_share=1.0, need=None):
         self.cups = [(cups[label][0], float(cups[label][1])) for label in LABELS]
         self.floor = min(z + cup["bottom"] * scale for (cup, scale), z in zip(self.cups, start_z)) + FLOOR_H
         sphere = [np.hypot(max(cup["body"]["r"]), (cup["top"] - cup["bottom"]) / 2) * scale for cup, scale in self.cups]
@@ -172,7 +198,8 @@ class PourBeansPlus:
         self.start = centres(np.asarray(start, float), self.cups)
         self.moved_limit = moved_limit
         self.in_target_share = float(in_target_share)
-        self.run = None
+        self.need = need
+        self.run = self.gone = None
 
     def __call__(self, points, poses, touched, moved):
         if touched:
@@ -180,6 +207,8 @@ class PourBeansPlus:
         if moved > self.moved_limit:
             return "distractor_moved"
         points, poses = np.asarray(points, float), np.asarray(poses, float)
+        if self.need is not None and len(points) < self.need:
+            return "too_few_beans"
         inside = np.zeros(len(points), bool)
         for (cup, scale), pose in zip(self.cups, poses):
             inside |= cup_profile.in_cavity(points, pose[:3], pose[3:], cup, scale)
@@ -187,6 +216,9 @@ class PourBeansPlus:
         for centre, reach in zip(np.r_[centres(poses, self.cups), self.start], np.r_[self.reach, self.reach]):
             lost &= np.hypot(*(points[:, :2] - centre).T) > reach
         self.run = np.where(lost, (self.run if self.run is not None else 0) + 1, 0)
+        if self.need is not None:
+            self.gone = (self.run >= PERSIST) | (self.gone if self.gone is not None else False)
+            return "beans_lost" if len(points) - int(self.gone.sum()) < self.need else None
         lost_count = int((self.run >= PERSIST).sum())
         return "beans_lost" if len(points) - lost_count < self.in_target_share * len(points) else None
 
@@ -575,7 +607,12 @@ def _build_legacy_checker(plugin, episode):
         summary = episode.summary()
         cups = {label: episode.cups[label] for label in LABELS}
         check = PourBeansPlus(
-            cups, episode.start, episode.start_z, summary["moved_limit_m"], summary.get("in_target_share", 1.0)
+            cups,
+            episode.start,
+            episode.start_z,
+            summary["moved_limit_m"],
+            summary.get("in_target_share", 1.0),
+            need(summary),
         )
 
         def after_frame(ep):
@@ -626,7 +663,37 @@ def _build_legacy_checker(plugin, episode):
             return check(ep.history["object_poses"][-1], max_lift=getattr(ep, "max_lift", 0.0))
 
         return after_block
+    if name in PYRAMID_BOTTLE:
+        max_xy = float(getattr(plugin, "MAX_OTHER_XY_DISTURB", 0.005))
+        max_z = float(getattr(plugin, "MAX_OTHER_Z_DISTURB", 0.005))
+        max_tilt = float(getattr(plugin, "MAX_OTHER_TILT_DEG", 3.0))
+        min_tbl = float(getattr(plugin, "MIN_ARM_HAND_TABLE_CLEARANCE_MM", 8.0))
+
+        def after_pyramid(ep):
+            if float(getattr(ep, "_cum_max_oxy", 0.0)) > max_xy:
+                return "neighbor_moved_xy"
+            if float(getattr(ep, "_cum_max_oz", 0.0)) > max_z:
+                return "neighbor_moved_z"
+            if float(getattr(ep, "_cum_max_otilt", 0.0)) > max_tilt:
+                return "neighbor_tilted"
+            tbl_mm = getattr(ep, "_cum_min_tbl_mm", None)
+            if tbl_mm is not None and float(tbl_mm) < min_tbl:
+                return "table_clearance"
+            return None
+
+        return after_pyramid
     return None
+
+
+def need(summary):
+    """Beans B must hold by the plugin's summary or a sidecar: its target_need, the target fill of B's capacity for
+    sidecars without one, or None (every bean)."""
+    fill = summary.get("target_fill")
+    if fill is None:
+        return None
+    if summary.get("target_need") is not None:
+        return float(summary["target_need"])
+    return fill * summary["target_capacity"]
 
 
 def for_episode(plugin, episode):
@@ -674,7 +741,12 @@ def replay(quality, privileged):
     cups = {label: (quality["cups"][label]["cavity"], quality["cups"][label]["scale"]) for label in LABELS}
     poses = np.asarray(privileged["cup_poses"], float)
     check = PourBeansPlus(
-        cups, poses[0], quality["start_z"], quality["moved_limit_m"], quality.get("in_target_share", 1.0)
+        cups,
+        poses[0],
+        quality["start_z"],
+        quality["moved_limit_m"],
+        quality.get("in_target_share", 1.0),
+        need(quality),
     )
     others = np.asarray(privileged["distractor_poses"], float)
     first = np.asarray(privileged["distractor_poses_start"], float).reshape(-1, 7)

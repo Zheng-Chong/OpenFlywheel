@@ -226,6 +226,13 @@ def build(source, output):
         "External finger/palm and inter-finger collisions retained."
     )
     contract["action_layout"] = ["left_arm_7_rad", "left_hand_6_rad", "right_arm_7_rad", "right_hand_6_rad"]
+    import sys
+
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from env.robot_manager.robot_config._g1d_bake import bake_g1d_body_appearance
+
+    bake_g1d_body_appearance(robot, output)
     ET.indent(robot)
     ET.ElementTree(robot).write(output / "robot.urdf", encoding="utf-8", xml_declaration=True)
     save(output / "model_contract.json", contract)

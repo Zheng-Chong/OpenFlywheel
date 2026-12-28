@@ -201,13 +201,28 @@ class ClaimingSeedManager:
             self.pool.finish(lid, status="done")
         self._current_batch_seeds = None
 
+    def submit_write(self, lid, write, submit):
+        """Transfer this claim to the publisher; eval_step may immediately start another layout."""
+        if lid not in (self._current_batch_seeds or ()):
+            raise RuntimeError(f"No active claim for layout {lid}")
+
+        def publish():
+            try:
+                write()  # sidecar rename is the commit, not submission or eval_step
+            finally:
+                self.pool.finish(lid, status="release")
+
+        submit(publish)  # may raise on backpressure; then the unsubmitted claim is still current
+        self._current_batch_seeds.remove(lid)
+
     def mark_unstable(self):
         for lid in self._current_batch_seeds or ():
             self.pool.finish(lid, status="unstable")
         self._current_batch_seeds = None
 
     def mark_broken(self, seeds):
-        broken = {int(s) for s in seeds}
+        # A post-policy PhysX error must not release a layout now owned by the writer.
+        broken = {int(s) for s in seeds}.intersection(self._current_batch_seeds or ())
         for lid in broken:
             self.pool.finish(lid, status="broken")
         if self._current_batch_seeds:

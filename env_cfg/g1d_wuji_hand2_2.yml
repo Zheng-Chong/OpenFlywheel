@@ -14,7 +14,7 @@ observation:
     ee_state: measured
   vision:
     approximate_depth: false
-    depth: false
+    depth: true
     intrinsic_matrix: false
     extrinsic_matrix: false
     shape: true

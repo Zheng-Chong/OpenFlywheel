@@ -9,7 +9,7 @@ Supports two modes:
      category + mesh-volume mass estimation clamped to RoboDojo's tabletop range, decimated convex-decomposition
      collision mesh, deduplication against existing RoboDojo/GSO assets, and `runtime_ready` stamping.
 
-Pipeline subcommands (pure-Python except `convert` which needs `pxr` / `isaac-sim python`):
+Pipeline subcommands (pure-Python except `convert` which needs `pxr` / `ofw-sim python`):
     catalog  List available GSO model names from Hugging Face (`HF_ENDPOINT`) or Gazebo Fuel API.
     fetch    Download GSO model zips with retry/backoff, `HF_ENDPOINT` mirror support, and sharding.
     survey   Inspect local GSO zips/dirs (no pxr), deduplicate, filter by size, and emit a deterministic manifest.
@@ -301,33 +301,21 @@ def http_get(
     user_agent: str = USER_AGENT,
     sleep_fn=time.sleep,
 ) -> tuple[bytes, dict[str, str]]:
-    """GET `url` with exponential backoff on HTTP 429/5xx and transient network errors."""
-    last_exc: Exception | None = None
-    for attempt in range(attempts):
-        req = urllib.request.Request(url, headers={"User-Agent": user_agent})
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                headers = {k.lower(): v for k, v in resp.headers.items()}
-                return resp.read(), headers
-        except urllib.error.HTTPError as exc:
-            last_exc = exc
-            if exc.code not in RETRYABLE_HTTP_CODES or attempt == attempts - 1:
-                raise
-            retry_after = exc.headers.get("Retry-After") if exc.headers else None
-            delay = backoff * (2**attempt)
-            if retry_after:
-                try:
-                    delay = max(delay, min(float(retry_after), 60.0))
-                except ValueError:
-                    pass
-            sleep_fn(delay)
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            last_exc = exc
-            if attempt == attempts - 1:
-                raise
-            sleep_fn(backoff * (2**attempt))
-    assert last_exc is not None
-    raise last_exc
+    """GET `url` with exponential backoff (delegates to shared `usd_import_common.http_get`)."""
+    try:
+        from scripts.objects import usd_import_common as _uic
+    except ImportError:
+        import usd_import_common as _uic
+
+    return _uic.http_get(
+        url,
+        attempts=attempts,
+        timeout=timeout,
+        backoff=backoff,
+        user_agent=user_agent,
+        retryable_codes=RETRYABLE_HTTP_CODES,
+        sleep_fn=sleep_fn,
+    )
 
 
 def http_download(
@@ -694,7 +682,7 @@ def _load_from_dir(model_root: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray
         points = np.asarray(mesh.vertices, float)
         faces = np.asarray(mesh.faces, np.int64)
         uv_arr = np.zeros((len(points), 2)) if uv is None else np.asarray(uv, float)
-    except ImportError:
+    except (ImportError, ValueError):
         points, faces, uv_arr = _parse_obj_pure(obj_path)
 
     tex = model_root / "materials" / "textures" / "texture.png"

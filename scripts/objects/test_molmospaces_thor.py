@@ -774,9 +774,7 @@ def _build_thor_articulated_stage(usda_path: Path, tex_path: Path):
     UsdPhysics.SetStageKilogramsPerUnit(stage, 1.0)
 
     top = UsdGeom.Xform.Define(stage, "/Microwave_4")
-    UsdGeom.ModelAPI.Apply(top.GetPrim()).CreateExtentsHintAttr().Set(
-        [Gf.Vec3f(-0.3, -0.2, 0.0), Gf.Vec3f(0.3, 0.2, 0.3)]
-    )
+    UsdGeom.ModelAPI.Apply(top.GetPrim()).SetExtentsHint([Gf.Vec3f(-0.3, -0.2, 0.0), Gf.Vec3f(0.3, 0.2, 0.3)])
     stage.SetDefaultPrim(top.GetPrim())
     UsdGeom.Scope.Define(stage, "/Microwave_4/Geometry")
     UsdGeom.Scope.Define(stage, "/Microwave_4/Materials")

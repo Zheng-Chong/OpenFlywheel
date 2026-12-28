@@ -32,7 +32,7 @@ def _replicate_env_0(scene):
     positions = np.asarray(scene.env_origins.cpu(), dtype=np.float32)
     if num_envs > 1:
         cloner.usd_replicate(scene.stage, [source], [template], np.arange(1, num_envs), positions=positions[1:])
-    if sim_backend.current() == sim_backend.ISAACLAB_NEWTON:
+    if sim_backend.uses_newton():
         from env.backends.newton import physics
 
         physics.replicate(scene)

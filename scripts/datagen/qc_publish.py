@@ -12,7 +12,7 @@ of multi-thousand-episode datasets). Omitting --limit preserves the full-dataset
 
 Run it on a host with the raw episodes or the exported LeRobot v3 dataset, then publish <out>/ to the platform:
     python scripts/datagen/qc_publish.py --dataset output/datagen/r1/lerobot/<name> --out qc_eval_result --round <id>
-    publish qc_eval_result eval_result
+    scripts/platform/r2s publish qc_eval_result eval_result
 """
 
 import argparse
@@ -27,33 +27,18 @@ import subprocess
 import sys
 
 try:
-    from scripts.datagen import imaging_quality, twitch
+    from scripts.datagen import _common, imaging_quality, twitch
 except ImportError:
     _DATAGEN_DIR = Path(__file__).resolve().parent
     if str(_DATAGEN_DIR) not in sys.path:
         sys.path.insert(0, str(_DATAGEN_DIR))
+    import _common  # type: ignore[no-redef]  # noqa: E402
     import imaging_quality  # noqa: E402
     import twitch  # noqa: E402
 
-CAMS = {
-    "cam_head": "head",
-    "cam_head_right": "head_right",
-    "cam_left_wrist": "left_wrist",
-    "cam_right_wrist": "right_wrist",
-}
-CAM_ORDER = tuple(dict.fromkeys(CAMS.values()))
-LEROBOT_CAMS = {
-    "observation.images.cam_high": "head",
-    "observation.images.cam_head": "head",
-    "observation.images.head": "head",
-    "observation.images.cam_high_right": "head_right",
-    "observation.images.cam_head_right": "head_right",
-    "observation.images.head_right": "head_right",
-    "observation.images.cam_left_wrist": "left_wrist",
-    "observation.images.left_wrist": "left_wrist",
-    "observation.images.cam_right_wrist": "right_wrist",
-    "observation.images.right_wrist": "right_wrist",
-}
+CAMS = _common.CAM_MAP
+CAM_ORDER = _common.CAM_ORDER
+LEROBOT_CAMS = _common.LEROBOT_CAM_MAP
 FFMPEG = shutil.which("ffmpeg", path="/usr/bin") or "ffmpeg"  # /usr/local/bin/ffmpeg on the servers has no libx264
 EXTRA = ("pattern", "by", "groups", "target")  # task-specific episode fields shown with the episode, when present
 

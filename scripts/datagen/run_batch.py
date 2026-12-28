@@ -27,6 +27,8 @@ scripts/datagen/audit.py.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -42,11 +44,33 @@ sys.path.insert(0, str(ROOT))
 from env.global_configs import object_dir  # noqa: E402
 from env.observation_manager.vision_utils import parse_heatmap_hw  # noqa: E402
 from scripts.datagen import dexhand_policy, experts  # noqa: E402
-from scripts.datagen.collect import SECTIONS, code_revision, layout_dir, layout_files, load_yaml, sha256  # noqa: E402
+from scripts.datagen.collect import (  # noqa: E402
+    SECTIONS,
+    code_revision,
+    collector_runtime,
+    layout_dir,
+    layout_files,
+    load_yaml,
+    sha256,
+)
 from scripts.datagen.layout_pool import LayoutPool  # noqa: E402
+from scripts.dexhands import humanlike_motion  # noqa: E402
 
-SOURCES = ("scripts/datagen", "scripts/g1d", "scripts/objects", "src/eval_client", "env", "task/RoboDojo", "utils")
-THREADS = {k: "4" for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")}  # 8 Kit processes per box
+SOURCES = (
+    "scripts/datagen",
+    "scripts/dexhands",
+    "scripts/g1d",
+    "scripts/objects",
+    "src/eval_client",
+    "env",
+    "task/RoboDojo",
+    "utils",
+)
+THREADS = {
+    k: "1" for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS")
+}  # 1 thread per Kit worker eliminates OpenBLAS/OMP futex contention across 4 workers/GPU
+for _k, _v in THREADS.items():
+    os.environ.setdefault(_k, _v)
 STEPPED = b"env0 step: "  # src/eval_client/eval_env.py, once the scene and cameras are up
 UNSTABLE_RE = re.compile(rb"Unstable nums:\s*([1-9]\d*)")
 CRASH_MARKERS = (b"[Eval] unhandled exception", b"Traceback (most recent call last):")
@@ -76,6 +100,13 @@ def source_hashes():
     return {str(p.relative_to(ROOT)): sha256(p) for p in files if p.is_file() and "__pycache__" not in p.parts}
 
 
+def _hash_file(path):
+    if hasattr(hashlib, "file_digest"):
+        with path.open("rb") as fh:
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+    return sha256(path)
+
+
 def asset_hashes(layouts, env_cfg):
     """Objects, rooms and the robot the candidate layouts load."""
     assets = ROOT / "Assets"
@@ -93,7 +124,12 @@ def asset_hashes(layouts, env_cfg):
             files.add(assets / "Room" / room / f"{room}.usd")
     for robot in load_yaml(ROOT / "env_cfg/robot" / f"{env_cfg['config']['robot']}.yml")["robots"]:
         files |= set((assets / "Robots" / robot["robot_name"]).glob("*.urdf"))
-    return {str(p.relative_to(assets)): sha256(p) for p in sorted(files) if p.is_file()}
+    targets = [p for p in sorted(files) if p.is_file()]
+    if not targets:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+        digests = list(pool.map(_hash_file, targets))
+    return {str(p.relative_to(assets)): d for p, d in zip(targets, digests)}
 
 
 def make_shards(args):
@@ -218,8 +254,34 @@ def sync_pool_state(seed, pool, skipped, broken):
         broken[name] = max(broken.get(name, 0), int(count))
 
 
+_ACCEPTED_CACHE = {}  # (path) -> (mtime_ns, size, accepted_bool)
+
+
 def accepted_count(raw):
-    return sum(json.loads(p.read_text()).get("accepted", False) for p in raw.glob("seed*/episode_*.json"))
+    total = 0
+    seen = set()
+    for p in raw.glob("seed*/episode_*.json"):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        seen.add(p)
+        hit = _ACCEPTED_CACHE.get(p)
+        if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+            accepted = hit[2]
+        else:
+            try:
+                accepted = bool(json.loads(p.read_text()).get("accepted", False))
+            except (OSError, ValueError):
+                continue
+            _ACCEPTED_CACHE[p] = (st.st_mtime_ns, st.st_size, accepted)
+        if accepted:
+            total += 1
+    if len(_ACCEPTED_CACHE) > len(seen) * 2 + 256:
+        stale = [k for k in _ACCEPTED_CACHE if k.parent.parent == raw and k not in seen]
+        for k in stale:
+            _ACCEPTED_CACHE.pop(k, None)
+    return total
 
 
 def remaining(args, seed):
@@ -259,14 +321,25 @@ def main():
     parser.add_argument("--revision", help="code commit to record when this run dir is not a git checkout")
     parser.add_argument("--no-trajectory", action="store_true", help="sidecars only (expert feasibility filter)")
     parser.add_argument(
+        "--no-render", action="store_true", help="collect.py --no-render (with --no-trajectory; expert previews)"
+    )
+    parser.add_argument(
         "--keep-rejected-hdf5",
         action="store_true",
         help="collect.py --keep-rejected-hdf5: write full image HDF5 for rejected episodes too",
     )
     parser.add_argument(
         "--dynamic",
-        action="store_true",
-        help="share one flock-protected layout_id pool per shard across persistent workers instead of static --chunk",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="share one flock-protected layout_id pool per shard across persistent workers "
+        "(default: on; pass --no-dynamic or --static for legacy --chunk)",
+    )
+    parser.add_argument(
+        "--static",
+        dest="dynamic",
+        action="store_false",
+        help="alias for --no-dynamic (use static --chunk workers instead of persistent dynamic pool)",
     )
     parser.add_argument("--plugin", help="collect.py --plugin: another plugin of the task")
     parser.add_argument("--expert", help="collect.py --expert: expert version of the task (experts.json), e.g. v2")
@@ -276,7 +349,12 @@ def main():
     parser.add_argument(
         "--annotate", nargs="?", const="target", help="collect.py --annotate: per-frame boxes and grasp point"
     )
-    parser.add_argument("--record-depth", action="store_true", help="collect.py --record-depth")
+    parser.add_argument(
+        "--record-depth",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="collect.py --record-depth (default: on for new runs; inherited on --resume)",
+    )
     parser.add_argument("--depth-cameras", default="", help="collect.py --depth-cameras")
     parser.add_argument(
         "--record-affordance-2d",
@@ -294,8 +372,23 @@ def main():
     )
     parser.add_argument("--affordance-2d-heatmap-size", default="", help="collect.py --affordance-2d-heatmap-size")
     parser.add_argument("--affordance-2d-top-k", type=int, default=0, help="collect.py --affordance-2d-top-k")
-    parser.add_argument("--record-tactile", action="store_true", help="collect.py --record-tactile")
+    parser.add_argument(
+        "--record-tactile",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="collect.py --record-tactile (default: on for g1d_sharpa_wave_w01_se; inherited on --resume)",
+    )
+    parser.add_argument(
+        "--motion-profile",
+        choices=humanlike_motion.PROFILES,
+        help=f"dexhand expert motion ({humanlike_motion.MOTION_ENV} for the workers; default: the env var, else "
+        "humanlike; inherited on --resume)",
+    )
     args = parser.parse_args()
+    try:
+        env_profile = humanlike_motion.motion_profile()
+    except ValueError as err:
+        parser.error(str(err))
     if args.affordance_2d_heatmap_size:
         try:
             parse_heatmap_hw(args.affordance_2d_heatmap_size)
@@ -303,21 +396,51 @@ def main():
             parser.error(str(err))
     if args.affordance_2d_top_k < 0:
         parser.error(f"--affordance-2d-top-k must be >= 0, got {args.affordance_2d_top_k!r}")
+    if args.no_render and not args.no_trajectory and not args.resume:
+        parser.error("--no-render records no images; add --no-trajectory")
     config_path = args.output / "collection_config.json"
     if args.resume:
         config = json.loads(config_path.read_text())
+        revision = code_revision() or (dict(commit=args.revision, dirty=None) if args.revision else None)
+        if config.get("collector_runtime") != collector_runtime() or (revision and revision != config.get("revision")):
+            parser.error(
+                "output belongs to a different collector runtime; resume with its pinned code or use a new output"
+            )
+        for option in (
+            "record_depth",
+            "depth_cameras",
+            "record_affordance_2d",
+            "affordance_2d_cameras",
+            "affordance_2d_heatmap_size",
+            "affordance_2d_top_k",
+            "record_tactile",
+        ):
+            supplied = getattr(args, option)
+            if (
+                supplied is not None if option in ("record_depth", "record_tactile") else bool(supplied)
+            ) and supplied != config.get(option):
+                parser.error(f"--resume cannot change {option}; use a fresh output")
         for key in ("task", "env_cfg", "candidates", "shards", "per_shard", "target"):
             setattr(args, key, config[key])
         args.no_trajectory = config.get("no_trajectory", False)
+        args.no_render = args.no_render or config.get("no_render", False)
+        config["no_render"] = args.no_render
         args.keep_rejected_hdf5 = args.keep_rejected_hdf5 or config.get("keep_rejected_hdf5", False)
-        args.dynamic = args.dynamic or config.get("dynamic", False)
+        if "--dynamic" in sys.argv:
+            args.dynamic = True
+        elif "--no-dynamic" in sys.argv or "--static" in sys.argv:
+            args.dynamic = False
+        else:
+            args.dynamic = bool(config.get("dynamic", False))
         config["keep_rejected_hdf5"] = args.keep_rejected_hdf5
         config["dynamic"] = args.dynamic
         args.plugin = config.get("plugin")
         args.no_early_abort = not config.get("early_abort", False)  # runs from before early_abort.py ran to the end
-        args.expert = (config.get("expert") or {}).get("version") if config.get("expert_pinned") else None
+        exp_cfg = config.get("expert") or {}
+        args.expert = (exp_cfg.get("release_id") or exp_cfg.get("version")) if config.get("expert_pinned") else None
         args.annotate = config.get("annotate")
-        args.record_depth = args.record_depth or config.get("record_depth", False)
+        if args.record_depth is None:
+            args.record_depth = bool(config.get("record_depth", False))
         args.depth_cameras = args.depth_cameras or config.get("depth_cameras", "")
         args.record_affordance_2d = args.record_affordance_2d or config.get("record_affordance_2d", False)
         args.affordance_2d_cameras = args.affordance_2d_cameras or config.get("affordance_2d_cameras", "")
@@ -325,7 +448,16 @@ def main():
             "affordance_2d_heatmap_size", ""
         )
         args.affordance_2d_top_k = args.affordance_2d_top_k or config.get("affordance_2d_top_k", 0)
-        args.record_tactile = args.record_tactile or config.get("record_tactile", False)
+        if args.record_tactile is None:
+            args.record_tactile = bool(config.get("record_tactile", False))
+        else:
+            args.record_tactile = bool(args.record_tactile)
+        # Runs from before --motion-profile keep whatever the environment says, as they did then.
+        pinned = config.get("motion_profile")
+        if pinned and args.motion_profile and args.motion_profile != pinned:
+            parser.error(f"--resume cannot change motion_profile ({pinned}); use a fresh output")
+        args.motion_profile = pinned or args.motion_profile or env_profile
+        config["motion_profile"] = args.motion_profile
         config["record_depth"] = args.record_depth
         config["depth_cameras"] = args.depth_cameras
         config["record_affordance_2d"] = args.record_affordance_2d
@@ -363,8 +495,17 @@ def main():
             allow_legacy=args.allow_legacy_dexhand,
             allow_baseline=args.allow_baseline_expert,
         )
+        if args.record_depth is None:
+            args.record_depth = True
+        args.motion_profile = args.motion_profile or env_profile
         args.output.mkdir(parents=True, exist_ok=False)
         env_cfg = load_yaml(ROOT / "env_cfg" / f"{args.env_cfg}.yml")
+        if args.record_tactile is None:
+            from scripts.datagen.collect import _env_cfg_is_sharpa_se
+
+            args.record_tactile = _env_cfg_is_sharpa_se(env_cfg)
+        else:
+            args.record_tactile = bool(args.record_tactile)
         config = dict(
             task=args.task,
             env_cfg=args.env_cfg,
@@ -376,6 +517,7 @@ def main():
             per_shard=args.per_shard,
             target=args.target,
             no_trajectory=args.no_trajectory,
+            no_render=args.no_render,
             keep_rejected_hdf5=args.keep_rejected_hdf5,
             dynamic=args.dynamic,
             plugin=args.plugin,
@@ -389,6 +531,8 @@ def main():
             affordance_2d_heatmap_size=args.affordance_2d_heatmap_size,
             affordance_2d_top_k=args.affordance_2d_top_k,
             record_tactile=args.record_tactile,
+            motion_profile=args.motion_profile,
+            collector_runtime=collector_runtime(),
             revision=code_revision() or (dict(commit=args.revision, dirty=None) if args.revision else None),
             started_unix=time.time(),
         )
@@ -396,6 +540,8 @@ def main():
         config.update(source_sha256=source_hashes(), asset_sha256=asset_hashes(layouts, env_cfg))
         config["expert"] = expert
         config["dexhand"] = dexhand.record()
+    if args.no_render and not args.no_trajectory:
+        parser.error("--no-render records no images; add --no-trajectory")
     write_json(config_path, config)
     raw, stop = args.output / "raw", args.output / "STOP"
     if stop.exists() and accepted_count(raw) < args.target:
@@ -412,6 +558,7 @@ def main():
         queue = [(s, ids, None) for s, ids_all in todo.items() for s, ids in chunks(args, s, ids_all)]
         pools = {}
     env = dict(os.environ, PYTHONPATH=".:XPolicyLab", OMNI_KIT_ACCEPT_EULA="YES", **THREADS)
+    env[humanlike_motion.MOTION_ENV] = args.motion_profile
     env.setdefault("OFW_NO_VIDEO", "1")
     env["OFW_REVISION"] = env["ROBODOJO_REVISION"] = json.dumps(config["revision"])
     while queue or active:
@@ -431,6 +578,7 @@ def main():
             if worker_idx is not None:
                 cmd += ["--claim-pool", str(pools[seed].path)]
             cmd += ["--no-trajectory"] if args.no_trajectory else []
+            cmd += ["--no-render"] if args.no_render else []
             cmd += ["--keep-rejected-hdf5"] if args.keep_rejected_hdf5 else []
             cmd += ["--plugin", args.plugin] if args.plugin else []
             cmd += ["--expert", args.expert] if args.expert else []
@@ -438,14 +586,14 @@ def main():
             cmd += ["--allow-legacy-dexhand"] if args.allow_legacy_dexhand else []
             cmd += ["--allow-baseline-expert"] if args.allow_baseline_expert else []
             cmd += ["--annotate", args.annotate] if args.annotate else []
-            cmd += ["--record-depth"] if args.record_depth else []
+            cmd += ["--record-depth"] if args.record_depth else ["--no-record-depth"]
             cmd += ["--depth-cameras", args.depth_cameras] if args.depth_cameras else []
             cmd += ["--record-affordance-2d"] if args.record_affordance_2d else []
             cmd += ["--affordance-2d-cameras", args.affordance_2d_cameras] if args.affordance_2d_cameras else []
             if args.affordance_2d_heatmap_size:
                 cmd += ["--affordance-2d-heatmap-size", args.affordance_2d_heatmap_size]
             cmd += ["--affordance-2d-top-k", str(args.affordance_2d_top_k)] if args.affordance_2d_top_k else []
-            cmd += ["--record-tactile"] if args.record_tactile else []
+            cmd += ["--record-tactile"] if args.record_tactile else ["--no-record-tactile"]
             # With every GPU visible each worker also keeps a CUDA context on all the others (~250 MB each), which
             # with 4 workers per GPU on 8 GPUs pushes a card past 32 GB.
             run_env = dict(env, CUDA_VISIBLE_DEVICES=str(gpu))

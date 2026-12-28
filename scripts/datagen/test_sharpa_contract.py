@@ -1275,6 +1275,7 @@ def test_run_batch_record_tactile_passthrough_and_resume(tmp_path):
     (seed_dir / "episode_000001.json").unlink()
     spawned_cmds.clear()
     with (
+        patch.object(run_batch, "code_revision", return_value={"commit": "abc", "dirty": False}),
         patch.object(run_batch, "expert_version", return_value=None),
         patch.object(run_batch, "layout_files", return_value=[Path("a_0.json"), Path("a_1.json")]),
         patch.object(run_batch.time, "sleep", lambda s: None),
@@ -1351,7 +1352,10 @@ def test_sharpa_61d_combined_depth_affordance_2d_and_tactile_round_trip(tmp_path
     assert set(quality["tactile"]) == {"physx_elastomer_force", "official_tacmap_depth"}
 
     with h5py.File(hdf5_path, "r") as f:
-        assert f["vision/cam_head/depths"].shape == (4, 32, 32)
+        assert f["vision/cam_head/depths"].attrs["encoding"] == "ffv1_mkv"
+        decoded_depths = export.depth_video.read_hdf5_depth_uint16(f["vision/cam_head/depths"])
+        assert decoded_depths.shape == (4, 32, 32)
+        np.testing.assert_array_equal(decoded_depths, np.full((4, 32, 32), 850, dtype=np.uint16))
         assert f["affordance_2d/cam_head/heatmap_uint8"].shape == (4, 16, 16)
         assert f["tactile/physx_elastomer_force/force_world_n"].shape == (4, 10, 3)
         assert f["tactile/official_tacmap_depth/depth_m"].shape == (4, 10, 8, 8)
@@ -1359,6 +1363,7 @@ def test_sharpa_61d_combined_depth_affordance_2d_and_tactile_round_trip(tmp_path
     chosen = [(hdf5_path, quality)]
     export.check_raw_episodes(chosen)
     readme = export.card("sharpa_61d_all", cfg, chosen, dict(episodes=1, frames=4, fps=30))
-    assert "Depth (stored in raw HDF5" in readme
+    assert "observation.depth.cam_high" in readme
+    assert "raw HDF5 `vision/<cam>/depths`" in readme
     assert "2D affordance annotations" in readme
     assert "Tactile (stored independently in raw HDF5" in readme
